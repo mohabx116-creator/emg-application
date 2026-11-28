@@ -136,7 +136,7 @@ export default function ProfileSection() {
         anchorEl={anchorRef.current}
         role={undefined}
         transition
-        disablePortal
+        sx={{ zIndex: (t) => t.zIndex.drawer + 20 }}
         modifiers={[
           {
             name: 'offset',

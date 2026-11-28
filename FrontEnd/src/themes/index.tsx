@@ -30,6 +30,21 @@ export default function ThemeCustomization({ children }: Props) {
   const themeOptions: ThemeOptions = useMemo(
     () => ({
       direction: themeDirection,
+      // Canonical EMG overlay z-index hierarchy (compatible with MUI ModalManager & DOM portal order):
+      // - appBar: 1100 (MobileBottomNav = appBar + 2 = 1102)
+      // - drawer: 1200 (Berry Customization Fab/Drawer = 1200; Header/Nav/Search poppers = drawer + 20 = 1220; Loader = drawer + 30 = 1230)
+      // - modal: 1300 (All Dialogs, Modals, Select Menus, Popovers, Autocomplete & DatePicker Poppers share 1300 so newer dialogs always stack above older dialogs and their popups)
+      // - snackbar: 1400, tooltip: 1500
+      zIndex: {
+        mobileStepper: 1000,
+        fab: 1050,
+        speedDial: 1050,
+        appBar: 1100,
+        drawer: 1200,
+        modal: 1300,
+        snackbar: 1400,
+        tooltip: 1500
+      },
       mixins: {
         toolbar: {
           minHeight: '48px',

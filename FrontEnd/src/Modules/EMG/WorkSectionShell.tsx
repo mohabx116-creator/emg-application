@@ -425,7 +425,6 @@ export default function WorkSectionShell({
         fullWidth
         fullScreen={downSM}
         maxWidth={customModalLayout ? 'sm' : 'md'}
-        sx={{ zIndex: (t) => t.zIndex.modal + 2 }}
         PaperProps={{
           sx: {
             borderRadius: downSM ? 0 : 3.5,

@@ -149,7 +149,15 @@ export default function AttachmentGallery({ entityType, entityId, title = 'ال�
           {!files.length && <Typography color="text.secondary">لا توجد مرفقات لهذه العملية.</Typography>}
         </Stack>
       )}
-      <Dialog open={Boolean(previewFile)} onClose={closePreview} fullWidth maxWidth="lg">
+      <Dialog
+        open={Boolean(previewFile)}
+        onClose={closePreview}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') e.stopPropagation();
+        }}
+        fullWidth
+        maxWidth="lg"
+      >
         <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2 }}>
           {previewFile?.originalFileName}
           <Button onClick={closePreview}>إغلاق</Button>

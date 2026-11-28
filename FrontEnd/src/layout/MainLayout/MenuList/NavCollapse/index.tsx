@@ -319,7 +319,7 @@ export default function NavCollapse({ menu, level, parentId }: NavCollapseProps)
                 ]}
                 sx={{
                   overflow: 'visible',
-                  zIndex: 2001,
+                  zIndex: (t) => t.zIndex.drawer + 20,
                   minWidth: 180,
                   '&:before': {
                     content: '""',
@@ -408,7 +408,7 @@ export default function NavCollapse({ menu, level, parentId }: NavCollapseProps)
               anchorEl={anchorEl}
               placement="right-start"
               style={{
-                zIndex: 2001
+                zIndex: theme.zIndex.drawer + 20
               }}
               modifiers={[
                 {

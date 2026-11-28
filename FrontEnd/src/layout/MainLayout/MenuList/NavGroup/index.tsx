@@ -265,7 +265,7 @@ export default function NavGroup({ item, lastItem, remItems, lastItemId, selecte
                 placement="bottom-start"
                 sx={{
                   overflow: 'visible',
-                  zIndex: 2001,
+                  zIndex: (t) => t.zIndex.drawer + 20,
                   minWidth: 180,
                   '&:before': {
                     content: '""',
