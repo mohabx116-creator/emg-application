@@ -41,8 +41,10 @@ import {
   getEmgSupplierPayments,
   getEmgSupplierSupplies,
   getEmgWorkflowAudit,
+  prepareEmgAttachment,
   uploadEmgAttachment
 } from 'api/emg';
+import EmgAttachmentQualityControl, { type EmgPreparedAttachment } from 'ui-component/emg/EmgAttachmentQualityControl';
 import useAuth from 'hooks/useAuth';
 
 const money = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
@@ -75,6 +77,12 @@ export default function SupplierDetails() {
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
   const [supplyAttachment, setSupplyAttachment] = useState<File | null>(null);
   const [paymentAttachment, setPaymentAttachment] = useState<File | null>(null);
+  const [supplyOriginalAttachment, setSupplyOriginalAttachment] = useState<File | null>(null);
+  const [paymentOriginalAttachment, setPaymentOriginalAttachment] = useState<File | null>(null);
+  const [supplyAttachmentPreparation, setSupplyAttachmentPreparation] = useState<EmgPreparedAttachment | null>(null);
+  const [paymentAttachmentPreparation, setPaymentAttachmentPreparation] = useState<EmgPreparedAttachment | null>(null);
+  const [preserveSupplyOriginal, setPreserveSupplyOriginal] = useState(false);
+  const [preservePaymentOriginal, setPreservePaymentOriginal] = useState(false);
   const [attachmentTarget, setAttachmentTarget] = useState<{ type: string; id: number; title: string } | null>(null);
   const [supply, setSupply] = useState({
     projectId: '',
@@ -157,7 +165,7 @@ export default function SupplierDetails() {
       let text = 'تم تسجيل التوريدة.';
       if (supplyAttachment) {
         try {
-          await uploadEmgAttachment('supplier-supply', created.id, supplyAttachment);
+          await uploadEmgAttachment('supplier-supply', created.id, supplyAttachment, { prepared: true });
           text = 'تم تسجيل التوريدة ورفع المرفق.';
         } catch {
           severity = 'warning';
@@ -167,6 +175,8 @@ export default function SupplierDetails() {
       setMessage({ severity, text });
       setSupply({ ...supply, itemName: '', quantity: '', unitPrice: '', invoiceNumber: '', notes: '' });
       setSupplyAttachment(null);
+      setSupplyOriginalAttachment(null);
+      setSupplyAttachmentPreparation(null);
       load();
     } catch (e: any) {
       setMessage({ severity: 'error', text: e?.message || 'تعذر تسجيل التوريدة.' });
@@ -191,7 +201,7 @@ export default function SupplierDetails() {
       let text = 'تم تسجيل الدفعة وتحديث حساب المورد. قد يظهر الرصيد بالسالب إذا كانت الدفعة أكبر من المستحق.';
       if (paymentAttachment) {
         try {
-          await uploadEmgAttachment('supplier-payment', created.id, paymentAttachment);
+          await uploadEmgAttachment('supplier-payment', created.id, paymentAttachment, { prepared: true });
           text = 'تم تسجيل الدفعة ورفع المرفق.';
         } catch {
           severity = 'warning';
@@ -201,12 +211,36 @@ export default function SupplierDetails() {
       setMessage({ severity, text });
       setPayment({ ...payment, amount: '', reference: '', notes: '' });
       setPaymentAttachment(null);
+      setPaymentOriginalAttachment(null);
+      setPaymentAttachmentPreparation(null);
       load();
     } catch (e: any) {
       setMessage({ severity: 'error', text: e?.message || 'تعذر تسجيل الدفعة.' });
     } finally {
       setSaving(false);
     }
+  };
+  const prepareSupplyFile = async (file: File | null, preserveOriginal = preserveSupplyOriginal) => {
+    if (!file) return;
+    const prepared = await prepareEmgAttachment(file, { preserveOriginal });
+    setSupplyOriginalAttachment(file);
+    setSupplyAttachment(prepared.file);
+    setSupplyAttachmentPreparation({ ...prepared, sourceName: file.name });
+  };
+  const preparePaymentFile = async (file: File | null, preserveOriginal = preservePaymentOriginal) => {
+    if (!file) return;
+    const prepared = await prepareEmgAttachment(file, { preserveOriginal });
+    setPaymentOriginalAttachment(file);
+    setPaymentAttachment(prepared.file);
+    setPaymentAttachmentPreparation({ ...prepared, sourceName: file.name });
+  };
+  const changeSupplyQuality = async (value: boolean) => {
+    setPreserveSupplyOriginal(value);
+    if (supplyOriginalAttachment) await prepareSupplyFile(supplyOriginalAttachment, value);
+  };
+  const changePaymentQuality = async (value: boolean) => {
+    setPreservePaymentOriginal(value);
+    if (paymentOriginalAttachment) await preparePaymentFile(paymentOriginalAttachment, value);
   };
   const openWorkflow = (target: WorkflowTarget) => {
     setWorkflowAudit(null);
@@ -474,9 +508,15 @@ export default function SupplierDetails() {
                       hidden
                       type="file"
                       accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.doc,.docx"
-                      onChange={(e) => setSupplyAttachment(e.target.files?.[0] || null)}
+                      onChange={(e) => { void prepareSupplyFile(e.target.files?.[0] || null); e.currentTarget.value = ''; }}
                     />
                   </Button>
+                  <EmgAttachmentQualityControl
+                    preserveOriginal={preserveSupplyOriginal}
+                    onChange={(value) => void changeSupplyQuality(value)}
+                    attachment={supplyAttachmentPreparation}
+                    disabled={saving}
+                  />
                   <Button type="submit" disabled={saving || duplicateInvoice || supplyTotal <= 0} variant="contained" startIcon={<IconPlus size={18} />}>
                     حفظ التوريدة
                   </Button>
@@ -557,9 +597,15 @@ export default function SupplierDetails() {
                       hidden
                       type="file"
                       accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.doc,.docx"
-                      onChange={(e) => setPaymentAttachment(e.target.files?.[0] || null)}
+                      onChange={(e) => { void preparePaymentFile(e.target.files?.[0] || null); e.currentTarget.value = ''; }}
                     />
                   </Button>
+                  <EmgAttachmentQualityControl
+                    preserveOriginal={preservePaymentOriginal}
+                    onChange={(value) => void changePaymentQuality(value)}
+                    attachment={paymentAttachmentPreparation}
+                    disabled={saving}
+                  />
                   <Button type="submit" disabled={saving} variant="contained" color="success" startIcon={<IconCash size={18} />}>
                     حفظ الدفعة
                   </Button>
