@@ -52,3 +52,8 @@ export function useEmgAdvancesCache(projectId?: number, enabled = true) {
 export function invalidateEmgCache(prefix: 'emg/projects' | 'emg/suppliers' | 'emg/attendance/today' | 'emg/advances') {
   return globalMutate((key) => Array.isArray(key) && key[0] === prefix);
 }
+
+/** Revalidate every EMG projection after a financial mutation. */
+export function invalidateEmgFinancialCaches() {
+  return globalMutate((key) => Array.isArray(key) && typeof key[0] === 'string' && key[0].startsWith('emg/'));
+}

@@ -27,11 +27,19 @@ import {
 import { IconCalendar, IconClock, IconEdit, IconLogin, IconLogout, IconRefresh, IconTrash, IconUserCheck } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
 import { checkInAttendance, checkOutAttendance, correctEmgTransaction, deleteEmgTransaction, EmgAttendance as AttendanceRecord, getEmgAttendance, getTodayAttendance } from 'api/emg';
+import { getLocalIsoDate } from 'utils/emgFormatting';
 
 const formatTime = (value: string | null) =>
   value ? new Date(value).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : '—';
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => getLocalIsoDate();
+
+const toLocalDateTimeInput = (value: string | null) => {
+  if (!value) return '';
+  const date = new Date(value);
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
 
 export default function EmgAttendance() {
   const [attendance, setAttendance] = useState<AttendanceRecord | null>(null);
@@ -96,8 +104,7 @@ export default function EmgAttendance() {
   };
 
   const openEdit = (record: AttendanceRecord) => {
-    const local = (value: string | null) => value ? new Date(value).toISOString().slice(0, 16) : '';
-    setEditing(record); setEditForm({ checkIn: local(record.checkInAtUtc), checkOut: local(record.checkOutAtUtc), notes: record.notes || '' });
+    setEditing(record); setEditForm({ checkIn: toLocalDateTimeInput(record.checkInAtUtc), checkOut: toLocalDateTimeInput(record.checkOutAtUtc), notes: record.notes || '' });
   };
   const saveEdit = async () => {
     if (!editing || !editForm.checkIn) return;

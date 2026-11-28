@@ -50,6 +50,7 @@ import {
   uploadEmgAttachment
 } from 'api/emg';
 import useAuth from 'hooks/useAuth';
+import { hasAnyPermission } from '../roleAccess';
 
 const money = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const formatMoney = (value: number, currency: string) => `${money.format(value)} ${currency}`;
@@ -59,7 +60,7 @@ export default function EmgSiteMovementDetails() {
   const id = Number(movementId);
   const navigate = useNavigate();
   const { user } = useAuth();
-  const canUpdate = true;
+  const canUpdate = hasAnyPermission(user, ['site-movements.edit', 'site-movements.manage', 'transactions.correct']);
   const [movement, setMovement] = useState<EmgSiteMovement | null>(null);
   const [attachments, setAttachments] = useState<EmgAttachment[]>([]);
   const [history, setHistory] = useState<EmgWorkflowResult[]>([]);
@@ -184,11 +185,17 @@ export default function EmgSiteMovementDetails() {
       await updateEmgSiteMovement(movement.id, {
         projectId: movement.projectId,
         supplierId: movement.supplierId,
+        contractorId: movement.contractorId,
+        counterpartyType: movement.counterpartyType,
+        currency: movement.currency,
+        fundingSource: movement.fundingSource || null,
+        recipient: movement.recipient || null,
+        workCategory: movement.workCategory || null,
         movementType: movement.movementType,
         description: editForm.description,
         unit: movement.unit || null,
-        quantity: null,
-        unitPrice: null,
+        quantity: movement.quantity,
+        unitPrice: movement.unitPrice,
         amount: Number(editForm.amount),
         movementDate: editForm.movementDate,
         reference: editForm.reference || null,

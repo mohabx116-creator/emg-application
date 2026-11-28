@@ -46,7 +46,7 @@ import {
   uploadEmgAttachment
 } from 'api/emg';
 import useAuth from 'hooks/useAuth';
-import { invalidateEmgCache, useEmgSuppliersCache } from 'hooks/useEmgData';
+import { invalidateEmgCache, invalidateEmgFinancialCaches, useEmgSuppliersCache } from 'hooks/useEmgData';
 import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 import WorkSectionShell, { WorkSectionSkeleton, WorkStatusChip } from '../WorkSectionShell';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
@@ -297,6 +297,7 @@ export default function EmgSiteMovements() {
 
   const submitInvoice = async (event: FormEvent, keepOpen = false) => {
     event.preventDefault();
+    if (saving) return;
     const validLines = lines.filter((line) => line.description.trim().length > 0);
     if (validLines.length === 0) {
       setMessage({ severity: 'error', text: 'يرجى إدخال وصف لبند واحد على الأقل.' });
@@ -319,14 +320,21 @@ export default function EmgSiteMovements() {
       let attachmentEntityId: number | null = null;
       if (header.supplierId) {
         const total = validLines.reduce((sum, line) => sum + computeLineTotal(line), 0);
+        if (header.currency !== 'EGP') {
+          setMessage({ severity: 'error', text: 'Supplier invoices are supported in EGP only.' });
+          return;
+        }
         const initialPayment = header.paymentMode === 'cash'
           ? total
           : header.paymentMode === 'partial' ? Number(header.partialPaidAmount || 0) : 0;
         const invoice = await createEmgSupplierInvoice({
           supplierId: Number(header.supplierId), projectId: id, invoiceDate: header.movementDate,
           lines: validLines.map((line) => ({
-            description: line.description.trim(), unit: line.unit.trim(), quantity: Number(line.quantity),
-            unitPrice: Number(line.unitPrice), supplyType: header.expenseCategory || 'خامات'
+            description: line.description.trim(),
+            unit: line.unit.trim() || 'مقطوعية',
+            quantity: Number(line.quantity) > 0 ? Number(line.quantity) : 1,
+            unitPrice: Number(line.quantity) > 0 ? Number(line.unitPrice) : Number(line.amount),
+            supplyType: header.expenseCategory || 'خامات'
           })),
           initialPayment, currency: header.currency, paymentMethod: header.paymentMode === 'credit' ? 'آجل' : header.paymentMethod || 'نقدي',
           paymentReference: header.invoiceNumber || null, notes: combinedDetails,
@@ -374,6 +382,8 @@ export default function EmgSiteMovements() {
         }
       }
 
+      await invalidateEmgFinancialCaches();
+
       const countLabel = createdMovements.length > 1 ? `تم تسجيل ${createdMovements.length} بنود وترحيلها مباشرة بنجاح.` : 'تم تسجيل حركة الموقع وترحيلها مباشرة بنجاح.';
       setMessage(
         uploadFailures > 0
@@ -418,6 +428,7 @@ export default function EmgSiteMovements() {
     try {
       if (movement.invoiceId) await deleteEmgSupplierInvoice(movement.invoiceId);
       else await deleteEmgTransaction('site-movement', movement.id);
+      await invalidateEmgFinancialCaches();
       setMessage({ severity: 'success', text: 'تم حذف الحركة نهائيًا.' });
       if (drawerMovement?.id === movement.id) setDrawerMovement(null);
       load();
