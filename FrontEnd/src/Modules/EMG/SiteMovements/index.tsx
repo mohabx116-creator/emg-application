@@ -43,7 +43,8 @@ import {
   getEmgWorkCategories,
   createEmgWorkCategory,
   suggestEmgEntry,
-  uploadEmgAttachment
+  uploadEmgAttachment,
+  prepareEmgAttachment
 } from 'api/emg';
 import useAuth from 'hooks/useAuth';
 import { invalidateEmgCache, invalidateEmgFinancialCaches, useEmgSuppliersCache } from 'hooks/useEmgData';
@@ -51,6 +52,7 @@ import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 import WorkSectionShell, { WorkSectionSkeleton, WorkStatusChip } from '../WorkSectionShell';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import NewTransactionModalForm, { InvoiceHeaderForm, InvoiceLine } from './NewTransactionModalForm';
+import type { EmgPreparedAttachment } from 'ui-component/emg/EmgAttachmentQualityControl';
 
 function generateInvoiceNumber(): string {
   const now = new Date();
@@ -120,6 +122,9 @@ export default function EmgSiteMovements() {
   const [header, setHeader] = useState<InvoiceHeaderForm>(createInitialHeader);
   const [lines, setLines] = useState<InvoiceLine[]>([createEmptyLine()]);
   const [attachments, setAttachments] = useState<File[]>([]);
+  const [originalAttachments, setOriginalAttachments] = useState<File[]>([]);
+  const [attachmentPreparations, setAttachmentPreparations] = useState<EmgPreparedAttachment[]>([]);
+  const [preserveOriginalAttachments, setPreserveOriginalAttachments] = useState(false);
   const [saving, setSaving] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
@@ -227,10 +232,20 @@ export default function EmgSiteMovements() {
     setLines((current) => (current.length > 1 ? current.filter((l) => l.id !== lineId) : current));
   };
 
-  const handleAddFiles = (fileList: FileList | null) => {
+  const handleAddFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     const incoming = Array.from(fileList);
-    setAttachments((prev) => [...prev, ...incoming]);
+    const prepared = await Promise.all(incoming.map((file) => prepareEmgAttachment(file, { preserveOriginal: preserveOriginalAttachments })));
+    setOriginalAttachments((prev) => [...prev, ...incoming]);
+    setAttachments((prev) => [...prev, ...prepared.map((item) => item.file)]);
+    setAttachmentPreparations((prev) => [...prev, ...prepared.map((item, index) => ({ ...item, sourceName: incoming[index].name }))]);
+  };
+
+  const handlePreserveOriginalAttachmentsChange = async (value: boolean) => {
+    setPreserveOriginalAttachments(value);
+    const prepared = await Promise.all(originalAttachments.map((file) => prepareEmgAttachment(file, { preserveOriginal: value })));
+    setAttachments(prepared.map((item) => item.file));
+    setAttachmentPreparations(prepared.map((item, index) => ({ ...item, sourceName: originalAttachments[index].name })));
   };
 
   const handleCreateInlineSupplier = async () => {
@@ -305,12 +320,12 @@ export default function EmgSiteMovements() {
     }
 
     if (validLines.some((line) => !Number.isFinite(computeLineTotal(line)) || computeLineTotal(line) <= 0)) {
-      setMessage({ severity: 'error', text: 'Enter a positive amount or valid quantity and unit price for every line.' });
+      setMessage({ severity: 'error', text: 'يرجى إدخال مبلغ موجب أو كمية وسعر وحدة صحيحين لكل بند.' });
       return;
     }
     const requestedPartial = Number(header.partialPaidAmount);
     if (header.paymentMode === 'partial' && (!Number.isFinite(requestedPartial) || requestedPartial <= 0 || requestedPartial > grandTotal)) {
-      setMessage({ severity: 'error', text: 'Partial payment must be greater than zero and no more than the invoice total.' });
+      setMessage({ severity: 'error', text: 'يجب أن يكون الدفع الجزئي أكبر من صفر ولا يتجاوز إجمالي الفاتورة.' });
       return;
     }
     setSaving(true);
@@ -330,7 +345,7 @@ export default function EmgSiteMovements() {
       if (header.supplierId) {
         const total = validLines.reduce((sum, line) => sum + computeLineTotal(line), 0);
         if (header.currency !== 'EGP') {
-          setMessage({ severity: 'error', text: 'Supplier invoices are supported in EGP only.' });
+          setMessage({ severity: 'error', text: 'فواتير الموردين مدعومة بالجنيه المصري فقط.' });
           return;
         }
         const initialPayment = header.paymentMode === 'cash'
@@ -384,7 +399,7 @@ export default function EmgSiteMovements() {
       if (attachments.length > 0 && attachmentEntityId) {
         for (const file of attachments) {
           try {
-            await uploadEmgAttachment(attachmentEntityType, attachmentEntityId, file);
+            await uploadEmgAttachment(attachmentEntityType, attachmentEntityId, file, { prepared: true });
           } catch {
             uploadFailures += 1;
           }
@@ -402,6 +417,8 @@ export default function EmgSiteMovements() {
 
       setLines([createEmptyLine()]);
       setAttachments([]);
+      setOriginalAttachments([]);
+      setAttachmentPreparations([]);
       setSuggestion(null);
       if (keepOpen) {
         // Preserve sticky defaults (date, supplier, category, paymentMethod) for rapid entry
@@ -477,6 +494,9 @@ export default function EmgSiteMovements() {
       header={header}
       lines={lines}
       attachments={attachments}
+      preserveOriginalAttachments={preserveOriginalAttachments}
+      onPreserveOriginalAttachmentsChange={(value) => void handlePreserveOriginalAttachmentsChange(value)}
+      attachmentPreparations={attachmentPreparations}
       activeSuppliers={activeSuppliers}
       activeContractors={activeContractors}
       workCategories={workCategories}
@@ -491,7 +511,11 @@ export default function EmgSiteMovements() {
       addLine={addLine}
       removeLine={removeLine}
       handleAddFiles={handleAddFiles}
-      onRemoveAttachment={(idx) => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+      onRemoveAttachment={(idx) => {
+        setAttachments((prev) => prev.filter((_, i) => i !== idx));
+        setOriginalAttachments((prev) => prev.filter((_, i) => i !== idx));
+        setAttachmentPreparations((prev) => prev.filter((_, i) => i !== idx));
+      }}
       ensureWorkCategory={ensureWorkCategory}
       applySuggestion={applySuggestion}
       onClose={() => !saving && setCreateOpen(false)}

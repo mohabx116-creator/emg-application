@@ -1,5 +1,11 @@
 import axios from 'utils/axios';
-import { compressEmgImage } from 'utils/emgImageCompression';
+import { compressEmgImage, type EmgImageCompressionOptions, type EmgImageCompressionResult } from 'utils/emgImageCompression';
+
+export type EmgAttachmentUploadOptions = EmgImageCompressionOptions & { prepared?: boolean };
+
+export function prepareEmgAttachment(file: File, options?: EmgImageCompressionOptions): Promise<EmgImageCompressionResult> {
+  return compressEmgImage(file, options);
+}
 
 export type EmgProject = {
   id: number;
@@ -835,9 +841,11 @@ export async function uploadEmgAttachment(
   entityType: string,
   entityId: number,
   file: File,
-  options?: { preserveOriginal?: boolean }
+  options?: EmgAttachmentUploadOptions
 ): Promise<void> {
-  const prepared = await compressEmgImage(file, options);
+  const prepared = options?.prepared
+    ? { file, originalBytes: file.size, preparedBytes: file.size, compressed: false, status: 'unchanged' as const }
+    : await compressEmgImage(file, options);
   const body = new FormData();
   body.append('file', prepared.file);
   await axios.post(`/api/attachments/${entityType}/${entityId}`, body, {

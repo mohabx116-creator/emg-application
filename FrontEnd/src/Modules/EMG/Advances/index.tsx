@@ -31,12 +31,13 @@ import { Link, useParams } from 'react-router-dom';
 import { IconArrowRight, IconCalendar, IconCamera, IconCash, IconFileSpreadsheet, IconPlus, IconReceipt, IconRefresh, IconTrash, IconX } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
-import { createEmgAdvance, deleteEmgTransaction, EmgAdvance, EmgAdvanceLedger, getEmgAdvanceLedger, uploadEmgAttachment } from 'api/emg';
+import { createEmgAdvance, deleteEmgTransaction, EmgAdvance, EmgAdvanceLedger, getEmgAdvanceLedger, prepareEmgAttachment, uploadEmgAttachment } from 'api/emg';
 import useAuth from 'hooks/useAuth';
 import { invalidateEmgCache, useEmgProjectsCache } from 'hooks/useEmgData';
 import { useActiveProject } from 'contexts/ActiveProjectContext';
 import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 import FinancialSummary from '../FinancialSummary';
+import EmgAttachmentQualityControl, { type EmgPreparedAttachment } from 'ui-component/emg/EmgAttachmentQualityControl';
 
 const MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024;
 const ALLOWED_ATTACHMENT_EXTENSIONS = new Set(['pdf', 'jpg', 'jpeg', 'png', 'webp', 'xlsx', 'xls', 'doc', 'docx']);
@@ -100,6 +101,9 @@ export default function EmgAdvances() {
     notes: ''
   });
   const [attachment, setAttachment] = useState<File | null>(null);
+  const [originalAttachment, setOriginalAttachment] = useState<File | null>(null);
+  const [attachmentPreparation, setAttachmentPreparation] = useState<EmgPreparedAttachment | null>(null);
+  const [preserveOriginalAttachment, setPreserveOriginalAttachment] = useState(false);
 
   const activeProject = useMemo(
     () => (lockedProjectId ? projects.find((p) => p.id === lockedProjectId) || null : null),
@@ -173,7 +177,7 @@ export default function EmgAdvances() {
       if (attachment) {
         setUploadingAttachment(true);
         try {
-          await uploadEmgAttachment('advance-payment', created.id, attachment);
+          await uploadEmgAttachment('advance-payment', created.id, attachment, { prepared: true });
           text = 'تم تسجيل الدفعة ورفع المرفق بنجاح.';
         } catch {
           severity = 'warning';
@@ -185,6 +189,8 @@ export default function EmgAdvances() {
       setMessage({ severity, text });
       setForm((previous) => ({ ...previous, amount: '', reference: '', notes: '' }));
       setAttachment(null);
+      setOriginalAttachment(null);
+      setAttachmentPreparation(null);
       setOpen(false);
       await Promise.all([invalidateEmgCache('emg/advances'), invalidateEmgCache('emg/projects')]);
       load();
@@ -193,6 +199,33 @@ export default function EmgAdvances() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const prepareSelectedAttachment = async (selected: File | null, input: HTMLInputElement) => {
+    if (!selected) return;
+    const error = getAttachmentError(selected);
+    if (error) {
+      setAttachment(null);
+      setOriginalAttachment(null);
+      setAttachmentPreparation(null);
+      setMessage({ severity: 'error', text: error });
+      input.value = '';
+      return;
+    }
+    setMessage(null);
+    const prepared = await prepareEmgAttachment(selected, { preserveOriginal: preserveOriginalAttachment });
+    setOriginalAttachment(selected);
+    setAttachment(prepared.file);
+    setAttachmentPreparation({ ...prepared, sourceName: selected.name });
+    input.value = '';
+  };
+
+  const changeAttachmentQuality = async (value: boolean) => {
+    setPreserveOriginalAttachment(value);
+    if (!originalAttachment) return;
+    const prepared = await prepareEmgAttachment(originalAttachment, { preserveOriginal: value });
+    setAttachment(prepared.file);
+    setAttachmentPreparation({ ...prepared, sourceName: originalAttachment.name });
   };
 
   const [pendingDelete, setPendingDelete] = useState<EmgAdvance | null>(null);
@@ -1143,7 +1176,7 @@ export default function EmgAdvances() {
                           return;
                         }
                         setMessage(null);
-                        setAttachment(selected);
+                        void prepareSelectedAttachment(selected, e.currentTarget);
                         e.currentTarget.value = '';
                       }}
                     />
@@ -1166,12 +1199,18 @@ export default function EmgAdvances() {
                           return;
                         }
                         setMessage(null);
-                        setAttachment(selected);
+                        void prepareSelectedAttachment(selected, e.currentTarget);
                         e.currentTarget.value = '';
                       }}
                     />
                   </Button>
                 </Stack>
+                <EmgAttachmentQualityControl
+                  preserveOriginal={preserveOriginalAttachment}
+                  onChange={(value) => void changeAttachmentQuality(value)}
+                  attachment={attachmentPreparation}
+                  disabled={saving}
+                />
               </Grid>
               <Grid size={{ xs: 12 }}>
                 <Stack direction="row" spacing={1.5} justifyContent="flex-end">

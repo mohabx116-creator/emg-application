@@ -38,6 +38,7 @@ import {
 } from '@tabler/icons-react';
 import { EmgContractor, EmgEntrySuggestion, EmgProject, EmgSupplier } from 'api/emg';
 import { formatFinancialAmount } from '../FinancialSummary';
+import EmgAttachmentQualityControl, { type EmgPreparedAttachment } from 'ui-component/emg/EmgAttachmentQualityControl';
 
 export type InvoiceLine = {
   id: string;
@@ -109,8 +110,11 @@ type NewTransactionModalFormProps = {
   updateLine: (lineId: string, key: keyof InvoiceLine, value: string) => void;
   addLine: () => void;
   removeLine: (lineId: string) => void;
-  handleAddFiles: (files: FileList | null) => void;
+  handleAddFiles: (files: FileList | null) => Promise<void>;
   onRemoveAttachment: (index: number) => void;
+  preserveOriginalAttachments: boolean;
+  onPreserveOriginalAttachmentsChange: (value: boolean) => void;
+  attachmentPreparations: EmgPreparedAttachment[];
   ensureWorkCategory: () => Promise<void>;
   applySuggestion: () => void;
   onClose: () => void;
@@ -157,6 +161,9 @@ export default function NewTransactionModalForm({
   removeLine,
   handleAddFiles,
   onRemoveAttachment,
+  preserveOriginalAttachments,
+  onPreserveOriginalAttachmentsChange,
+  attachmentPreparations,
   ensureWorkCategory,
   applySuggestion,
   onClose,
@@ -1025,7 +1032,7 @@ export default function NewTransactionModalForm({
                       sx={{ borderRadius: 99, fontWeight: 700, fontSize: '0.75rem' }}
                     >
                       الكاميرا
-                      <input hidden type="file" accept="image/*" capture="environment" onChange={(e) => handleAddFiles(e.target.files)} />
+                      <input hidden type="file" accept="image/*" capture="environment" onChange={(e) => { void handleAddFiles(e.target.files); e.currentTarget.value = ''; }} />
                     </Button>
                     <Button
                       component="label"
@@ -1040,10 +1047,17 @@ export default function NewTransactionModalForm({
                         multiple
                         type="file"
                         accept=".pdf,.jpg,.jpeg,.png,.webp"
-                        onChange={(e) => handleAddFiles(e.target.files)}
+                        onChange={(e) => { void handleAddFiles(e.target.files); e.currentTarget.value = ''; }}
                       />
                     </Button>
                   </Stack>
+
+                  <EmgAttachmentQualityControl
+                    preserveOriginal={preserveOriginalAttachments}
+                    onChange={onPreserveOriginalAttachmentsChange}
+                    attachment={attachmentPreparations[0]}
+                    disabled={saving}
+                  />
 
                   {attachments.length > 0 && (
                     <Stack direction="row" spacing={0.75} flexWrap="wrap" justifyContent="center" useFlexGap sx={{ mt: 0.5, width: '100%' }}>

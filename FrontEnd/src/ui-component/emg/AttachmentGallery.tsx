@@ -13,7 +13,8 @@ import {
   Typography
 } from '@mui/material';
 import { IconDownload, IconEye, IconFile } from '@tabler/icons-react';
-import { downloadEmgAttachment, EmgAttachment, getEmgAttachmentPreviewUrl, getEmgAttachments, uploadEmgAttachment } from 'api/emg';
+import { downloadEmgAttachment, EmgAttachment, getEmgAttachmentPreviewUrl, getEmgAttachments, prepareEmgAttachment, uploadEmgAttachment } from 'api/emg';
+import EmgAttachmentQualityControl, { type EmgPreparedAttachment } from 'ui-component/emg/EmgAttachmentQualityControl';
 
 type Props = {
   entityType: string;
@@ -31,6 +32,8 @@ export default function AttachmentGallery({ entityType, entityId, title = 'ال�
   const [previewFile, setPreviewFile] = useState<EmgAttachment | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [originalQuality, setOriginalQuality] = useState(false);
+  const [attachmentPreparation, setAttachmentPreparation] = useState<EmgPreparedAttachment | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -79,7 +82,9 @@ export default function AttachmentGallery({ entityType, entityId, title = 'ال�
     if (!file) return;
     setUploading(true);
     try {
-      await uploadEmgAttachment(entityType, entityId, file);
+      const prepared = await prepareEmgAttachment(file, { preserveOriginal: originalQuality });
+      setAttachmentPreparation({ ...prepared, sourceName: file.name });
+      await uploadEmgAttachment(entityType, entityId, prepared.file, { prepared: true });
       await load();
       onMessage?.({ severity: 'success', text: 'تم رفع المرفق بنجاح.' });
     } catch (error: any) {
@@ -87,6 +92,11 @@ export default function AttachmentGallery({ entityType, entityId, title = 'ال�
     } finally {
       setUploading(false);
     }
+  };
+
+  const changeOriginalQuality = (value: boolean) => {
+    setOriginalQuality(value);
+    setAttachmentPreparation(null);
   };
 
   const isImage = previewFile?.contentType.startsWith('image/') ?? false;
@@ -104,6 +114,12 @@ export default function AttachmentGallery({ entityType, entityId, title = 'ال�
           </Button>
         </Stack>
       </Stack>
+      <EmgAttachmentQualityControl
+        preserveOriginal={originalQuality}
+        onChange={changeOriginalQuality}
+        attachment={attachmentPreparation ?? undefined}
+        disabled={uploading}
+      />
       {loading ? (
         <Box sx={{ display: 'grid', placeItems: 'center', py: 3 }}>
           <CircularProgress size={24} />
