@@ -129,7 +129,7 @@ export default function ApprovedHistoryImport() {
     <MainCard title="مراجعة واستيراد أرشيف Excel">
       <Stack spacing={2.5}>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }}>
-          <TextField select label="المشروع المستهدف" value={projectId} disabled={busy} sx={{ minWidth: 280 }}
+          <TextField select label="المشروع المستهدف" value={projectId} disabled={busy} sx={{ minWidth: { xs: 0, sm: 280 }, width: { xs: '100%', md: 'auto' } }}
             onChange={(event) => { resetReview(); setBatches([]); setProjectId(event.target.value); }}>
             <MenuItem value="" disabled>اختر مشروعاً</MenuItem>
             {projects.map((project) => <MenuItem key={project.id} value={String(project.id)}>{project.name} — {project.code}</MenuItem>)}
@@ -162,7 +162,7 @@ export default function ApprovedHistoryImport() {
             </Typography>
             <Reconciliation key={preview.snapshotId} controls={preview.workbook.reconciliations} />
             <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }}>
-              <TextField select label="القسم" value={filter} sx={{ minWidth: 275 }} onChange={(event) => { setFilter(event.target.value); setPage(0); }}>
+              <TextField select label="القسم" value={filter} sx={{ minWidth: { xs: 0, sm: 275 }, width: { xs: '100%', md: 'auto' } }} onChange={(event) => { setFilter(event.target.value); setPage(0); }}>
                 <MenuItem value="all">كل الأقسام</MenuItem>
                 {preview.workbook.sections.map((section) => <MenuItem key={section.sectionId} value={section.sectionId}>
                   {section.sheetName} · {section.sourceRange} · {section.requiresMapping ? 'يحتاج مراجعة' : section.mappingFamily}

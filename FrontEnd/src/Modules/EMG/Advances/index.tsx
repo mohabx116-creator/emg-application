@@ -30,6 +30,7 @@ import {
 import { Link, useParams } from 'react-router-dom';
 import { IconArrowRight, IconCalendar, IconCamera, IconCash, IconFileSpreadsheet, IconPlus, IconReceipt, IconRefresh, IconTrash, IconX } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
+import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import { createEmgAdvance, deleteEmgTransaction, EmgAdvance, EmgAdvanceLedger, getEmgAdvanceLedger, uploadEmgAttachment } from 'api/emg';
 import useAuth from 'hooks/useAuth';
 import { invalidateEmgCache, useEmgProjectsCache } from 'hooks/useEmgData';
@@ -194,8 +195,16 @@ export default function EmgAdvances() {
     }
   };
 
-  const remove = async (advance: EmgAdvance) => {
-    if (!window.confirm('سيتم حذف الدفعة نهائيًا وإزالة آثارها غير المرتبطة. هل تريد المتابعة؟')) return;
+  const [pendingDelete, setPendingDelete] = useState<EmgAdvance | null>(null);
+
+  const remove = (advance: EmgAdvance) => {
+    setPendingDelete(advance);
+  };
+
+  const confirmRemove = async () => {
+    const advance = pendingDelete;
+    if (!advance) return;
+    setPendingDelete(null);
     try {
       await deleteEmgTransaction('advance-payment', advance.id);
       setMessage({ severity: 'success', text: 'تم حذف الدفعة نهائيًا.' });
@@ -1178,6 +1187,13 @@ export default function EmgAdvances() {
           </Box>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="تأكيد حذف الدفعة"
+        message="سيتم حذف الدفعة نهائيًا وإزالة آثارها غير المرتبطة. هل تريد المتابعة؟"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => void confirmRemove()}
+      />
     </Box>
   );
 }

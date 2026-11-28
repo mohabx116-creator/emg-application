@@ -223,14 +223,14 @@ export default function EmgAttendance() {
                     />
                   </Box>
 
-                  <Stack direction={{ xs: 'row', md: 'column' }} spacing={1.25} sx={{ flexShrink: 0 }}>
+                  <Stack direction={{ xs: 'column', sm: 'row', md: 'column' }} spacing={1.25} sx={{ flexShrink: 0, width: { xs: '100%', sm: 'auto' } }}>
                     <Button
                       variant="contained"
                       color="secondary"
                       disabled={saving || Boolean(attendance)}
                       startIcon={<IconLogin size={18} />}
                       onClick={checkIn}
-                      sx={{ borderRadius: 2, fontWeight: 700, minWidth: 150 }}
+                      sx={{ borderRadius: 2, fontWeight: 700, minWidth: { xs: 0, sm: 150 }, width: { xs: '100%', sm: 'auto' } }}
                     >
                       تسجيل الحضور
                     </Button>
@@ -240,7 +240,7 @@ export default function EmgAttendance() {
                       disabled={saving || !attendance || Boolean(attendance.checkOutAtUtc)}
                       startIcon={<IconLogout size={18} />}
                       onClick={checkOut}
-                      sx={{ borderRadius: 2, fontWeight: 700, minWidth: 150 }}
+                      sx={{ borderRadius: 2, fontWeight: 700, minWidth: { xs: 0, sm: 150 }, width: { xs: '100%', sm: 'auto' } }}
                     >
                       تسجيل الانصراف
                     </Button>

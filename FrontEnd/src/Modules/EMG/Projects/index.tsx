@@ -805,7 +805,7 @@ export default function EmgProjects() {
           <Typography variant="body2" color="text.secondary">
             عرض {Math.min((page - 1) * pageSize + 1, filteredProjects.length)} - {Math.min(page * pageSize, filteredProjects.length)} من {filteredProjects.length} مشروع
           </Typography>
-          <Stack direction="row" spacing={2} alignItems="center">
+          <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" justifyContent="center" useFlexGap>
             <FormControl size="small" sx={{ minWidth: 125 }}>
               <InputLabel>عدد الكروت</InputLabel>
               <Select value={pageSize} label="عدد الكروت" onChange={(event) => setPageSize(Number(event.target.value))}>

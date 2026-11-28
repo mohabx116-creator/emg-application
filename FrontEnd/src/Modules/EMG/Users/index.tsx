@@ -454,12 +454,12 @@ export default function EmgUsers() {
                     <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
                       <Stack direction="row" spacing={0.5} justifyContent="center">
                         <Tooltip title="تعديل المستخدم والمشروعات">
-                          <IconButton size="small" color="primary" onClick={() => openEdit(item)}>
+                          <IconButton aria-label="تعديل المستخدم والمشروعات" size="small" color="primary" onClick={() => openEdit(item)}>
                             <IconEdit size={18} />
                           </IconButton>
                         </Tooltip>
                         <Tooltip title="إعادة تعيين كلمة المرور">
-                          <IconButton size="small" color="warning" onClick={() => setResetTarget(item)}>
+                          <IconButton aria-label="إعادة تعيين كلمة المرور" size="small" color="warning" onClick={() => setResetTarget(item)}>
                             <IconKey size={18} />
                           </IconButton>
                         </Tooltip>
@@ -471,7 +471,7 @@ export default function EmgUsers() {
                           </Tooltip>
                         )}
                         <Tooltip title={item.isActive ? 'تعطيل الحساب بأمان' : 'تفعيل الحساب'}>
-                          <IconButton size="small" color={item.isActive ? 'error' : 'success'} onClick={() => void toggleActive(item)}>
+                          <IconButton aria-label={item.isActive ? 'تعطيل الحساب بأمان' : 'تفعيل الحساب'} size="small" color={item.isActive ? 'error' : 'success'} onClick={() => void toggleActive(item)}>
                             {item.isActive ? <IconUserX size={18} /> : <IconUserCheck size={18} />}
                           </IconButton>
                         </Tooltip>
@@ -491,7 +491,7 @@ export default function EmgUsers() {
           <Typography variant="h3" sx={{ fontWeight: 800 }}>
             {editing ? 'تعديل بيانات المستخدم' : 'إضافة مستخدم جديد'}
           </Typography>
-          <IconButton onClick={closeDialog} size="small">
+          <IconButton aria-label="إغلاق" onClick={closeDialog} size="small">
             <IconX size={20} />
           </IconButton>
         </DialogTitle>

@@ -121,7 +121,7 @@ export default function Customization() {
                   <Button variant="outlined" color="error" size="small" onClick={handleReset}>
                     Reset
                   </Button>
-                  <IconButton sx={{ p: 0, color: 'grey.600' }} onClick={handleToggle}>
+                  <IconButton aria-label="إغلاق التخصيص" sx={{ p: 0, color: 'grey.600' }} onClick={handleToggle}>
                     <IconPlus size={24} style={{ transform: 'rotate(45deg)' }} />
                   </IconButton>
                 </Stack>
@@ -140,8 +140,8 @@ export default function Customization() {
                   onChange={handleChange}
                   aria-label="basic tabs example"
                 >
-                  <Tab label={<IconColorSwatch />} {...a11yProps(0)} sx={{ width: '50%' }} />
-                  <Tab label={<IconTextSize />} {...a11yProps(1)} sx={{ width: '50%' }} />
+                  <Tab aria-label="الألوان والمظهر" label={<IconColorSwatch />} {...a11yProps(0)} sx={{ width: '50%' }} />
+                  <Tab aria-label="الخطوط والتنسيق" label={<IconTextSize />} {...a11yProps(1)} sx={{ width: '50%' }} />
                 </Tabs>
               </Box>
               <CustomTabPanel value={value} index={0}>

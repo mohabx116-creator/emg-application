@@ -49,6 +49,7 @@ import useAuth from 'hooks/useAuth';
 import { invalidateEmgCache, useEmgSuppliersCache } from 'hooks/useEmgData';
 import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 import WorkSectionShell, { WorkSectionSkeleton, WorkStatusChip } from '../WorkSectionShell';
+import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import NewTransactionModalForm, { InvoiceHeaderForm, InvoiceLine, PaymentMode } from './NewTransactionModalForm';
 
 function generateInvoiceNumber(): string {
@@ -403,8 +404,16 @@ export default function EmgSiteMovements() {
     }
   };
 
-  const deleteMovement = async (movement: EmgSiteMovement) => {
-    if (!window.confirm('هل تريد حذف هذه الحركة نهائيًا؟')) return;
+  const [pendingDelete, setPendingDelete] = useState<EmgSiteMovement | null>(null);
+
+  const deleteMovement = (movement: EmgSiteMovement) => {
+    setPendingDelete(movement);
+  };
+
+  const confirmDeleteMovement = async () => {
+    const movement = pendingDelete;
+    if (!movement) return;
+    setPendingDelete(null);
     setMessage(null);
     try {
       if (movement.invoiceId) await deleteEmgSupplierInvoice(movement.invoiceId);
@@ -777,6 +786,13 @@ export default function EmgSiteMovements() {
           </Stack>
         )}
       </Drawer>
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="تأكيد حذف الحركة"
+        message="هل تريد حذف هذه الحركة نهائيًا؟"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => void confirmDeleteMovement()}
+      />
     </>
   );
 }

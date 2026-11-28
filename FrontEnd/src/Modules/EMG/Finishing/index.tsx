@@ -33,6 +33,7 @@ import {
 import { IconCamera, IconPaperclip, IconPlus, IconTrash, IconX } from '@tabler/icons-react';
 import { useParams } from 'react-router-dom';
 import AttachmentGallery from 'ui-component/emg/AttachmentGallery';
+import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import SmartEntryAdvisor from 'ui-component/emg/SmartEntryAdvisor';
 import {
   createEmgFinishing,
@@ -139,8 +140,16 @@ export default function EmgFinishing() {
     }
   };
 
-  const deleteRecord = async (record: EmgFinishing) => {
-    if (!window.confirm('هل تريد حذف هذا السجل نهائيًا؟')) return;
+  const [pendingDelete, setPendingDelete] = useState<EmgFinishing | null>(null);
+
+  const deleteRecord = (record: EmgFinishing) => {
+    setPendingDelete(record);
+  };
+
+  const confirmDeleteRecord = async () => {
+    const record = pendingDelete;
+    if (!record) return;
+    setPendingDelete(null);
     setMessage(null);
     try {
       await deleteEmgTransaction('finishing', record.id);
@@ -486,12 +495,19 @@ export default function EmgFinishing() {
       <Dialog open={attachmentTarget !== null} onClose={() => setAttachmentTarget(null)} fullWidth maxWidth="md">
         <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           مرفقات سجل التشطيبات
-          <IconButton onClick={() => setAttachmentTarget(null)} size="small">
+          <IconButton aria-label="إغلاق" onClick={() => setAttachmentTarget(null)} size="small">
             <IconX size={18} />
           </IconButton>
         </DialogTitle>
         <DialogContent dividers>{attachmentTarget !== null && <AttachmentGallery entityType="finishing" entityId={attachmentTarget} />}</DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="تأكيد حذف السجل"
+        message="هل تريد حذف هذا السجل نهائيًا؟"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => void confirmDeleteRecord()}
+      />
     </>
   );
 }
