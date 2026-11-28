@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -19,26 +19,20 @@ import {
 } from '@mui/material';
 import {
   IconArrowRight,
-  IconCheck,
   IconDownload,
   IconEdit,
   IconEye,
   IconFile,
-  IconSend,
-  IconTransfer,
-  IconTrash,
-  IconX
+  IconTrash
 } from '@tabler/icons-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import MainCard from 'ui-component/cards/MainCard';
 import {
-  deleteEmgSiteMovement,
   downloadEmgAttachment,
   EmgAttachment,
   EmgSiteMovement,
   EmgWorkflowAudit,
   EmgWorkflowResult,
-  executeEmgWorkflow,
   getEmgAttachmentPreviewUrl,
   getEmgAttachments,
   getEmgSiteMovement,
@@ -73,6 +67,7 @@ export default function EmgSiteMovementDetails() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const loadSequence = useRef(0);
   const [editForm, setEditForm] = useState({
     description: '',
     expenseCategory: '',
@@ -85,9 +80,11 @@ export default function EmgSiteMovementDetails() {
   });
 
   const load = async () => {
+    const sequence = ++loadSequence.current;
     setLoading(true);
     try {
       const data = await getEmgSiteMovement(id);
+      if (sequence !== loadSequence.current) return;
       setMovement(data);
       setEditForm({
         description: data.description,
@@ -104,18 +101,22 @@ export default function EmgSiteMovementDetails() {
         getEmgWorkflowHistory('site-movement', id).catch(() => []),
         getEmgWorkflowAudit('site-movement', id).catch(() => null)
       ]);
+      if (sequence !== loadSequence.current) return;
       setAttachments(files);
       setHistory(actions);
       setAudit(auditResult);
     } catch {
+      if (sequence !== loadSequence.current) return;
       setMessage({ severity: 'error', text: 'تعذر تحميل تفاصيل الحركة.' });
     } finally {
+      if (sequence !== loadSequence.current) return;
       setLoading(false);
     }
   };
 
   useEffect(() => {
     if (Number.isInteger(id)) load();
+    return () => { loadSequence.current += 1; };
   }, [id]);
 
   const closePreview = () => {
@@ -123,6 +124,10 @@ export default function EmgSiteMovementDetails() {
     setPreviewUrl(null);
     setPreviewFile(null);
   };
+
+  useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
 
   const openPreview = async (file: EmgAttachment) => {
     closePreview();
@@ -157,6 +162,7 @@ export default function EmgSiteMovementDetails() {
     }
   };
 
+  /*
   const action = async (name: string) => {
     if (!movement) return;
     setBusy(true);
@@ -172,6 +178,7 @@ export default function EmgSiteMovementDetails() {
     }
   };
 
+  */
   const saveEdit = async () => {
     if (!movement) return;
     if (movement.invoiceId) {
@@ -215,6 +222,7 @@ export default function EmgSiteMovementDetails() {
     }
   };
 
+  /*
   const remove = async () => {
     if (!movement || !window.confirm('هل أنت متأكد من حذف هذه الحركة؟ لا يمكن التراجع عن الحذف.')) return;
     setBusy(true);
@@ -228,6 +236,7 @@ export default function EmgSiteMovementDetails() {
     }
   };
 
+  */
   const removePermanently = async () => {
     if (!movement) return;
     if (!window.confirm('هل تريد حذف الحركة نهائيًا؟')) return;

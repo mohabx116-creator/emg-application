@@ -50,7 +50,7 @@ import { invalidateEmgCache, invalidateEmgFinancialCaches, useEmgSuppliersCache 
 import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 import WorkSectionShell, { WorkSectionSkeleton, WorkStatusChip } from '../WorkSectionShell';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
-import NewTransactionModalForm, { InvoiceHeaderForm, InvoiceLine, PaymentMode } from './NewTransactionModalForm';
+import NewTransactionModalForm, { InvoiceHeaderForm, InvoiceLine } from './NewTransactionModalForm';
 
 function generateInvoiceNumber(): string {
   const now = new Date();
