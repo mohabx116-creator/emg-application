@@ -29,6 +29,7 @@ import {
 } from '@tabler/icons-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import MainCard from 'ui-component/cards/MainCard';
+import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import {
   downloadEmgAttachment,
   EmgAttachment,
@@ -233,10 +234,14 @@ export default function EmgSiteMovementDetails() {
   };
 
   */
-  const removePermanently = async () => {
-    if (!canDelete) return;
-    if (!movement) return;
-    if (!window.confirm('هل تريد حذف الحركة نهائيًا؟')) return;
+  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const removePermanently = () => {
+    if (!canDelete || !movement) return;
+    setConfirmRemoveOpen(true);
+  };
+  const confirmRemovePermanently = async () => {
+    setConfirmRemoveOpen(false);
+    if (!canDelete || !movement) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -529,6 +534,7 @@ export default function EmgSiteMovementDetails() {
           )}
         </DialogContent>
       </Dialog>
+      <ConfirmDialog open={confirmRemoveOpen} title="تأكيد حذف الحركة" message="هل تريد حذف الحركة نهائيًا؟" onCancel={() => setConfirmRemoveOpen(false)} onConfirm={() => void confirmRemovePermanently()} />
     </Box>
   );
 }

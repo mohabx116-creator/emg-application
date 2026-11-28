@@ -28,6 +28,7 @@ import {
 } from '@mui/material';
 import { IconArrowRight, IconCash, IconPlus, IconReceipt, IconTrash, IconTruckDelivery } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
+import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import AttachmentGallery from 'ui-component/emg/AttachmentGallery';
 import {
   correctEmgTransaction,
@@ -251,9 +252,15 @@ export default function SupplierDetails() {
     catch (e: any) { setWorkflowError(e?.response?.data?.message || e?.message || 'تعذر حفظ تصحيح الدفعة.'); }
     finally { setWorkflowBusy(false); }
   };
-  const remove = async (type: 'supplier-supply' | 'supplier-payment', entityId: number) => {
-    if (!window.confirm('سيتم حذف السجل نهائيًا. هل تريد المتابعة؟')) return;
-    try { await deleteEmgTransaction(type, entityId); setMessage({ severity: 'success', text: 'تم حذف السجل نهائيًا.' }); load(); }
+  const [pendingDelete, setPendingDelete] = useState<{ type: 'supplier-supply' | 'supplier-payment'; entityId: number } | null>(null);
+  const remove = (type: 'supplier-supply' | 'supplier-payment', entityId: number) => {
+    setPendingDelete({ type, entityId });
+  };
+  const confirmRemove = async () => {
+    const target = pendingDelete;
+    setPendingDelete(null);
+    if (!target) return;
+    try { await deleteEmgTransaction(target.type, target.entityId); setMessage({ severity: 'success', text: 'تم حذف السجل نهائيًا.' }); load(); }
     catch (e: any) { setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر حذف السجل لوجود اعتماديات.' }); }
   };
 
@@ -493,6 +500,8 @@ export default function SupplierDetails() {
                     preserveOriginal={supplyDraft.originalQuality}
                     onChange={supplyDraft.changeQuality}
                     attachment={supplyDraft.entries[0]?.result}
+                    preparing={supplyDraft.preparing}
+                    onClear={supplyAttachment ? () => supplyDraft.reset() : undefined}
                     disabled={saving}
                   />
                   <Button type="submit" disabled={saving || supplyDraft.preparing || duplicateInvoice || supplyTotal <= 0} variant="contained" startIcon={<IconPlus size={18} />}>
@@ -582,6 +591,8 @@ export default function SupplierDetails() {
                     preserveOriginal={paymentDraft.originalQuality}
                     onChange={paymentDraft.changeQuality}
                     attachment={paymentDraft.entries[0]?.result}
+                    preparing={paymentDraft.preparing}
+                    onClear={paymentAttachment ? () => paymentDraft.reset() : undefined}
                     disabled={saving}
                   />
                   <Button type="submit" disabled={saving || paymentDraft.preparing} variant="contained" color="success" startIcon={<IconCash size={18} />}>
@@ -652,6 +663,7 @@ export default function SupplierDetails() {
           )}
         </DialogContent>
       </Dialog>
+      <ConfirmDialog open={Boolean(pendingDelete)} title="تأكيد حذف السجل" message="سيتم حذف السجل نهائيًا. هل تريد المتابعة؟" onCancel={() => setPendingDelete(null)} onConfirm={() => void confirmRemove()} />
     </Box>
   );
 }

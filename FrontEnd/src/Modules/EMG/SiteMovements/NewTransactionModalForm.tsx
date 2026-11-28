@@ -1057,7 +1057,8 @@ export default function NewTransactionModalForm({
                   <EmgAttachmentQualityControl
                     preserveOriginal={preserveOriginalAttachments}
                     onChange={onPreserveOriginalAttachmentsChange}
-                    attachment={attachmentPreparations[0]}
+                    attachments={attachmentPreparations}
+                    preparing={preparingAttachments}
                     disabled={saving}
                   />
 

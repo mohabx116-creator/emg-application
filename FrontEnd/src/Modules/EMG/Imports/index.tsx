@@ -23,6 +23,7 @@ import {
 } from '@mui/material';
 import { IconAlertTriangle, IconCheck, IconFileUpload, IconRefresh, IconShieldCheck } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
+import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import useAuth from 'hooks/useAuth';
 import { Link, useLocation } from 'react-router-dom';
 import axios from 'utils/axios';
@@ -172,15 +173,20 @@ export default function EmgImports() {
     await analyzeWorkbook(file, false);
   };
 
-  const handleCommitNewProject = async () => {
+  const [confirmCommitOpen, setConfirmCommitOpen] = useState(false);
+
+  const handleCommitNewProject = () => {
     if (!reviewed?.postingEnabled) return;
     if (!meta.name.trim()) {
       setError('يرجى إدخال اسم المشروع قبل تأكيد الاستيراد.');
       return;
     }
-    if (!window.confirm(reviewed.requiresExclusionConfirmation
-      ? 'سيتم استيراد الحركات المؤهلة وحفظ السجلات المستبعدة للمراجعة. هل تريد المتابعة؟'
-      : 'سيتم إنشاء المشروع واستيراد الحركات المؤهلة. هل تريد المتابعة؟')) return;
+    setConfirmCommitOpen(true);
+  };
+
+  const confirmCommitNewProject = async () => {
+    setConfirmCommitOpen(false);
+    if (!reviewed?.postingEnabled) return;
     setLoading(true);
     setError(null);
     try {
@@ -495,6 +501,15 @@ export default function EmgImports() {
           )}
         </Stack>
       )}
+      <ConfirmDialog
+        open={confirmCommitOpen}
+        title="تأكيد استيراد المشروع"
+        message={reviewed?.requiresExclusionConfirmation ? 'سيتم استيراد الحركات المؤهلة وحفظ السجلات المستبعدة للمراجعة. هل تريد المتابعة؟' : 'سيتم إنشاء المشروع واستيراد الحركات المؤهلة. هل تريد المتابعة؟'}
+        confirmLabel="تأكيد الاستيراد"
+        confirmColor="primary"
+        onCancel={() => setConfirmCommitOpen(false)}
+        onConfirm={() => void confirmCommitNewProject()}
+      />
     </Box>
   );
 }

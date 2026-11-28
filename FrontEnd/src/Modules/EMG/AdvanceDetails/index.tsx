@@ -26,6 +26,7 @@ import {
 } from '@mui/material';
 import { IconArrowRight, IconDownload, IconEdit, IconEye, IconFile, IconPlus, IconTrash } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
+import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import {
   allocateEmgAdvance,
   correctEmgTransaction,
@@ -160,7 +161,9 @@ export default function AdvanceDetails() {
   };
   const openEdit = () => { if (!advance) return; setMessage(null); setEditForm({ clientName: advance.clientName, payerName: advance.payerName, amount: String(advance.amount), paymentDate: advance.paymentDate?.slice(0, 10) ?? '', paymentMethod: advance.paymentMethod, reference: advance.reference || '', notes: advance.notes || '' }); setEditOpen(true); };
   const saveEdit = async (event: FormEvent) => { event.preventDefault(); if (!canEdit || editLock.current) return; editLock.current = true; setSaving(true); try { await correctEmgTransaction('advance-payment', id, { ...editForm, amount: Number(editForm.amount) }, 'تصحيح مباشر'); setEditOpen(false); setMessage({ severity: 'success', text: 'تم حفظ تصحيح الدفعة.' }); await load(); } catch (error: any) { setMessage({ severity: 'error', text: error?.message || 'تعذر تصحيح الدفعة.' }); } finally { editLock.current = false; setSaving(false); } };
-  const remove = async () => { if (!canDelete || !window.confirm('سيتم حذف الدفعة نهائيًا. هل تريد المتابعة؟')) return; try { await deleteEmgTransaction('advance-payment', id); void invalidateEmgCache('emg/projects'); void invalidateEmgCache('emg/advances'); navigate(advance ? `/emg/projects/${advance.projectId}/advances` : '/emg/advances'); } catch (error: any) { setMessage({ severity: 'error', text: error?.message || 'تعذر حذف الدفعة. قد توجد تخصيصات مرتبطة بها.' }); } };
+  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const remove = () => { if (!canDelete) return; setConfirmRemoveOpen(true); };
+  const confirmRemove = async () => { if (!canDelete) return; setConfirmRemoveOpen(false); try { await deleteEmgTransaction('advance-payment', id); void invalidateEmgCache('emg/projects'); void invalidateEmgCache('emg/advances'); navigate(advance ? `/emg/projects/${advance.projectId}/advances` : '/emg/advances'); } catch (error: any) { setMessage({ severity: 'error', text: error?.message || 'تعذر حذف الدفعة. قد توجد تخصيصات مرتبطة بها.' }); } };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!canSubmitAllocation) {
@@ -468,6 +471,13 @@ export default function AdvanceDetails() {
           )}
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={confirmRemoveOpen}
+        title="تأكيد حذف الدفعة"
+        message="سيتم حذف الدفعة نهائيًا. هل تريد المتابعة؟"
+        onCancel={() => setConfirmRemoveOpen(false)}
+        onConfirm={() => void confirmRemove()}
+      />
     </Box>
   );
 }

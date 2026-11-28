@@ -1181,6 +1181,8 @@ export default function EmgAdvances() {
                   preserveOriginal={draft.originalQuality}
                   onChange={draft.changeQuality}
                   attachment={draft.entries[0]?.result}
+                  preparing={draft.preparing}
+                  onClear={attachment ? () => draft.reset() : undefined}
                   disabled={saving}
                 />
               </Grid>

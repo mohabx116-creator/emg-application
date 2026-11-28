@@ -43,6 +43,7 @@ import {
   IconX
 } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
+import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import useAuth from 'hooks/useAuth';
 import {
   assignEmgUserProject,
@@ -233,11 +234,10 @@ export default function EmgUsers() {
     }
   };
 
-  const toggleActive = async (item: EmgUser) => {
+  const [pendingUserAction, setPendingUserAction] = useState<{ kind: 'disable' | 'delete'; item: EmgUser } | null>(null);
+
+  const executeToggleActive = async (item: EmgUser) => {
     const actionLabel = item.isActive ? 'تعطيل' : 'تفعيل';
-    if (item.isActive && !window.confirm(`هل تريد تعطيل حساب «${item.displayName}»؟ لن يتمكن المستخدم من تسجيل الدخول بعد التعطيل.`)) {
-      return;
-    }
     try {
       await updateEmgUser(item.id, {
         email: item.email,
@@ -253,12 +253,29 @@ export default function EmgUsers() {
     }
   };
 
+  const toggleActive = (item: EmgUser) => {
+    if (item.isActive) {
+      setPendingUserAction({ kind: 'disable', item });
+      return;
+    }
+    void executeToggleActive(item);
+  };
+
   const canDelete = (item: EmgUser) => (user?.role === 'admin' || user?.roles?.includes('admin')) &&
     !item.isActive && !item.roles.includes('admin');
-  const deleteUnused = async (item: EmgUser) => {
-    if (!window.confirm(`هل تريد حذف حساب «${item.displayName}» نهائيًا؟`)) return;
+  const deleteUnused = (item: EmgUser) => {
+    setPendingUserAction({ kind: 'delete', item });
+  };
+  const confirmUserAction = async () => {
+    const action = pendingUserAction;
+    setPendingUserAction(null);
+    if (!action) return;
+    if (action.kind === 'disable') {
+      await executeToggleActive(action.item);
+      return;
+    }
     try {
-      await deleteUnusedEmgUser(item.id);
+      await deleteUnusedEmgUser(action.item.id);
       setMessage({ type: 'success', text: 'تم حذف الحساب غير المستخدم.' });
       load();
     } catch (error: any) {
@@ -620,6 +637,18 @@ export default function EmgUsers() {
           </Button>
         </DialogActions>
       </Dialog>
+      <ConfirmDialog
+        open={Boolean(pendingUserAction)}
+        title={pendingUserAction?.kind === 'disable' ? 'تأكيد تعطيل الحساب' : 'تأكيد حذف الحساب'}
+        message={
+          pendingUserAction?.kind === 'disable'
+            ? `هل تريد تعطيل حساب «${pendingUserAction.item.displayName}»؟ لن يتمكن المستخدم من تسجيل الدخول بعد التعطيل.`
+            : `هل تريد حذف حساب «${pendingUserAction?.item.displayName || ''}» نهائيًا؟`
+        }
+        confirmLabel={pendingUserAction?.kind === 'disable' ? 'تعطيل الحساب' : 'حذف نهائي'}
+        onCancel={() => setPendingUserAction(null)}
+        onConfirm={() => void confirmUserAction()}
+      />
     </Box>
   );
 }

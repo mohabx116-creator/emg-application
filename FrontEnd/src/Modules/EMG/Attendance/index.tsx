@@ -26,6 +26,7 @@ import {
 } from '@mui/material';
 import { IconCalendar, IconClock, IconEdit, IconLogin, IconLogout, IconRefresh, IconTrash, IconUserCheck } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
+import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import { checkInAttendance, checkOutAttendance, correctEmgTransaction, deleteEmgTransaction, EmgAttendance as AttendanceRecord, getEmgAttendance, getTodayAttendance } from 'api/emg';
 import { getLocalIsoDate } from 'utils/emgFormatting';
 import useAuth from 'hooks/useAuth';
@@ -109,9 +110,15 @@ export default function EmgAttendance() {
     }
   };
 
-  const remove = async (record: AttendanceRecord) => {
+  const [pendingDelete, setPendingDelete] = useState<AttendanceRecord | null>(null);
+  const remove = (record: AttendanceRecord) => {
     if (!canCancel) return;
-    if (!window.confirm('سيتم حذف سجل الحضور نهائيًا. هل تريد المتابعة؟')) return;
+    setPendingDelete(record);
+  };
+  const confirmRemove = async () => {
+    const record = pendingDelete;
+    setPendingDelete(null);
+    if (!record || !canCancel) return;
     try { await deleteEmgTransaction('attendance', record.id); setMessage({ severity: 'success', text: 'تم حذف سجل الحضور.' }); load(selectedDate); }
     catch { setMessage({ severity: 'warning', text: 'تعذر حذف سجل الحضور.' }); }
   };
@@ -410,6 +417,7 @@ export default function EmgAttendance() {
         </Stack></DialogContent>
         <DialogActions><Button onClick={() => !saving && setEditing(null)}>إلغاء</Button><Button variant="contained" onClick={() => void saveEdit()} disabled={saving || !editForm.checkIn}>حفظ</Button></DialogActions>
       </Dialog>
+      <ConfirmDialog open={Boolean(pendingDelete)} title="تأكيد حذف سجل الحضور" message="سيتم حذف سجل الحضور نهائيًا. هل تريد المتابعة؟" onCancel={() => setPendingDelete(null)} onConfirm={() => void confirmRemove()} />
     </Box>
   );
 }
