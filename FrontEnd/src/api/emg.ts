@@ -1,4 +1,5 @@
 import axios from 'utils/axios';
+import { compressEmgImage } from 'utils/emgImageCompression';
 
 export type EmgProject = {
   id: number;
@@ -830,9 +831,15 @@ export async function suggestEmgEntry(payload: Record<string, unknown>): Promise
   const response = await axios.post<EmgEntrySuggestion>('/api/intelligence/entry/suggest', payload);
   return response.data;
 }
-export async function uploadEmgAttachment(entityType: string, entityId: number, file: File): Promise<void> {
+export async function uploadEmgAttachment(
+  entityType: string,
+  entityId: number,
+  file: File,
+  options?: { preserveOriginal?: boolean }
+): Promise<void> {
+  const prepared = await compressEmgImage(file, options);
   const body = new FormData();
-  body.append('file', file);
+  body.append('file', prepared.file);
   await axios.post(`/api/attachments/${entityType}/${entityId}`, body, {
     timeout: 60_000,
     headers: { Accept: 'application/json' }
