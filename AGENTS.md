@@ -1,6 +1,11 @@
 # EMG canonical workspace rules
 
-The only authorized development workspace is `E:\mohabx_116\EMG-application`.
+The authorized development workspaces are:
+
+- Main PC: `E:\mohabx_116\EMG-application`
+- Laptop: `D:\mohabx116\EMG-application`
+
+Both paths are authorized checkouts of `git@github.com:mohabx116-creator/emg-application.git` on `main`. GitHub is the central source of truth for synchronization between devices. Use the workspace selected for the current task; do not create additional workspaces, clones, worktrees or repositories.
 
 - Never create RC copies, external worktrees, or alternative development directories.
 - Develop on canonical `main` only. Do not create additional branches or repositories.
