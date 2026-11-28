@@ -28,7 +28,7 @@ import {
   useTheme
 } from '@mui/material';
 import { Link, useParams } from 'react-router-dom';
-import { IconArrowRight, IconCalendar, IconCash, IconFileSpreadsheet, IconPlus, IconReceipt, IconRefresh, IconTrash, IconX } from '@tabler/icons-react';
+import { IconArrowRight, IconCalendar, IconCamera, IconCash, IconFileSpreadsheet, IconPlus, IconReceipt, IconRefresh, IconTrash, IconX } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
 import { createEmgAdvance, deleteEmgTransaction, EmgAdvance, EmgAdvanceLedger, getEmgAdvanceLedger, uploadEmgAttachment } from 'api/emg';
 import useAuth from 'hooks/useAuth';
@@ -1113,31 +1113,56 @@ export default function EmgAdvances() {
                 <TextField fullWidth multiline minRows={2} label="ملاحظات" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
               </Grid>
               <Grid size={{ xs: 12 }}>
-                <Button component="label" variant="outlined" disabled={saving} startIcon={<IconReceipt size={17} />} fullWidth={downSM}>
-                  {attachment ? `المرفق: ${attachment.name}` : 'إرفاق إثبات الدفعة (اختياري)'}
-                  <input
-                    hidden
-                    type="file"
-                    accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.doc,.docx"
-                    capture="environment"
-                    onChange={(e) => {
-                      const selected = e.target.files?.[0] || null;
-                      if (!selected) {
-                        setAttachment(null);
-                        return;
-                      }
-                      const error = getAttachmentError(selected);
-                      if (error) {
-                        setAttachment(null);
-                        setMessage({ severity: 'error', text: error });
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}>
+                  <Button component="label" variant="outlined" disabled={saving} startIcon={<IconReceipt size={17} />} fullWidth={downSM}>
+                    {attachment ? `المرفق: ${attachment.name}` : 'إرفاق ملف إثبات الدفعة (اختياري)'}
+                    <input
+                      hidden
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.doc,.docx"
+                      onChange={(e) => {
+                        const selected = e.target.files?.[0] || null;
+                        if (!selected) {
+                          setAttachment(null);
+                          return;
+                        }
+                        const error = getAttachmentError(selected);
+                        if (error) {
+                          setAttachment(null);
+                          setMessage({ severity: 'error', text: error });
+                          e.currentTarget.value = '';
+                          return;
+                        }
+                        setMessage(null);
+                        setAttachment(selected);
                         e.currentTarget.value = '';
-                        return;
-                      }
-                      setMessage(null);
-                      setAttachment(selected);
-                    }}
-                  />
-                </Button>
+                      }}
+                    />
+                  </Button>
+                  <Button component="label" variant="outlined" color="secondary" disabled={saving} startIcon={<IconCamera size={17} />} fullWidth={downSM}>
+                    تصوير بالكاميرا
+                    <input
+                      hidden
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={(e) => {
+                        const selected = e.target.files?.[0] || null;
+                        if (!selected) return;
+                        const error = getAttachmentError(selected);
+                        if (error) {
+                          setAttachment(null);
+                          setMessage({ severity: 'error', text: error });
+                          e.currentTarget.value = '';
+                          return;
+                        }
+                        setMessage(null);
+                        setAttachment(selected);
+                        e.currentTarget.value = '';
+                      }}
+                    />
+                  </Button>
+                </Stack>
               </Grid>
               <Grid size={{ xs: 12 }}>
                 <Stack direction="row" spacing={1.5} justifyContent="flex-end">

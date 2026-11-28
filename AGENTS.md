@@ -26,3 +26,7 @@ The only authorized development workspace is `E:\mohabx_116\EMG-application`.
     - Application identity & PWA assets (`FrontEnd/public/favicon-32x32.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `emg-logo.png`, `emg-logo-3d.png`, `manifest.webmanifest`, `sw.js`): Must serve valid PNG binaries and keep `/api/*` and `/auth/*` strictly excluded from service-worker caching.
     - Responsive header & navigation (`FrontEnd/src/layout/MainLayout/Header/*`, `MobileBottomNav.tsx`): Must remain unclipped and fully clickable across 360px, 390px, 430px, 768px, and 1440px in Arabic RTL, light/dark modes.
   - Functional, accounting, or backend agents must NOT redesign approved screens, replace approved palettes/typography/spacing/cards, or introduce competing design systems without explicit owner authorization. Integrate functional and accounting data into existing approved visual components.
+- Permanent Agent Responsibility Separation:
+  - **Antigravity** owns UI/UX, visual design, responsive layouts, accessibility, visual asset optimization, and presentation-layer interaction.
+  - **Codex** owns technical implementation, business logic, API contracts, authentication, permissions, financial integrity, validation, cache management, and application reliability.
+  - For shared findings, Antigravity implements presentation-layer improvements only without altering business logic or API contracts, and hands off technical fixes to Codex with exact reproduction steps, file references, and regression requirements.

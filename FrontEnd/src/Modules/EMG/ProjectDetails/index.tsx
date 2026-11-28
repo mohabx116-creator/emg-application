@@ -28,6 +28,7 @@ import {
   IconBuilding,
   IconChartBar,
   IconChevronLeft,
+  IconChevronRight,
   IconClipboardList,
   IconDownload,
   IconHammer,
@@ -410,7 +411,7 @@ function FinancialPanels({
                                   {isArabic ? sec.ar : sec.en}
                                 </Typography>
                               </Stack>
-                              <IconChevronLeft size={18} style={{ opacity: 0.6 }} />
+                              {isArabic ? <IconChevronLeft size={18} style={{ opacity: 0.6 }} /> : <IconChevronRight size={18} style={{ opacity: 0.6 }} />}
                             </Stack>
                             <Divider sx={{ my: 1.25 }} />
                             <FinancialSummary

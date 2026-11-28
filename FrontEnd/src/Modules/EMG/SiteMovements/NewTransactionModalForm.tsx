@@ -348,7 +348,7 @@ export default function NewTransactionModalForm({
                 <option value="EGP">EGP</option><option value="USD">USD</option>
               </TextField>
             </Grid>
-            <Grid size={{ xs: 12, sm: 7 }}>
+            <Grid size={{ xs: 12, sm: 4 }}>
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 700, mb: 0.75 }}>
                 تاريخ الحركة
               </Typography>
@@ -472,7 +472,7 @@ export default function NewTransactionModalForm({
                           sx={{
                             position: 'absolute',
                             top: 6,
-                            left: 6,
+                            insetInlineEnd: 6,
                             color: '#3b82f6',
                             display: 'flex'
                           }}

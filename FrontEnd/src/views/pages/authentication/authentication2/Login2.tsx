@@ -128,7 +128,7 @@ export default function Login() {
               '&:hover': { color: '#ffffff', bgcolor: 'rgba(255,255,255,0.1)' }
             }}
           >
-            {isAr ? '← الصفحة الرئيسية' : '← Home'}
+            {isAr ? '→ الصفحة الرئيسية' : '← Home'}
           </Button>
 
           <Button

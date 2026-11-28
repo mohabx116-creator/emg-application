@@ -1,10 +1,11 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Alert, Box, Button, Card, CardActionArea, CardContent, Chip, Skeleton, Stack, Typography } from '@mui/material';
-import { IconBuilding, IconChevronLeft } from '@tabler/icons-react';
+import { Alert, Box, Button, Card, CardActionArea, CardContent, Chip, Skeleton, Stack, Typography, useTheme } from '@mui/material';
+import { IconBuilding, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useActiveProject } from 'contexts/ActiveProjectContext';
 
 export default function ActiveProjectRedirect({ section = 'movements' }: { section?: 'movements' | 'advances' }) {
+  const theme = useTheme();
   const navigate = useNavigate();
   const { projects, activeProjectId, setActiveProjectId, loading, failed } = useActiveProject();
 
@@ -65,7 +66,7 @@ export default function ActiveProjectRedirect({ section = 'movements' }: { secti
                   </Stack>
                   <Stack direction="row" spacing={1} alignItems="center">
                     <Chip size="small" label={project.status} color={project.status === 'نشط' ? 'success' : 'default'} />
-                    <IconChevronLeft size={18} />
+                    {theme.direction === 'rtl' ? <IconChevronLeft size={18} /> : <IconChevronRight size={18} />}
                   </Stack>
                 </Stack>
               </CardContent>

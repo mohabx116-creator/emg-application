@@ -417,7 +417,7 @@ export default function AdvanceDetails() {
           {previewFile?.originalFileName}
           <Button onClick={closePreview}>إغلاق</Button>
         </DialogTitle>
-        <DialogContent dividers sx={{ minHeight: { xs: 320, md: 560 }, display: 'grid', placeItems: 'center', bgcolor: 'grey.100' }}>
+        <DialogContent dividers sx={{ minHeight: { xs: 320, md: 560 }, display: 'grid', placeItems: 'center', bgcolor: (t) => (t.palette.mode === 'dark' ? 'background.default' : 'grey.100') }}>
           {previewLoading && <CircularProgress />}
           {!previewLoading && previewUrl && isImage && (
             <Box
