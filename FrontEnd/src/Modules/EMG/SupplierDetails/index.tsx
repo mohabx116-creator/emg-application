@@ -1,4 +1,7 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { getLocalIsoDate } from 'utils/emgFormatting';
+import { useEmgProjectsCache } from 'hooks/useEmgData';
+import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import HistoricalAccountDetails from '../HistoricalAccountDetails';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -31,25 +34,22 @@ import {
   deleteEmgTransaction,
   createEmgSupplierPayment,
   createEmgSupply,
-  EmgProject,
   EmgSupplier,
   EmgSupplierPayment,
   EmgSupply,
   EmgWorkflowAudit,
-  getEmgProjects,
   getEmgSupplier,
   getEmgSupplierPayments,
   getEmgSupplierSupplies,
   getEmgWorkflowAudit,
-  prepareEmgAttachment,
   uploadEmgAttachment
 } from 'api/emg';
-import EmgAttachmentQualityControl, { type EmgPreparedAttachment } from 'ui-component/emg/EmgAttachmentQualityControl';
+import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
 import useAuth from 'hooks/useAuth';
 
 const money = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const fmt = (v: number) => `${money.format(v || 0)} ج.م`;
-const today = new Date().toISOString().slice(0, 10);
+
 
 type WorkflowTarget = { type: 'supplier-supply'; id: number; supply: EmgSupply } | { type: 'supplier-payment'; id: number };
 type CorrectionFields = { supplyType: string; itemName: string; unit: string; quantity: string; unitPrice: string; invoiceNumber: string };
@@ -64,7 +64,8 @@ export default function SupplierDetails() {
   const [supplier, setSupplier] = useState<EmgSupplier | null>(null);
   const [supplies, setSupplies] = useState<EmgSupply[]>([]);
   const [payments, setPayments] = useState<EmgSupplierPayment[]>([]);
-  const [projects, setProjects] = useState<EmgProject[]>([]);
+  const { data: projects = [] } = useEmgProjectsCache();
+  const sequence = useRef(0);
   const [tab, setTab] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -75,14 +76,6 @@ export default function SupplierDetails() {
   const [correction, setCorrection] = useState<CorrectionFields | null>(null);
   const [paymentCorrection, setPaymentCorrection] = useState<PaymentCorrectionFields | null>(null);
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
-  const [supplyAttachment, setSupplyAttachment] = useState<File | null>(null);
-  const [paymentAttachment, setPaymentAttachment] = useState<File | null>(null);
-  const [supplyOriginalAttachment, setSupplyOriginalAttachment] = useState<File | null>(null);
-  const [paymentOriginalAttachment, setPaymentOriginalAttachment] = useState<File | null>(null);
-  const [supplyAttachmentPreparation, setSupplyAttachmentPreparation] = useState<EmgPreparedAttachment | null>(null);
-  const [paymentAttachmentPreparation, setPaymentAttachmentPreparation] = useState<EmgPreparedAttachment | null>(null);
-  const [preserveSupplyOriginal, setPreserveSupplyOriginal] = useState(false);
-  const [preservePaymentOriginal, setPreservePaymentOriginal] = useState(false);
   const [attachmentTarget, setAttachmentTarget] = useState<{ type: string; id: number; title: string } | null>(null);
   const [supply, setSupply] = useState({
     projectId: '',
@@ -91,7 +84,7 @@ export default function SupplierDetails() {
     unit: 'قطعة',
     quantity: '',
     unitPrice: '',
-    supplyDate: today,
+    supplyDate: getLocalIsoDate(),
     invoiceNumber: '',
     notes: ''
   });
@@ -99,26 +92,29 @@ export default function SupplierDetails() {
     projectId: '',
     supplyId: '',
     amount: '',
-    paymentDate: today,
+    paymentDate: getLocalIsoDate(),
     paymentMethod: 'نقدي',
     reference: '',
     notes: ''
   });
 
   const load = useCallback(() => {
+    const request = ++sequence.current;
     setLoading(true);
-    Promise.all([getEmgSupplier(id), getEmgSupplierSupplies(id), getEmgSupplierPayments(id), getEmgProjects()])
-      .then(([s, su, pa, pr]) => {
+    Promise.all([getEmgSupplier(id), getEmgSupplierSupplies(id), getEmgSupplierPayments(id)])
+      .then(([s, su, pa]) => {
+        if (request !== sequence.current) return;
         setSupplier(s);
         setSupplies(su);
         setPayments(pa);
-        setProjects(pr);
       })
-      .catch(() => setMessage({ severity: 'error', text: 'تعذر تحميل حساب المورد.' }))
-      .finally(() => setLoading(false));
+      .catch(() => request === sequence.current && setMessage({ severity: 'error', text: 'تعذر تحميل حساب المورد.' }))
+      .finally(() => { if (request === sequence.current) setLoading(false); });
   }, [id]);
   useEffect(() => {
+    setSupplier(null);
     if (Number.isInteger(id)) load();
+    return () => { sequence.current += 1; };
   }, [id, load]);
   useEffect(() => {
     if (!workflowTarget) return;
@@ -151,8 +147,11 @@ export default function SupplierDetails() {
     if (!reference) return false;
     return payments.some((item) => item.reference.trim().toLowerCase() === reference);
   }, [payments, payment.reference]);
+  const supplyDraft = useAttachmentPreparation(`${id}:${supply.projectId}`);
+  const supplyAttachment = supplyDraft.entries[0]?.result?.file;
   const submitSupply = async (event: FormEvent) => {
     event.preventDefault();
+    if (!supplyDraft.beginSubmit()) return;
     setSaving(true);
     try {
       const created = await createEmgSupply(id, {
@@ -174,18 +173,20 @@ export default function SupplierDetails() {
       }
       setMessage({ severity, text });
       setSupply({ ...supply, itemName: '', quantity: '', unitPrice: '', invoiceNumber: '', notes: '' });
-      setSupplyAttachment(null);
-      setSupplyOriginalAttachment(null);
-      setSupplyAttachmentPreparation(null);
+      supplyDraft.reset();
       load();
     } catch (e: any) {
       setMessage({ severity: 'error', text: e?.message || 'تعذر تسجيل التوريدة.' });
     } finally {
+      supplyDraft.endSubmit();
       setSaving(false);
     }
   };
+  const paymentDraft = useAttachmentPreparation(`${id}:${payment.projectId}`);
+  const paymentAttachment = paymentDraft.entries[0]?.result?.file;
   const submitPayment = async (event: FormEvent) => {
     event.preventDefault();
+    if (!paymentDraft.beginSubmit()) return;
     setSaving(true);
     try {
       const created = await createEmgSupplierPayment(id, {
@@ -210,37 +211,14 @@ export default function SupplierDetails() {
       }
       setMessage({ severity, text });
       setPayment({ ...payment, amount: '', reference: '', notes: '' });
-      setPaymentAttachment(null);
-      setPaymentOriginalAttachment(null);
-      setPaymentAttachmentPreparation(null);
+      paymentDraft.reset();
       load();
     } catch (e: any) {
       setMessage({ severity: 'error', text: e?.message || 'تعذر تسجيل الدفعة.' });
     } finally {
+      paymentDraft.endSubmit();
       setSaving(false);
     }
-  };
-  const prepareSupplyFile = async (file: File | null, preserveOriginal = preserveSupplyOriginal) => {
-    if (!file) return;
-    const prepared = await prepareEmgAttachment(file, { preserveOriginal });
-    setSupplyOriginalAttachment(file);
-    setSupplyAttachment(prepared.file);
-    setSupplyAttachmentPreparation({ ...prepared, sourceName: file.name });
-  };
-  const preparePaymentFile = async (file: File | null, preserveOriginal = preservePaymentOriginal) => {
-    if (!file) return;
-    const prepared = await prepareEmgAttachment(file, { preserveOriginal });
-    setPaymentOriginalAttachment(file);
-    setPaymentAttachment(prepared.file);
-    setPaymentAttachmentPreparation({ ...prepared, sourceName: file.name });
-  };
-  const changeSupplyQuality = async (value: boolean) => {
-    setPreserveSupplyOriginal(value);
-    if (supplyOriginalAttachment) await prepareSupplyFile(supplyOriginalAttachment, value);
-  };
-  const changePaymentQuality = async (value: boolean) => {
-    setPreservePaymentOriginal(value);
-    if (paymentOriginalAttachment) await preparePaymentFile(paymentOriginalAttachment, value);
   };
   const openWorkflow = (target: WorkflowTarget) => {
     setWorkflowAudit(null);
@@ -471,7 +449,7 @@ export default function SupplierDetails() {
                     <Grid size={{ xs: 4 }}>
                       <TextField
                         required
-                        type="number"
+                        type="number" inputProps={{ step: 'any' }}
                         label="الكمية"
                         value={supply.quantity}
                         onChange={(e) => setSupply({ ...supply, quantity: e.target.value })}
@@ -480,7 +458,7 @@ export default function SupplierDetails() {
                     <Grid size={{ xs: 4 }}>
                       <TextField
                         required
-                        type="number"
+                        type="number" inputProps={{ step: 'any' }}
                         label="سعر الوحدة"
                         value={supply.unitPrice}
                         onChange={(e) => setSupply({ ...supply, unitPrice: e.target.value })}
@@ -508,16 +486,16 @@ export default function SupplierDetails() {
                       hidden
                       type="file"
                       accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.doc,.docx"
-                      onChange={(e) => { void prepareSupplyFile(e.target.files?.[0] || null); e.currentTarget.value = ''; }}
+                      onChange={(e) => { if (e.target.files?.length) void supplyDraft.select(Array.from(e.target.files)); e.currentTarget.value = ''; }}
                     />
                   </Button>
                   <EmgAttachmentQualityControl
-                    preserveOriginal={preserveSupplyOriginal}
-                    onChange={(value) => void changeSupplyQuality(value)}
-                    attachment={supplyAttachmentPreparation}
+                    preserveOriginal={supplyDraft.originalQuality}
+                    onChange={supplyDraft.changeQuality}
+                    attachment={supplyDraft.entries[0]?.result}
                     disabled={saving}
                   />
-                  <Button type="submit" disabled={saving || duplicateInvoice || supplyTotal <= 0} variant="contained" startIcon={<IconPlus size={18} />}>
+                  <Button type="submit" disabled={saving || supplyDraft.preparing || duplicateInvoice || supplyTotal <= 0} variant="contained" startIcon={<IconPlus size={18} />}>
                     حفظ التوريدة
                   </Button>
                 </Stack>
@@ -566,7 +544,7 @@ export default function SupplierDetails() {
                   </FormControl>
                   <TextField
                     required
-                    type="number"
+                    type="number" inputProps={{ step: 'any' }}
                     label="قيمة الدفعة"
                     value={payment.amount}
                     onChange={(e) => setPayment({ ...payment, amount: e.target.value })}
@@ -597,16 +575,16 @@ export default function SupplierDetails() {
                       hidden
                       type="file"
                       accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.doc,.docx"
-                      onChange={(e) => { void preparePaymentFile(e.target.files?.[0] || null); e.currentTarget.value = ''; }}
+                      onChange={(e) => { if (e.target.files?.length) void paymentDraft.select(Array.from(e.target.files)); e.currentTarget.value = ''; }}
                     />
                   </Button>
                   <EmgAttachmentQualityControl
-                    preserveOriginal={preservePaymentOriginal}
-                    onChange={(value) => void changePaymentQuality(value)}
-                    attachment={paymentAttachmentPreparation}
+                    preserveOriginal={paymentDraft.originalQuality}
+                    onChange={paymentDraft.changeQuality}
+                    attachment={paymentDraft.entries[0]?.result}
                     disabled={saving}
                   />
-                  <Button type="submit" disabled={saving} variant="contained" color="success" startIcon={<IconCash size={18} />}>
+                  <Button type="submit" disabled={saving || paymentDraft.preparing} variant="contained" color="success" startIcon={<IconCash size={18} />}>
                     حفظ الدفعة
                   </Button>
                 </Stack>
@@ -630,7 +608,7 @@ export default function SupplierDetails() {
                 {workflowAudit?.warnings.map(warning => <Typography key={warning} variant="body2" color="text.secondary">{warning}</Typography>)}
                 {paymentCorrection && workflowTarget?.type === 'supplier-payment' && (
                   <Stack component="form" id="supplier-payment-correction" spacing={1.5} onSubmit={savePaymentCorrection}>
-                    <TextField required type="number" label="قيمة الدفع" value={paymentCorrection.amount} onChange={event => setPaymentCorrection({ ...paymentCorrection, amount: event.target.value })} />
+                    <TextField required type="number" inputProps={{ step: 'any' }} label="قيمة الدفع" value={paymentCorrection.amount} onChange={event => setPaymentCorrection({ ...paymentCorrection, amount: event.target.value })} />
                     <TextField required type="date" label="تاريخ الدفع" value={paymentCorrection.paymentDate} onChange={event => setPaymentCorrection({ ...paymentCorrection, paymentDate: event.target.value })} InputLabelProps={{ shrink: true }} />
                     <TextField label="طريقة الدفع" value={paymentCorrection.paymentMethod} onChange={event => setPaymentCorrection({ ...paymentCorrection, paymentMethod: event.target.value })} />
                     <TextField label="المرجع" value={paymentCorrection.reference} onChange={event => setPaymentCorrection({ ...paymentCorrection, reference: event.target.value })} />

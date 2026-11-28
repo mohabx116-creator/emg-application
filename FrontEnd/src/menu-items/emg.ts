@@ -70,7 +70,7 @@ export const emgAccountsGroup: NavItemType = {
       url: '/emg/contractor-statements',
       icon: IconFileDescription,
       breadcrumbs: false,
-      requiredPermissions: ['suppliers.view', 'reports.view']
+      requiredPermission: 'suppliers.view'
     },
     {
       id: 'emg-reports',
@@ -122,7 +122,7 @@ export const emgDataGroup: NavItemType = {
       url: '/emg/imports',
       icon: IconFileUpload,
       breadcrumbs: false,
-      requiredPermissions: ['data.migrate', 'project-imports.import-approved-history']
+      requiredPermission: 'data.migrate'
     }
   ]
 };
@@ -148,7 +148,7 @@ export const emgAdministrationGroup: NavItemType = {
       url: '/emg/roles',
       icon: IconUserShield,
       breadcrumbs: false,
-      requiredPermissions: ['roles.view', 'roles.manage']
+      requiredPermission: 'roles.view'
     },
     {
       id: 'emg-profile',

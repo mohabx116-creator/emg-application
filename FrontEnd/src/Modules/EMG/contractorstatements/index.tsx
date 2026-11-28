@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import useAuth from 'hooks/useAuth';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Avatar,
@@ -95,6 +96,13 @@ function createEmptyDraftLine(): DraftLineInput {
 import HistoricalAccountDetails from '../HistoricalAccountDetails';
 
 export default function ContractorStatements() {
+  const { user } = useAuth();
+  const canManage = !!user?.permissions?.includes('suppliers.manage');
+  const canCreate = !!user?.permissions?.includes('suppliers.create');
+  const canExport = !!user?.permissions?.includes('reports.export');
+  const canPay = !!user?.permissions?.includes('suppliers.payments-create');
+  const canReport = !!user?.permissions?.includes('reports.view');
+  const paymentLock = useRef(false);
   const theme = useTheme();
   const downSM = useMediaQuery(theme.breakpoints.down('sm'));
   const downMD = useMediaQuery(theme.breakpoints.down('md'));
@@ -146,14 +154,14 @@ export default function ContractorStatements() {
   const [paymentStatementId, setPaymentStatementId] = useState<number | ''>('');
   const [paymentAmount, setPaymentAmount] = useState('');
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       setError('');
       const [c, contractsList, s] = await Promise.all([
         getEmgContractors(),
         getEmgContractorContracts(),
-        getEmgContractorStatements()
+        canReport ? getEmgContractorStatements() : Promise.resolve([])
       ]);
       setContractors(c);
       setAllContracts(contractsList);
@@ -163,11 +171,11 @@ export default function ContractorStatements() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [canReport]);
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
 
   // Load items & eligible work whenever active contract changes
   const activeContractIdForLoad = createStmtOpen ? stmtContractId : selectedContractId;
@@ -177,13 +185,16 @@ export default function ContractorStatements() {
       setEligibleWork([]);
       return;
     }
-    void Promise.all([getEmgContractItems(activeContractIdForLoad), getEmgEligibleContractorWork(activeContractIdForLoad)])
+    let active = true;
+    void Promise.all([getEmgContractItems(activeContractIdForLoad), canReport ? getEmgEligibleContractorWork(activeContractIdForLoad) : Promise.resolve([])])
       .then(([loadedItems, loadedWork]) => {
+        if (!active) return;
         setContractItems(loadedItems);
         setEligibleWork(loadedWork);
       })
-      .catch(() => setError('تعذر تحميل بنود العقد أو الأعمال المتاحة.'));
-  }, [activeContractIdForLoad]);
+      .catch(() => { if (active) setError('تعذر تحميل بنود العقد أو الأعمال المتاحة.'); });
+    return () => { active = false; };
+  }, [activeContractIdForLoad, canReport]);
 
   // Contractor account summaries (strictly aggregating real backend statement values)
   const contractorAccounts = useMemo(() => {
@@ -265,11 +276,17 @@ export default function ContractorStatements() {
     setPaymentProjectId(firstProject);
     setPaymentStatementId(selectedAccount?.statements[0]?.id ?? '');
     setPaymentAmount('');
+    setError('');
     setPaymentOpen(true);
   };
 
   const handlePayment = async () => {
-    if (!selectedAccount || !paymentStatement || !paymentProjectId || !paymentAmount || Number(paymentAmount) <= 0) return;
+    if (!canPay || paymentLock.current) return;
+    if (!selectedAccount || !paymentStatement || !paymentProjectId || !paymentAmount || !Number.isFinite(Number(paymentAmount)) || Number(paymentAmount) <= 0) {
+      setError('اختر كشفًا وأدخل مبلغًا موجبًا.');
+      return;
+    }
+    paymentLock.current = true;
     setSaving(true);
     try {
       await createEmgContractorPayment(selectedAccount.contractor.id, {
@@ -286,6 +303,7 @@ export default function ContractorStatements() {
     } catch {
       setError('تعذر تسجيل دفعة المقاول أو تجاوزت الرصيد المتبقي.');
     } finally {
+      paymentLock.current = false;
       setSaving(false);
     }
   };
@@ -453,7 +471,7 @@ export default function ContractorStatements() {
           </Stack>
 
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Button variant="outlined" startIcon={<IconPlus size={16} />} onClick={() => setAddContractOpen(true)} sx={{ borderRadius: 2, fontWeight: 700 }}>
+            <Button variant="outlined" startIcon={<IconPlus size={16} />} disabled={!canManage} onClick={() => setAddContractOpen(true)} sx={{ borderRadius: 2, fontWeight: 700 }}>
               عقد جديد
             </Button>
             <Button
@@ -461,12 +479,12 @@ export default function ContractorStatements() {
               color="secondary"
               startIcon={<IconFileDescription size={17} />}
               onClick={openCreateStatement}
-              disabled={cContracts.length === 0}
+              disabled={!canReport || cContracts.length === 0}
               sx={{ borderRadius: 2, fontWeight: 700 }}
             >
               إنشاء كشف جديد
             </Button>
-            <Button variant="outlined" color="success" onClick={openPayment} disabled={cContracts.length === 0 && cStatements.length === 0} sx={{ borderRadius: 2, fontWeight: 700 }}>
+            <Button variant="outlined" color="success" onClick={openPayment} disabled={!canPay || cStatements.length === 0} sx={{ borderRadius: 2, fontWeight: 700 }}>
               دفع مباشر من المالك
             </Button>
           </Stack>
@@ -611,7 +629,7 @@ export default function ContractorStatements() {
                               <b>{formatEmgMoney(stmt.netAmount, stmt.currency)}</b>
                             </Typography>
                           </Box>
-                          <Button size="small" variant="outlined" startIcon={<IconDownload size={16} />} onClick={() => void downloadStatement(stmt.id)} sx={{ borderRadius: 2, fontWeight: 700 }}>
+                          <Button size="small" variant="outlined" startIcon={<IconDownload size={16} />} disabled={!canExport} onClick={() => void downloadStatement(stmt.id).catch(() => setError('تعذر تصدير الكشف.'))} sx={{ borderRadius: 2, fontWeight: 700 }}>
                             تصدير Excel
                           </Button>
                         </Stack>
@@ -653,16 +671,16 @@ export default function ContractorStatements() {
                             <TextField fullWidth size="small" label="الوحدة" value={newItemUnit} onChange={(e) => setNewItemUnit(e.target.value)} />
                           </Grid>
                           <Grid size={{ xs: 4, sm: 2 }}>
-                            <TextField fullWidth size="small" type="number" label="الكمية" value={newItemQty} onChange={(e) => setNewItemQty(e.target.value)} />
+                            <TextField fullWidth size="small" type="number" inputProps={{ step: 'any' }} label="الكمية" value={newItemQty} onChange={(e) => setNewItemQty(e.target.value)} />
                           </Grid>
                           <Grid size={{ xs: 4, sm: 2 }}>
-                            <TextField fullWidth size="small" type="number" label={contractCurrency ? `السعر (${contractCurrency})` : 'السعر'} value={newItemRate} onChange={(e) => setNewItemRate(e.target.value)} />
+                            <TextField fullWidth size="small" type="number" inputProps={{ step: 'any' }} label={contractCurrency ? `السعر (${contractCurrency})` : 'السعر'} value={newItemRate} onChange={(e) => setNewItemRate(e.target.value)} />
                           </Grid>
                           <Grid size={{ xs: 12, sm: 2 }}>
                             <Button
                               fullWidth
                               variant="contained"
-                              disabled={saving || !newItemDesc || !newItemUnit || !newItemQty || !newItemRate}
+                              disabled={!canManage || saving || !newItemDesc || !newItemUnit || !newItemQty || !newItemRate}
                               onClick={() => void handleAddContractItem()}
                               sx={{ minHeight: 40, fontWeight: 700 }}
                             >
@@ -775,10 +793,38 @@ export default function ContractorStatements() {
           </Box>
         </MainCard>
 
+      <Dialog open={paymentOpen} onClose={() => !paymentLock.current && setPaymentOpen(false)} fullWidth maxWidth="xs" fullScreen={downSM}>
+        <DialogTitle>دفع فاتورة مباشرة من المالك</DialogTitle>
+        <DialogContent dividers>
+          {error && <Alert severity="error">{error}</Alert>}
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <FormControl fullWidth size="small">
+              <InputLabel>المشروع</InputLabel>
+              <Select value={paymentProjectId} label="المشروع" onChange={(e) => { setPaymentProjectId(Number(e.target.value)); setPaymentStatementId(''); setPaymentAmount(''); }}>
+                {allContracts.filter((contract) => contract.contractorId === selectedContractorId).map((contract) => <MenuItem key={contract.projectId} value={contract.projectId}>{contract.projectName}</MenuItem>)}
+              </Select>
+            </FormControl>
+            <FormControl fullWidth size="small">
+              <InputLabel>كشف المقاول</InputLabel>
+              <Select value={paymentStatementId} label="كشف المقاول" onChange={(e) => { setPaymentStatementId(e.target.value ? Number(e.target.value) : ''); setPaymentAmount(''); }}>
+                <MenuItem value="">اختر كشف المقاول</MenuItem>
+                {statements.filter((statement) => statement.contractorId === selectedContractorId && (!paymentProjectId || statement.projectId === paymentProjectId)).map((statement) => <MenuItem key={statement.id} value={statement.id}>كشف #{statement.id} — {statement.projectName}</MenuItem>)}
+              </Select>
+            </FormControl>
+            <TextField fullWidth required size="small" type="number" label={paymentStatement ? `المبلغ (${paymentStatement.currency})` : 'المبلغ'} value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} />
+            <Alert severity="info">سيظهر الدفع كـ«تخليص حساب»، ويزيد دفعات العميل دون إضافة رصيد إلى عهدة المهندس أو المكتب.</Alert>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={saving} onClick={() => setPaymentOpen(false)}>إلغاء</Button>
+          <Button variant="contained" color="success" disabled={saving || !paymentProjectId || !paymentStatement || !paymentAmount} onClick={() => void handlePayment()}>حفظ الدفع</Button>
+        </DialogActions>
+      </Dialog>
         {/* Dialog: Create Contract */}
-        <Dialog open={addContractOpen} onClose={() => setAddContractOpen(false)} fullWidth maxWidth="xs" fullScreen={downSM}>
+        <Dialog open={addContractOpen} onClose={() => !saving && setAddContractOpen(false)} fullWidth maxWidth="xs" fullScreen={downSM}>
           <DialogTitle>إنشاء عقد جديد للمقاول (EGP)</DialogTitle>
           <DialogContent dividers>
+          {error && <Alert severity="error">{error}</Alert>}
             <Stack spacing={2} sx={{ pt: 1 }}>
               <FormControl fullWidth size="small">
                 <InputLabel>المشروع</InputLabel>
@@ -802,16 +848,17 @@ export default function ContractorStatements() {
         </Dialog>
 
         {/* Dialog: Multi-Line Statement Creation */}
-        <Dialog open={createStmtOpen} onClose={() => setCreateStmtOpen(false)} fullWidth maxWidth="md" fullScreen={downSM}>
+        <Dialog open={createStmtOpen} onClose={() => !saving && setCreateStmtOpen(false)} fullWidth maxWidth="md" fullScreen={downSM}>
           <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <Typography variant="h3" sx={{ fontWeight: 800 }}>
               إنشاء كشف مقاول (متعدد البنود)
             </Typography>
-            <IconButton onClick={() => setCreateStmtOpen(false)} size="small">
+            <IconButton aria-label="إغلاق" disabled={saving} onClick={() => setCreateStmtOpen(false)} size="small">
               <IconX size={20} />
             </IconButton>
           </DialogTitle>
           <DialogContent dividers>
+          {error && <Alert severity="error">{error}</Alert>}
             <Stack spacing={2} sx={{ pt: 0.5 }}>
               <Grid container spacing={1.5}>
                 <Grid size={{ xs: 12, sm: 6 }}>
@@ -895,7 +942,7 @@ export default function ContractorStatements() {
                         <TextField
                           fullWidth
                           size="small"
-                          type="number"
+                          type="number" inputProps={{ step: 'any' }}
                           label="الكمية المقاسة"
                           value={line.quantity}
                           onChange={(e) => updateStmtLine(line.id, { quantity: e.target.value })}
@@ -936,7 +983,7 @@ export default function ContractorStatements() {
           <Button variant="outlined" startIcon={<IconRefresh size={16} />} onClick={() => void load()} sx={{ borderRadius: 2, fontWeight: 700 }}>
             تحديث
           </Button>
-          <Button variant="contained" startIcon={<IconUserPlus size={17} />} onClick={() => setAddContractorOpen(true)} sx={{ borderRadius: 2, fontWeight: 700 }}>
+          <Button variant="contained" startIcon={<IconUserPlus size={17} />} disabled={!canCreate} onClick={() => setAddContractorOpen(true)} sx={{ borderRadius: 2, fontWeight: 700 }}>
             مقاول جديد
           </Button>
         </Stack>
@@ -1106,36 +1153,12 @@ export default function ContractorStatements() {
       </MainCard>
 
       {/* Dialog: Add Contractor */}
-      <Dialog open={paymentOpen} onClose={() => setPaymentOpen(false)} fullWidth maxWidth="xs" fullScreen={downSM}>
-        <DialogTitle>دفع فاتورة مباشرة من المالك</DialogTitle>
-        <DialogContent dividers>
-          <Stack spacing={2} sx={{ pt: 1 }}>
-            <FormControl fullWidth size="small">
-              <InputLabel>المشروع</InputLabel>
-              <Select value={paymentProjectId} label="المشروع" onChange={(e) => { setPaymentProjectId(Number(e.target.value)); setPaymentStatementId(''); setPaymentAmount(''); }}>
-                {allContracts.filter((contract) => contract.contractorId === selectedContractorId).map((contract) => <MenuItem key={contract.projectId} value={contract.projectId}>{contract.projectName}</MenuItem>)}
-              </Select>
-            </FormControl>
-            <FormControl fullWidth size="small">
-              <InputLabel>كشف المقاول</InputLabel>
-              <Select value={paymentStatementId} label="كشف المقاول" onChange={(e) => { setPaymentStatementId(e.target.value ? Number(e.target.value) : ''); setPaymentAmount(''); }}>
-                <MenuItem value="">اختر كشف المقاول</MenuItem>
-                {statements.filter((statement) => statement.contractorId === selectedContractorId && (!paymentProjectId || statement.projectId === paymentProjectId)).map((statement) => <MenuItem key={statement.id} value={statement.id}>كشف #{statement.id} — {statement.projectName}</MenuItem>)}
-              </Select>
-            </FormControl>
-            <TextField fullWidth required size="small" type="number" label={paymentStatement ? `المبلغ (${paymentStatement.currency})` : 'المبلغ'} value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} />
-            <Alert severity="info">سيظهر الدفع كـ«تخليص حساب»، ويزيد دفعات العميل دون إضافة رصيد إلى عهدة المهندس أو المكتب.</Alert>
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setPaymentOpen(false)}>إلغاء</Button>
-          <Button variant="contained" color="success" disabled={saving || !paymentProjectId || !paymentStatement || !paymentAmount} onClick={() => void handlePayment()}>حفظ الدفع</Button>
-        </DialogActions>
-      </Dialog>
 
-      <Dialog open={addContractorOpen} onClose={() => setAddContractorOpen(false)} fullWidth maxWidth="xs" fullScreen={downSM}>
+
+      <Dialog open={addContractorOpen} onClose={() => !saving && setAddContractorOpen(false)} fullWidth maxWidth="xs" fullScreen={downSM}>
         <DialogTitle>إضافة مقاول جديد</DialogTitle>
         <DialogContent dividers>
+          {error && <Alert severity="error">{error}</Alert>}
           <Stack spacing={2} sx={{ pt: 1 }}>
             <TextField fullWidth required size="small" label="اسم المقاول" value={newContractorName} onChange={(e) => setNewContractorName(e.target.value)} />
             <TextField fullWidth size="small" label="رقم الهاتف (اختياري)" value={newContractorPhone} onChange={(e) => setNewContractorPhone(e.target.value)} />

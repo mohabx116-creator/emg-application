@@ -23,7 +23,7 @@ export default function HistoricalAccountDetails({ type, id, projectId, kind, em
     return () => controller.abort();
   }, [type, id, key]);
   if (result?.key !== key) return <LinearProgress aria-label="تحميل تفاصيل الحساب التاريخي" />;
-  if (result.failed || !result.account) return <Alert severity="error">تعذر تحميل تفاصيل الحساب التاريخي.</Alert>;
+  if (result.failed || !result.account || !Array.isArray(result.account[kind])) return <Alert severity="error">تعذر تحميل تفاصيل الحساب التاريخي.</Alert>;
   const rows = result.account[kind].filter(row => !projectId || row.projectId === projectId);
   if (!rows.length) return emptyText ? <Typography color="text.secondary">{emptyText}</Typography> : null;
   return <HistoricalWorkTable rows={rows} />;

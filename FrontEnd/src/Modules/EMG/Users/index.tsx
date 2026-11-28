@@ -140,6 +140,7 @@ export default function EmgUsers() {
   const openCreate = () => {
     setEditing(null);
     setForm(emptyForm);
+    setMessage(null);
     setOpen(true);
   };
 
@@ -153,6 +154,7 @@ export default function EmgUsers() {
       projectIds: [...item.projectIds],
       isActive: item.isActive
     });
+    setMessage(null);
     setOpen(true);
   };
 
@@ -385,7 +387,7 @@ export default function EmgUsers() {
                       <Button fullWidth size="small" variant="outlined" startIcon={<IconEdit size={15} />} onClick={() => openEdit(item)}>
                         تعديل
                       </Button>
-                      <Button fullWidth size="small" variant="outlined" color="warning" startIcon={<IconKey size={15} />} onClick={() => setResetTarget(item)}>
+                      <Button fullWidth size="small" variant="outlined" color="warning" startIcon={<IconKey size={15} />} onClick={() => { setMessage(null); setResetTarget(item); }}>
                         كلمة المرور
                       </Button>
                       <Button size="small" variant="outlined" color={item.isActive ? 'error' : 'success'} onClick={() => void toggleActive(item)}>
@@ -459,7 +461,7 @@ export default function EmgUsers() {
                           </IconButton>
                         </Tooltip>
                         <Tooltip title="إعادة تعيين كلمة المرور">
-                          <IconButton aria-label="إعادة تعيين كلمة المرور" size="small" color="warning" onClick={() => setResetTarget(item)}>
+                          <IconButton aria-label="إعادة تعيين كلمة المرور" size="small" color="warning" onClick={() => { setMessage(null); setResetTarget(item); }}>
                             <IconKey size={18} />
                           </IconButton>
                         </Tooltip>
@@ -496,7 +498,7 @@ export default function EmgUsers() {
           </IconButton>
         </DialogTitle>
         <Box component="form" onSubmit={saveUser}>
-          <DialogContent dividers>
+          <DialogContent dividers>{message?.type === 'error' && <Alert severity="error">{message.text}</Alert>}
             <Stack spacing={2} sx={{ pt: 0.5 }}>
               <TextField
                 required
@@ -592,9 +594,9 @@ export default function EmgUsers() {
       </Dialog>
 
       {/* Dialog: Reset Password with clear Arabic feedback */}
-      <Dialog open={Boolean(resetTarget)} onClose={() => setResetTarget(null)} fullWidth maxWidth="xs">
+      <Dialog open={Boolean(resetTarget)} onClose={() => !saving && setResetTarget(null)} fullWidth maxWidth="xs">
         <DialogTitle>إعادة تعيين كلمة المرور</DialogTitle>
-        <DialogContent dividers>
+        <DialogContent dividers>{message?.type === 'error' && <Alert severity="error">{message.text}</Alert>}
           <Stack spacing={2} sx={{ pt: 0.5 }}>
             <Typography variant="body2">
               حساب المستخدم: <b>{resetTarget?.displayName}</b> ({resetTarget?.email})

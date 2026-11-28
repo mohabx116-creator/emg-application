@@ -1,4 +1,4 @@
-import { ChangeEvent, useEffect, useState } from 'react';
+import { ChangeEvent, useCallback, useRef, useEffect, useState } from 'react';
 import {
   Box,
   Button,
@@ -35,20 +35,26 @@ export default function AttachmentGallery({ entityType, entityId, title = 'ال�
   const [originalQuality, setOriginalQuality] = useState(false);
   const [attachmentPreparation, setAttachmentPreparation] = useState<EmgPreparedAttachment | null>(null);
 
-  const load = async () => {
+  const sequence = useRef(0);
+  const load = useCallback(async () => {
+    const request = ++sequence.current;
     setLoading(true);
     try {
-      setFiles(await getEmgAttachments(entityType, entityId));
+      const rows = await getEmgAttachments(entityType, entityId);
+      if (request === sequence.current) setFiles(rows);
     } catch {
-      setFiles([]);
+      if (request === sequence.current) setFiles([]);
     } finally {
-      setLoading(false);
+      if (request === sequence.current) setLoading(false);
     }
-  };
+  }, [entityType, entityId]);
 
   useEffect(() => {
-    load();
-  }, [entityType, entityId]);
+    setAttachmentPreparation(null);
+    setOriginalQuality(false);
+    void load();
+    return () => { sequence.current += 1; };
+  }, [load]);
   useEffect(
     () => () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -56,7 +62,10 @@ export default function AttachmentGallery({ entityType, entityId, title = 'ال�
     [previewUrl]
   );
 
+  const previewSequence = useRef(0);
+  useEffect(() => () => { previewSequence.current += 1; }, [entityType, entityId]);
   const closePreview = () => {
+    previewSequence.current += 1;
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
     setPreviewFile(null);
@@ -64,15 +73,19 @@ export default function AttachmentGallery({ entityType, entityId, title = 'ال�
 
   const openPreview = async (file: EmgAttachment) => {
     closePreview();
+    const request = previewSequence.current;
     setPreviewFile(file);
     setPreviewLoading(true);
     try {
-      setPreviewUrl(await getEmgAttachmentPreviewUrl(file.id));
+      const url = await getEmgAttachmentPreviewUrl(file.id);
+      if (request === previewSequence.current) setPreviewUrl(url);
+      else URL.revokeObjectURL(url);
     } catch {
+      if (request !== previewSequence.current) return;
       setPreviewFile(null);
       onMessage?.({ severity: 'error', text: 'تعذر عرض المرفق.' });
     } finally {
-      setPreviewLoading(false);
+      if (request === previewSequence.current) setPreviewLoading(false);
     }
   };
 

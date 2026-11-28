@@ -616,7 +616,7 @@ export async function runEmgReportBuilder(query: EmgReportBuilderQuery): Promise
 export async function downloadEmgReportBuilderWorkbook(query: EmgReportBuilderQuery, presentation: EmgReportBuilderPresentation): Promise<void> {
   let workbook: Blob;
   try {
-    const response = await axios.post<Blob>('/api/reports/builder/export.xlsx', { query, presentation }, { responseType: 'blob' });
+    const response = await axios.post<Blob>('/api/reports/builder/export.xlsx', { query, presentation }, { responseType: 'blob', timeout: 180_000 });
     workbook = response.data;
   } catch (reason) {
     let message = 'تعذّر إنشاء ملف Excel. تحقق من الفلاتر وصلاحية التصدير.';
@@ -643,20 +643,20 @@ export async function downloadEmgReportBuilderWorkbook(query: EmgReportBuilderQu
 export async function previewEmgWorkbook(file: File): Promise<EmgWorkbookPreview> {
   const body = new FormData();
   body.append('file', file);
-  return (await axios.post<EmgWorkbookPreview>('/api/imports/workbook-preview', body)).data;
+  return (await axios.post<EmgWorkbookPreview>('/api/imports/workbook-preview', body, { timeout: 300_000 })).data;
 }
 
 export async function buildEmgNewProjectPlan(file: File): Promise<EmgWorkbookMigrationPlan> {
   const body = new FormData();
   body.append('file', file);
-  return (await axios.post<EmgWorkbookMigrationPlan>('/api/imports/new-project-plan', body)).data;
+  return (await axios.post<EmgWorkbookMigrationPlan>('/api/imports/new-project-plan', body, { timeout: 300_000 })).data;
 }
 
 export async function buildEmgExistingProjectPlan(file: File, projectId: number): Promise<EmgWorkbookMigrationPlan> {
   const body = new FormData();
   body.append('file', file);
   body.append('projectId', String(projectId));
-  return (await axios.post<EmgWorkbookMigrationPlan>('/api/imports/existing-project-plan', body)).data;
+  return (await axios.post<EmgWorkbookMigrationPlan>('/api/imports/existing-project-plan', body, { timeout: 300_000 })).data;
 }
 
 export async function commitEmgNewProject(file: File, values: { name?: string; code?: string; clientName?: string; location?: string; engineerName?: string }) {
@@ -667,14 +667,14 @@ export async function commitEmgNewProject(file: File, values: { name?: string; c
   if (values.clientName) body.append('clientName', values.clientName);
   if (values.location) body.append('location', values.location);
   if (values.engineerName) body.append('engineerName', values.engineerName);
-  return (await axios.post<{ projectId: number; name: string; code: string; sourceFileName: string; attachmentId: number; status: string; siteMovementsImported: number; excavationRecordsImported: number; concreteRecordsImported: number; steelRecordsImported: number; finishingRecordsImported: number; supplierSuppliesImported: number; supplierPaymentsImported: number; advancePaymentsImported: number; advanceAllocationsImported: number }>('/api/imports/commit-new-project', body)).data;
+  return (await axios.post<{ projectId: number; name: string; code: string; sourceFileName: string; attachmentId: number; status: string; siteMovementsImported: number; excavationRecordsImported: number; concreteRecordsImported: number; steelRecordsImported: number; finishingRecordsImported: number; supplierSuppliesImported: number; supplierPaymentsImported: number; advancePaymentsImported: number; advanceAllocationsImported: number }>('/api/imports/commit-new-project', body, { timeout: 300_000 })).data;
 }
 
 export async function commitEmgExistingProject(file: File, projectId: number) {
   const body = new FormData();
   body.append('file', file);
   body.append('projectId', String(projectId));
-  return (await axios.post<{ projectId: number; name: string; code: string; sourceFileName: string; attachmentId: number; status: string; siteMovementsImported: number; excavationRecordsImported: number; concreteRecordsImported: number; steelRecordsImported: number; finishingRecordsImported: number; supplierSuppliesImported: number; supplierPaymentsImported: number; advancePaymentsImported: number; advanceAllocationsImported: number }>('/api/imports/existing-project-update', body)).data;
+  return (await axios.post<{ projectId: number; name: string; code: string; sourceFileName: string; attachmentId: number; status: string; siteMovementsImported: number; excavationRecordsImported: number; concreteRecordsImported: number; steelRecordsImported: number; finishingRecordsImported: number; supplierSuppliesImported: number; supplierPaymentsImported: number; advancePaymentsImported: number; advanceAllocationsImported: number }>('/api/imports/existing-project-update', body, { timeout: 300_000 })).data;
 }
 
 export type EmgApprovedHistoryResult = {
@@ -695,7 +695,7 @@ export async function commitEmgApprovedHistory(file: File, projectId: number | n
   if (projectId !== null) form.append('projectId', String(projectId));
   form.append('closedThrough', closedThrough);
   form.append('confirmedApproved', String(confirmedApproved));
-  return (await axios.post<EmgApprovedHistoryResult>('/api/imports/approved-history', form)).data;
+  return (await axios.post<EmgApprovedHistoryResult>('/api/imports/approved-history', form, { timeout: 300_000 })).data;
 }
 
 export async function createEmgProject(payload: Record<string, unknown>): Promise<EmgProject> {
@@ -736,7 +736,7 @@ export async function getEmgRoleAudit(): Promise<EmgSecurityAuditLog[]> {
 }
 
 export async function downloadEmgProjectWorkbook(id: number): Promise<void> {
-  const response = await axios.get(`/api/reports/projects/${id}.xlsx`, { responseType: 'blob' });
+  const response = await axios.get(`/api/reports/projects/${id}.xlsx`, { responseType: 'blob', timeout: 180_000 });
   const url = URL.createObjectURL(response.data);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -903,7 +903,7 @@ export async function createEmgContractItem(contractId: number, payload: Record<
 export async function getEmgContractorStatements(projectId?: number): Promise<EmgContractorStatement[]> { return (await axios.get<EmgContractorStatement[]>('/api/contractors/statements', { params: { projectId } })).data; }
 export async function createEmgContractorDraft(payload: Record<string, unknown>): Promise<EmgContractorStatement> { return (await axios.post<EmgContractorStatement>('/api/contractors/statements/draft', payload)).data; }
 export async function createEmgContractorPayment(contractorId: number, payload: Record<string, unknown>): Promise<EmgContractorPayment> { return (await axios.post<EmgContractorPayment>(`/api/contractors/${contractorId}/payments`, payload)).data; }
-export async function downloadEmgContractorDraft(id: number): Promise<Blob> { return (await axios.get(`/api/contractors/statements/${id}.xlsx`, { responseType: 'blob' })).data; }
+export async function downloadEmgContractorDraft(id: number): Promise<Blob> { return (await axios.get(`/api/contractors/statements/${id}.xlsx`, { responseType: 'blob', timeout: 180_000 })).data; }
 export async function getEmgExcavation(projectId: number): Promise<EmgExcavation[]> {
   return (await axios.get<EmgExcavation[]>('/api/excavation', { params: { projectId } })).data;
 }

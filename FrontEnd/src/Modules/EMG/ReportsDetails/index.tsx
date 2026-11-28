@@ -252,6 +252,7 @@ export default function EmgReportsDetails() {
   const [ledgerQuery, setLedgerQuery] = useState('');
 
   useEffect(() => {
+    let active = true;
     if (!canViewReports) {
       setLoading(false);
       return;
@@ -269,12 +270,14 @@ export default function EmgReportsDetails() {
       getEmgHistoricalProjectReport(id).catch(() => null)
     ])
       .then(([loadedReport, loadedAudit, loadedHistorical]) => {
+        if (!active) return;
         setReport(loadedReport);
         setAudit(loadedAudit);
         setHistorical(loadedHistorical);
       })
-      .catch(() => setError('تعذر تحميل تفاصيل التقرير. تأكد من صلاحياتك أو وجود المشروع.'))
-      .finally(() => setLoading(false));
+      .catch(() => active && setError('تعذر تحميل تفاصيل التقرير. تأكد من صلاحياتك أو وجود المشروع.'))
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [canViewReports, id]);
 
   const download = async (type: 'xlsx' | 'csv') => {

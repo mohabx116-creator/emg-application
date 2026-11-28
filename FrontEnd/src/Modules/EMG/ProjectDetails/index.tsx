@@ -130,7 +130,7 @@ function ProjectDetails({ id }: { id: number }) {
     return () => {
       active = false;
     };
-  }, [id, invalidId]);
+  }, [id, invalidId, setActiveProjectId]);
 
   const downloadWorkbook = async () => {
     setDownloading(true);

@@ -1,3 +1,5 @@
+import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
+import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
 import useProjectWork from '../useProjectWork';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
@@ -65,7 +67,8 @@ export default function EmgFinishing() {
   const { project, projectError, records, historical, warnings, loading, load } = useProjectWork(id, 'finishing', getEmgFinishing);
   const [saving, setSaving] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [attachment, setAttachment] = useState<File | null>(null);
+  const draft = useAttachmentPreparation(`${id}:${createOpen}`);
+  const attachment = draft.entries[0]?.result?.file;
   const [attachmentTarget, setAttachmentTarget] = useState<number | null>(null);
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
 
@@ -99,6 +102,7 @@ export default function EmgFinishing() {
       setMessage({ severity: 'error', text: 'يرجى اختيار بند التشطيبات من القائمة المعتمدة.' });
       return;
     }
+    if (!draft.beginSubmit()) return;
     setSaving(true);
     setMessage(null);
     try {
@@ -121,7 +125,7 @@ export default function EmgFinishing() {
       let text = 'تم تسجيل أعمال التشطيبات وترحيلها مباشرة بنجاح.';
       if (attachment) {
         try {
-          await uploadEmgAttachment('finishing', created.id, attachment);
+          await uploadEmgAttachment('finishing', created.id, attachment, { prepared: true });
           text = 'تم تسجيل أعمال التشطيبات ورفع المرفق بنجاح.';
         } catch {
           severity = 'warning';
@@ -129,13 +133,14 @@ export default function EmgFinishing() {
         }
       }
       setMessage({ severity, text });
-      setAttachment(null);
+      draft.reset();
       setCreateOpen(false);
       setForm((prev) => ({ ...prev, areaName: '', quantity: '', unitPrice: '', description: '', notes: '' }));
       load();
     } catch (error: any) {
       setMessage({ severity: 'error', text: error?.message || 'تعذر تسجيل أعمال التشطيبات.' });
     } finally {
+      draft.endSubmit();
       setSaving(false);
     }
   };
@@ -309,13 +314,14 @@ export default function EmgFinishing() {
         <Grid size={12}>
           <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', sm: 'center' }} spacing={1.5}>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              <EmgAttachmentQualityControl preserveOriginal={draft.originalQuality} onChange={draft.changeQuality} attachment={draft.entries[0]?.result} disabled={saving} />
               <Button component="label" size="small" variant="outlined" startIcon={<IconCamera size={16} />} sx={{ borderRadius: 2 }}>
                 كاميرا
-                <input hidden type="file" accept="image/*" capture="environment" onChange={(e) => setAttachment(e.target.files?.[0] || null)} />
+                <input hidden type="file" accept="image/*" capture="environment" onChange={(e) => { if (e.target.files?.length) void draft.select(Array.from(e.target.files)); e.currentTarget.value = ''; }} />
               </Button>
               <Button component="label" size="small" variant="outlined" startIcon={<IconPaperclip size={16} />} sx={{ borderRadius: 2 }}>
                 {attachment ? `المرفق: ${attachment.name}` : 'إرفاق مستخلص أو فاتورة'}
-                <input hidden type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.doc,.docx" onChange={(e) => setAttachment(e.target.files?.[0] || null)} />
+                <input hidden type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.doc,.docx" onChange={(e) => { if (e.target.files?.length) void draft.select(Array.from(e.target.files)); e.currentTarget.value = ''; }} />
               </Button>
             </Stack>
             <Stack direction="row" spacing={1.25} justifyContent="flex-end">
@@ -324,7 +330,7 @@ export default function EmgFinishing() {
               </Button>
               <Button
                 type="submit"
-                disabled={saving}
+                disabled={saving || draft.preparing}
                 variant="contained"
                 color="secondary"
                 startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <IconPlus size={18} />}
@@ -347,7 +353,7 @@ export default function EmgFinishing() {
         title="أعمال التشطيبات"
         addButtonLabel="تسجيل عمل تشطيبات جديد"
         canCreate={canCreate}
-        onOpenCreate={() => setCreateOpen(true)}
+        onOpenCreate={() => { setMessage(null); setCreateOpen(true); }}
         onRefresh={load}
         loading={loading}
         detailWarnings={warnings}

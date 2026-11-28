@@ -41,15 +41,10 @@ import {
   IconX,
   IconReload,
   IconCircleCheck,
-  IconAlertTriangle,
-  IconAlertCircle,
-  IconClock,
   IconFolders,
   IconFolderOff,
   IconChevronLeft,
   IconChevronRight,
-  IconMapPin,
-  IconUser,
 } from '@tabler/icons-react';
 import HomeTwoToneIcon from '@mui/icons-material/HomeTwoTone';
 

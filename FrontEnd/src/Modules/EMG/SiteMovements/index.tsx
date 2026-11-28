@@ -1,3 +1,4 @@
+import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
 import useProjectWork from '../useProjectWork';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -43,8 +44,7 @@ import {
   getEmgWorkCategories,
   createEmgWorkCategory,
   suggestEmgEntry,
-  uploadEmgAttachment,
-  prepareEmgAttachment
+  uploadEmgAttachment
 } from 'api/emg';
 import useAuth from 'hooks/useAuth';
 import { invalidateEmgCache, invalidateEmgFinancialCaches, useEmgSuppliersCache } from 'hooks/useEmgData';
@@ -52,7 +52,6 @@ import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 import WorkSectionShell, { WorkSectionSkeleton, WorkStatusChip } from '../WorkSectionShell';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import NewTransactionModalForm, { InvoiceHeaderForm, InvoiceLine } from './NewTransactionModalForm';
-import type { EmgPreparedAttachment } from 'ui-component/emg/EmgAttachmentQualityControl';
 
 function generateInvoiceNumber(): string {
   const now = new Date();
@@ -121,12 +120,10 @@ export default function EmgSiteMovements() {
   const [workCategories, setWorkCategories] = useState<string[]>([]);
   const [header, setHeader] = useState<InvoiceHeaderForm>(createInitialHeader);
   const [lines, setLines] = useState<InvoiceLine[]>([createEmptyLine()]);
-  const [attachments, setAttachments] = useState<File[]>([]);
-  const [originalAttachments, setOriginalAttachments] = useState<File[]>([]);
-  const [attachmentPreparations, setAttachmentPreparations] = useState<EmgPreparedAttachment[]>([]);
-  const [preserveOriginalAttachments, setPreserveOriginalAttachments] = useState(false);
   const [saving, setSaving] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const draft = useAttachmentPreparation(`${id}:${createOpen}:${header.supplierId}:${header.contractorId}`);
+  const attachments = draft.entries.map(entry => entry.result?.file ?? entry.original);
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
   const [suggestion, setSuggestion] = useState<EmgEntrySuggestion | null>(null);
   const [suggesting, setSuggesting] = useState(false);
@@ -158,15 +155,27 @@ export default function EmgSiteMovements() {
     setPage(0);
   }, [id]);
 
-  useEffect(() => { getEmgContractors().then(setContractors).catch(() => setContractors([])); }, []);
+  useEffect(() => {
+    let active = true;
+    setContractors([]);
+    if (user?.permissions?.includes('suppliers.view')) {
+      void getEmgContractors().then(rows => { if (active) setContractors(rows); }).catch(() => undefined);
+    }
+    return () => { active = false; };
+  }, [user]);
   useEffect(() => {
     if (!Number.isInteger(id)) return;
-    getEmgWorkCategories(id, 'الموقع').then((items) => setWorkCategories(items.map((item) => item.name))).catch(() => setWorkCategories([]));
-  }, [id]);
+    let active = true;
+    setWorkCategories([]);
+    if (user?.permissions?.includes('work-items.view')) {
+      void getEmgWorkCategories(id, 'الموقع').then(items => { if (active) setWorkCategories(items.map(item => item.name)); }).catch(() => undefined);
+    }
+    return () => { active = false; };
+  }, [id, user]);
 
   const ensureWorkCategory = async () => {
     const name = header.workCategory.trim();
-    if (!name || workCategories.some((item) => item.toLocaleLowerCase() === name.toLocaleLowerCase())) return;
+    if (!user?.permissions?.includes('work-items.manage') || !name || workCategories.some((item) => item.toLocaleLowerCase() === name.toLocaleLowerCase())) return;
     try {
       const created = await createEmgWorkCategory({ projectId: id, name, classification: 'الموقع' });
       setWorkCategories((current) => [...current, created.name].sort((a, b) => a.localeCompare(b)));
@@ -232,20 +241,8 @@ export default function EmgSiteMovements() {
     setLines((current) => (current.length > 1 ? current.filter((l) => l.id !== lineId) : current));
   };
 
-  const handleAddFiles = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    const incoming = Array.from(fileList);
-    const prepared = await Promise.all(incoming.map((file) => prepareEmgAttachment(file, { preserveOriginal: preserveOriginalAttachments })));
-    setOriginalAttachments((prev) => [...prev, ...incoming]);
-    setAttachments((prev) => [...prev, ...prepared.map((item) => item.file)]);
-    setAttachmentPreparations((prev) => [...prev, ...prepared.map((item, index) => ({ ...item, sourceName: incoming[index].name }))]);
-  };
-
-  const handlePreserveOriginalAttachmentsChange = async (value: boolean) => {
-    setPreserveOriginalAttachments(value);
-    const prepared = await Promise.all(originalAttachments.map((file) => prepareEmgAttachment(file, { preserveOriginal: value })));
-    setAttachments(prepared.map((item) => item.file));
-    setAttachmentPreparations(prepared.map((item, index) => ({ ...item, sourceName: originalAttachments[index].name })));
+  const handleAddFiles = async (files: FileList | null) => {
+    if (files) await draft.select(Array.from(files), true);
   };
 
   const handleCreateInlineSupplier = async () => {
@@ -328,6 +325,7 @@ export default function EmgSiteMovements() {
       setMessage({ severity: 'error', text: 'يجب أن يكون الدفع الجزئي أكبر من صفر ولا يتجاوز إجمالي الفاتورة.' });
       return;
     }
+    if (!draft.beginSubmit()) return;
     setSaving(true);
     setMessage(null);
     try {
@@ -368,11 +366,7 @@ export default function EmgSiteMovements() {
         });
         attachmentEntityType = 'supplier-invoice';
         attachmentEntityId = invoice.id;
-        if (invoice.siteMovementId) {
-          const created = await getEmgSiteMovements(id);
-          const linked = created.find((movement) => movement.id === invoice.siteMovementId);
-          if (linked) createdMovements.push(linked);
-        }
+
       } else {
         const created = await createEmgSiteMovementBatch({
           movements: validLines.map((line, i) => {
@@ -406,7 +400,7 @@ export default function EmgSiteMovements() {
         }
       }
 
-      await invalidateEmgFinancialCaches();
+      void invalidateEmgFinancialCaches().catch(() => undefined);
 
       const countLabel = createdMovements.length > 1 ? `تم تسجيل ${createdMovements.length} بنود وترحيلها مباشرة بنجاح.` : 'تم تسجيل حركة الموقع وترحيلها مباشرة بنجاح.';
       setMessage(
@@ -416,9 +410,7 @@ export default function EmgSiteMovements() {
       );
 
       setLines([createEmptyLine()]);
-      setAttachments([]);
-      setOriginalAttachments([]);
-      setAttachmentPreparations([]);
+      draft.reset();
       setSuggestion(null);
       if (keepOpen) {
         // Preserve sticky defaults (date, supplier, category, paymentMethod) for rapid entry
@@ -436,6 +428,7 @@ export default function EmgSiteMovements() {
     } catch (error: any) {
       setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر تسجيل الحركة. راجع البيانات المطلوبة.' });
     } finally {
+      draft.endSubmit();
       setSaving(false);
     }
   };
@@ -494,14 +487,15 @@ export default function EmgSiteMovements() {
       header={header}
       lines={lines}
       attachments={attachments}
-      preserveOriginalAttachments={preserveOriginalAttachments}
-      onPreserveOriginalAttachmentsChange={(value) => void handlePreserveOriginalAttachmentsChange(value)}
-      attachmentPreparations={attachmentPreparations}
+      preserveOriginalAttachments={draft.originalQuality}
+      onPreserveOriginalAttachmentsChange={draft.changeQuality}
+      attachmentPreparations={draft.entries.flatMap(entry => entry.result ?? [])}
       activeSuppliers={activeSuppliers}
       activeContractors={activeContractors}
       workCategories={workCategories}
       canCreateSupplier={canCreateSupplier}
       saving={saving}
+      preparingAttachments={draft.preparing}
       suggesting={suggesting}
       suggestion={suggestion}
       grandTotal={grandTotal}
@@ -511,11 +505,7 @@ export default function EmgSiteMovements() {
       addLine={addLine}
       removeLine={removeLine}
       handleAddFiles={handleAddFiles}
-      onRemoveAttachment={(idx) => {
-        setAttachments((prev) => prev.filter((_, i) => i !== idx));
-        setOriginalAttachments((prev) => prev.filter((_, i) => i !== idx));
-        setAttachmentPreparations((prev) => prev.filter((_, i) => i !== idx));
-      }}
+      onRemoveAttachment={draft.remove}
       ensureWorkCategory={ensureWorkCategory}
       applySuggestion={applySuggestion}
       onClose={() => !saving && setCreateOpen(false)}
@@ -549,7 +539,7 @@ export default function EmgSiteMovements() {
         title="حركات الموقع اليومية"
         addButtonLabel="تسجيل حركة جديدة"
         canCreate={canCreate}
-        onOpenCreate={() => setCreateOpen(true)}
+        onOpenCreate={() => { setMessage(null); setCreateOpen(true); }}
         onRefresh={load}
         loading={loading}
         detailWarnings={warnings}

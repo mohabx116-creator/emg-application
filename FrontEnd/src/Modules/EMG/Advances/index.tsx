@@ -1,4 +1,5 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -31,13 +32,13 @@ import { Link, useParams } from 'react-router-dom';
 import { IconArrowRight, IconCalendar, IconCamera, IconCash, IconFileSpreadsheet, IconPlus, IconReceipt, IconRefresh, IconTrash, IconX } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
-import { createEmgAdvance, deleteEmgTransaction, EmgAdvance, EmgAdvanceLedger, getEmgAdvanceLedger, prepareEmgAttachment, uploadEmgAttachment } from 'api/emg';
+import { createEmgAdvance, deleteEmgTransaction, EmgAdvance, EmgAdvanceLedger, getEmgAdvanceLedger, uploadEmgAttachment } from 'api/emg';
 import useAuth from 'hooks/useAuth';
 import { invalidateEmgCache, useEmgProjectsCache } from 'hooks/useEmgData';
 import { useActiveProject } from 'contexts/ActiveProjectContext';
 import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 import FinancialSummary from '../FinancialSummary';
-import EmgAttachmentQualityControl, { type EmgPreparedAttachment } from 'ui-component/emg/EmgAttachmentQualityControl';
+import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
 
 const MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024;
 const ALLOWED_ATTACHMENT_EXTENSIONS = new Set(['pdf', 'jpg', 'jpeg', 'png', 'webp', 'xlsx', 'xls', 'doc', 'docx']);
@@ -100,10 +101,8 @@ export default function EmgAdvances() {
     reference: '',
     notes: ''
   });
-  const [attachment, setAttachment] = useState<File | null>(null);
-  const [originalAttachment, setOriginalAttachment] = useState<File | null>(null);
-  const [attachmentPreparation, setAttachmentPreparation] = useState<EmgPreparedAttachment | null>(null);
-  const [preserveOriginalAttachment, setPreserveOriginalAttachment] = useState(false);
+  const draft = useAttachmentPreparation(`${lockedProjectId}:${form.projectId}:${open}`);
+  const attachment = draft.entries[0]?.result?.file;
 
   const activeProject = useMemo(
     () => (lockedProjectId ? projects.find((p) => p.id === lockedProjectId) || null : null),
@@ -122,7 +121,7 @@ export default function EmgAdvances() {
     }
   }, [lockedProjectId, activeProject?.clientName, setActiveProjectId]);
 
-  const load = () => {
+  const load = useCallback(() => {
     const pid = lockedProjectId ?? (projectFilter ? Number(projectFilter) : undefined);
     const request = ++requestNumber.current;
     setLoading(true);
@@ -133,13 +132,12 @@ export default function EmgAdvances() {
       .then(data => { if (requestNumber.current === request) setLedger(data); })
       .catch(() => { if (requestNumber.current === request) setMessage({ severity: 'error', text: 'تعذر تحميل الدفعات تحت الحساب.' }); })
       .finally(() => { if (requestNumber.current === request) setLoading(false); });
-  };
+  }, [lockedProjectId, projectFilter]);
 
   useEffect(() => {
     load();
-    return () => { requestNumber.current++; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectFilter, lockedProjectId]);
+    return () => { requestNumber.current += 1; };
+  }, [load]);
 
   const handleProjectSelect = (value: string) => {
     const selected = projects.find((p) => String(p.id) === value);
@@ -159,6 +157,7 @@ export default function EmgAdvances() {
       clientName: prev.clientName || selected?.clientName || '',
       paymentDate: prev.paymentDate || getLocalIsoDate()
     }));
+    setMessage(null);
     setOpen(true);
   };
 
@@ -169,6 +168,7 @@ export default function EmgAdvances() {
       setMessage({ severity: 'error', text: 'اختر المشروع وأدخل قيمة دفعة أكبر من صفر.' });
       return;
     }
+    if (!draft.beginSubmit()) return;
     setSaving(true);
     try {
       const created = await createEmgAdvance({ ...form, projectId: Number(form.projectId), amount });
@@ -188,44 +188,16 @@ export default function EmgAdvances() {
       }
       setMessage({ severity, text });
       setForm((previous) => ({ ...previous, amount: '', reference: '', notes: '' }));
-      setAttachment(null);
-      setOriginalAttachment(null);
-      setAttachmentPreparation(null);
+      draft.reset();
       setOpen(false);
       await Promise.all([invalidateEmgCache('emg/advances'), invalidateEmgCache('emg/projects')]);
       load();
     } catch (e: any) {
       setMessage({ severity: 'error', text: e?.message || 'تعذر تسجيل الدفعة.' });
     } finally {
+      draft.endSubmit();
       setSaving(false);
     }
-  };
-
-  const prepareSelectedAttachment = async (selected: File | null, input: HTMLInputElement) => {
-    if (!selected) return;
-    const error = getAttachmentError(selected);
-    if (error) {
-      setAttachment(null);
-      setOriginalAttachment(null);
-      setAttachmentPreparation(null);
-      setMessage({ severity: 'error', text: error });
-      input.value = '';
-      return;
-    }
-    setMessage(null);
-    const prepared = await prepareEmgAttachment(selected, { preserveOriginal: preserveOriginalAttachment });
-    setOriginalAttachment(selected);
-    setAttachment(prepared.file);
-    setAttachmentPreparation({ ...prepared, sourceName: selected.name });
-    input.value = '';
-  };
-
-  const changeAttachmentQuality = async (value: boolean) => {
-    setPreserveOriginalAttachment(value);
-    if (!originalAttachment) return;
-    const prepared = await prepareEmgAttachment(originalAttachment, { preserveOriginal: value });
-    setAttachment(prepared.file);
-    setAttachmentPreparation({ ...prepared, sourceName: originalAttachment.name });
   };
 
   const [pendingDelete, setPendingDelete] = useState<EmgAdvance | null>(null);
@@ -1080,7 +1052,7 @@ export default function EmgAdvances() {
               <Typography variant="h4">{selectedRecord.projectName}</Typography>
               <Typography>{formatEmgMoney(selectedRecord.amount, selectedRecord.currency)} · {selectedRecord.category}</Typography>
               {selectedRecord.description && <Typography>{selectedRecord.description}</Typography>}
-              <Typography>{selectedRecord.date ? new Date(selectedRecord.date).toLocaleDateString('en-GB', { timeZone: 'UTC' }) : 'التاريخ غير مدون'}</Typography>
+              <Typography>{selectedRecord.date ? new Date(selectedRecord.date).toLocaleDateString('ar-EG-u-nu-latn', { timeZone: 'UTC' }) : 'التاريخ غير مدون'}</Typography>
               <Typography color="text.secondary">{selectedRecord.workbook} · {selectedRecord.sheet}!{selectedRecord.cell}</Typography>
             </Stack>
           </DialogContent>
@@ -1096,7 +1068,7 @@ export default function EmgAdvances() {
             <IconX size={20} />
           </IconButton>
         </DialogTitle>
-        <DialogContent dividers>
+        <DialogContent dividers>{message?.severity === 'error' && <Alert severity="error">{message.text}</Alert>}
           <Box component="form" onSubmit={submit} sx={{ pt: 1 }}>
             <Grid container spacing={2}>
               {!lockedProjectId && (
@@ -1165,18 +1137,18 @@ export default function EmgAdvances() {
                       onChange={(e) => {
                         const selected = e.target.files?.[0] || null;
                         if (!selected) {
-                          setAttachment(null);
+                          draft.reset();
                           return;
                         }
                         const error = getAttachmentError(selected);
                         if (error) {
-                          setAttachment(null);
+                          draft.reset();
                           setMessage({ severity: 'error', text: error });
                           e.currentTarget.value = '';
                           return;
                         }
                         setMessage(null);
-                        void prepareSelectedAttachment(selected, e.currentTarget);
+                        void draft.select([selected]);
                         e.currentTarget.value = '';
                       }}
                     />
@@ -1193,22 +1165,22 @@ export default function EmgAdvances() {
                         if (!selected) return;
                         const error = getAttachmentError(selected);
                         if (error) {
-                          setAttachment(null);
+                          draft.reset();
                           setMessage({ severity: 'error', text: error });
                           e.currentTarget.value = '';
                           return;
                         }
                         setMessage(null);
-                        void prepareSelectedAttachment(selected, e.currentTarget);
+                        void draft.select([selected]);
                         e.currentTarget.value = '';
                       }}
                     />
                   </Button>
                 </Stack>
                 <EmgAttachmentQualityControl
-                  preserveOriginal={preserveOriginalAttachment}
-                  onChange={(value) => void changeAttachmentQuality(value)}
-                  attachment={attachmentPreparation}
+                  preserveOriginal={draft.originalQuality}
+                  onChange={draft.changeQuality}
+                  attachment={draft.entries[0]?.result}
                   disabled={saving}
                 />
               </Grid>
@@ -1217,7 +1189,7 @@ export default function EmgAdvances() {
                   <Button onClick={() => setOpen(false)} disabled={saving}>
                     إلغاء
                   </Button>
-                  <Button type="submit" disabled={saving || uploadingAttachment} variant="contained" startIcon={<IconCash size={18} />} sx={{ fontWeight: 700 }}>
+                  <Button type="submit" disabled={saving || uploadingAttachment || draft.preparing} variant="contained" startIcon={<IconCash size={18} />} sx={{ fontWeight: 700 }}>
                     {saving ? (attachment ? 'جاري الحفظ ورفع المرفق...' : 'جاري الحفظ...') : 'حفظ الدفعة'}
                   </Button>
                 </Stack>

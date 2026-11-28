@@ -434,7 +434,7 @@ export default function WorkSectionShell({
         }}
       >
         {customModalLayout ? (
-          <DialogContent sx={{ p: 0 }}>{createModalContent}</DialogContent>
+          <DialogContent sx={{ p: 0 }}>{message?.severity === 'error' && <Alert severity="error">{message.text}</Alert>}{createModalContent}</DialogContent>
         ) : (
           <>
             <DialogTitle sx={{ px: 3, py: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -451,6 +451,7 @@ export default function WorkSectionShell({
               </IconButton>
             </DialogTitle>
             <DialogContent dividers sx={{ p: 3 }}>
+              {message?.severity === 'error' && <Alert severity="error">{message.text}</Alert>}
               {createModalContent}
             </DialogContent>
           </>

@@ -102,6 +102,7 @@ type NewTransactionModalFormProps = {
   workCategories: string[];
   canCreateSupplier: boolean;
   saving: boolean;
+  preparingAttachments: boolean;
   suggesting: boolean;
   suggestion: EmgEntrySuggestion | null;
   grandTotal: number;
@@ -151,6 +152,7 @@ export default function NewTransactionModalForm({
   workCategories,
   canCreateSupplier,
   saving,
+  preparingAttachments,
   suggesting,
   suggestion,
   grandTotal,
@@ -294,7 +296,7 @@ export default function NewTransactionModalForm({
   return (
     <Box
       component="form"
-      onSubmit={(e) => void onSubmit(e, false)}
+      onSubmit={(e) => void onSubmit(e, ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === 'another')}
       sx={{
         bgcolor: surfaceBg,
         color: 'text.primary',
@@ -1046,7 +1048,7 @@ export default function NewTransactionModalForm({
                         hidden
                         multiple
                         type="file"
-                        accept=".pdf,.jpg,.jpeg,.png,.webp"
+                        accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.doc,.docx"
                         onChange={(e) => { void handleAddFiles(e.target.files); e.currentTarget.value = ''; }}
                       />
                     </Button>
@@ -1163,7 +1165,7 @@ export default function NewTransactionModalForm({
             <Button
               fullWidth
               type="submit"
-              disabled={saving}
+              disabled={saving || preparingAttachments}
               variant="contained"
               startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <IconCheck size={18} />}
               sx={{
@@ -1183,10 +1185,9 @@ export default function NewTransactionModalForm({
           <Grid size={{ xs: 12, sm: 6 }}>
             <Button
               fullWidth
-              type="button"
-              disabled={saving}
+              type="submit" value="another"
+              disabled={saving || preparingAttachments}
               variant="outlined"
-              onClick={(e) => void onSubmit(e, true)}
               sx={{
                 minHeight: 46,
                 borderRadius: 2.25,

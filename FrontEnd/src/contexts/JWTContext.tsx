@@ -1,3 +1,4 @@
+import { mutate } from 'swr';
 import { createContext, ReactElement, useCallback, useEffect, useMemo, useReducer } from 'react';
 import { LOGIN, LOGOUT } from 'store/actions';
 import accountReducer from 'store/accountReducer';
@@ -63,6 +64,7 @@ export function JWTProvider({ children }: { children: ReactElement }) {
     }
     clearPasswordRotationRequired();
     dispatch({ type: LOGOUT });
+    await mutate(key => Array.isArray(key) && String(key[0]).startsWith('emg/'), undefined, { revalidate: false });
   }, []);
 
   const register = useCallback(async (email: string, password: string, firstName: string, lastName: string) => {

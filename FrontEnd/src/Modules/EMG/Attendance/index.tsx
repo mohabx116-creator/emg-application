@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useMemo, useState } from 'react';
 import {
   Alert,
   Avatar,
@@ -61,20 +61,25 @@ export default function EmgAttendance() {
   const [editing, setEditing] = useState<AttendanceRecord | null>(null);
   const [editForm, setEditForm] = useState({ checkIn: '', checkOut: '', notes: '' });
 
-  const load = (dateStr = selectedDate) => {
+  const sequence = useRef(0);
+  const editLock = useRef(false);
+  const load = useCallback((dateStr: string) => {
+    const request = ++sequence.current;
     setLoading(true);
     Promise.all([getTodayAttendance(), getEmgAttendance(dateStr)])
       .then(([today, list]) => {
+        if (request !== sequence.current) return;
         setAttendance(today);
         setRecords(list);
       })
-      .catch(() => setMessage({ severity: 'warning', text: 'تعذر تحميل حالة الحضور.' }))
-      .finally(() => setLoading(false));
-  };
+      .catch(() => request === sequence.current && setMessage({ severity: 'warning', text: 'تعذر تحميل حالة الحضور.' }))
+      .finally(() => { if (request === sequence.current) setLoading(false); });
+  }, []);
 
   useEffect(() => {
     load(selectedDate);
-  }, [selectedDate]);
+    return () => { sequence.current += 1; };
+  }, [selectedDate, load]);
 
   const checkIn = async () => {
     setSaving(true);
@@ -112,15 +117,18 @@ export default function EmgAttendance() {
   };
 
   const openEdit = (record: AttendanceRecord) => {
+    setMessage(null);
     setEditing(record); setEditForm({ checkIn: toLocalDateTimeInput(record.checkInAtUtc), checkOut: toLocalDateTimeInput(record.checkOutAtUtc), notes: record.notes || '' });
   };
   const saveEdit = async () => {
     if (!canCorrect) return;
-    if (!editing || !editForm.checkIn) return;
+    if (!editing || !editForm.checkIn || editLock.current) return;
+    editLock.current = true;
+    setSaving(true);
     try {
       await correctEmgTransaction('attendance', editing.id, { CheckInAtUtc: new Date(editForm.checkIn).toISOString(), CheckOutAtUtc: editForm.checkOut ? new Date(editForm.checkOut).toISOString() : null, Notes: editForm.notes }, 'تصحيح مباشر');
       setEditing(null); setMessage({ severity: 'success', text: 'تم تصحيح سجل الحضور.' }); load(selectedDate);
-    } catch (e: any) { setMessage({ severity: 'warning', text: e?.response?.data?.message || 'تعذر تصحيح سجل الحضور.' }); }
+    } catch (e: any) { setMessage({ severity: 'warning', text: e?.response?.data?.message || 'تعذر تصحيح سجل الحضور.' }); } finally { editLock.current = false; setSaving(false); }
   };
 
   const paginatedRecords = useMemo(
@@ -393,14 +401,14 @@ export default function EmgAttendance() {
           </MainCard>
         </>
       )}
-      <Dialog open={Boolean(editing)} onClose={() => setEditing(null)} fullWidth maxWidth="sm">
+      <Dialog open={Boolean(editing)} onClose={() => !saving && setEditing(null)} fullWidth maxWidth="sm">
         <DialogTitle>تعديل سجل الحضور</DialogTitle>
-        <DialogContent dividers><Stack spacing={2} sx={{ pt: 1 }}>
+        <DialogContent dividers>{message?.severity === 'warning' && <Alert severity="error">{message.text}</Alert>}<Stack spacing={2} sx={{ pt: 1 }}>
           <TextField required type="datetime-local" label="وقت الحضور" value={editForm.checkIn} onChange={(e) => setEditForm({ ...editForm, checkIn: e.target.value })} InputLabelProps={{ shrink: true }} />
           <TextField type="datetime-local" label="وقت الانصراف" value={editForm.checkOut} onChange={(e) => setEditForm({ ...editForm, checkOut: e.target.value })} InputLabelProps={{ shrink: true }} />
           <TextField label="ملاحظات" value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} />
         </Stack></DialogContent>
-        <DialogActions><Button onClick={() => setEditing(null)}>إلغاء</Button><Button variant="contained" onClick={() => void saveEdit()} disabled={!editForm.checkIn}>حفظ</Button></DialogActions>
+        <DialogActions><Button onClick={() => !saving && setEditing(null)}>إلغاء</Button><Button variant="contained" onClick={() => void saveEdit()} disabled={saving || !editForm.checkIn}>حفظ</Button></DialogActions>
       </Dialog>
     </Box>
   );

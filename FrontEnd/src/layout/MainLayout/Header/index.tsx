@@ -10,9 +10,7 @@ import IconButton from '@mui/material/IconButton';
 // project imports
 import LogoSection from '../LogoSection';
 import SearchSection from './SearchSection';
-import MobileSection from './MobileSection';
 import ProfileSection from './ProfileSection';
-import LocalizationSection from './LocalizationSection';
 import FullScreenSection from './FullScreenSection';
 import NotificationSection from './NotificationSection';
 import GlobalBackButton from './GlobalBackButton';

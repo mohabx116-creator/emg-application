@@ -1,7 +1,9 @@
+import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
+import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
 import { invalidateEmgCache } from 'hooks/useEmgData';
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { getAllocationTargets, type AllocationTarget } from 'api/allocationTargets';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -44,9 +46,13 @@ const money = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
 
 export default function AdvanceDetails() {
+  const navigate = useNavigate();
   const { advanceId } = useParams();
   const id = Number(advanceId);
   const { user } = useAuth();
+  const canEdit = !!user?.permissions?.includes('transactions.correct');
+  const canDelete = !!user?.permissions?.includes('transactions.cancel');
+  const editLock = useRef(false);
   const canAllocate = user?.permissions?.includes('advances.allocate');
   const [advance, setAdvance] = useState<EmgAdvance | null>(null);
   const fmt = (value: number) => `${money.format(value)} ${advance?.currency ?? 'EGP'}`;
@@ -65,10 +71,11 @@ export default function AdvanceDetails() {
   const [previewFile, setPreviewFile] = useState<EmgAttachment | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const draft = useAttachmentPreparation(String(id));
   const [uploading, setUploading] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [editForm, setEditForm] = useState({ clientName: '', payerName: '', amount: '', paymentDate: '', paymentMethod: '', reference: '', notes: '' });
-  const load = async () => {
+  const load = useCallback(async () => {
     const current = ++sequence.current;
     setLoadError(false);
     try {
@@ -86,15 +93,15 @@ export default function AdvanceDetails() {
     } catch {
       if (sequence.current === current) { setLoadError(true); setAdvance(null); }
     }
-  };
+  }, [id, canAllocate]);
   useEffect(() => {
     setAdvance(null);
     setTargetId('');
     setTargets([]);
     setMessage(null);
     if (Number.isInteger(id)) void load();
-    return () => { ++sequence.current; };
-  }, [id, canAllocate]);
+    return () => { sequence.current += 1; };
+  }, [id, load]);
   const selectedTarget = targets.find(item => item.kind === targetType && item.id === Number(targetId));
   const targetRemaining = selectedTarget?.remaining ?? null;
   const allocationAmount = Number(amount);
@@ -107,22 +114,30 @@ export default function AdvanceDetails() {
     : null;
   const canSubmitAllocation = Number.isFinite(allocationAmount) && allocationAmount > 0 && !targetWarning && !advanceWarning &&
     (targetType === 'category' || !!selectedTarget);
+  useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
+  const previewSequence = useRef(0);
+  useEffect(() => () => { previewSequence.current += 1; }, [id]);
   const closePreview = () => {
+    previewSequence.current += 1;
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
     setPreviewFile(null);
   };
   const openPreview = async (file: EmgAttachment) => {
     closePreview();
+    const request = previewSequence.current;
     setPreviewFile(file);
     setPreviewLoading(true);
     try {
-      setPreviewUrl(await getEmgAttachmentPreviewUrl(file.id));
+      const url = await getEmgAttachmentPreviewUrl(file.id);
+      if (request === previewSequence.current) setPreviewUrl(url);
+      else URL.revokeObjectURL(url);
     } catch {
+      if (request !== previewSequence.current) return;
       setMessage({ severity: 'error', text: 'تعذر عرض المرفق.' });
       setPreviewFile(null);
     } finally {
-      setPreviewLoading(false);
+      if (request === previewSequence.current) setPreviewLoading(false);
     }
   };
   const isImage = previewFile?.contentType.startsWith('image/') ?? false;
@@ -132,7 +147,9 @@ export default function AdvanceDetails() {
     setUploading(true);
     setMessage(null);
     try {
-      await uploadEmgAttachment('advance-payment', id, file);
+      const [prepared] = await draft.select([file]);
+      if (!prepared) return;
+      await uploadEmgAttachment('advance-payment', id, prepared.file, { prepared: true });
       setMessage({ severity: 'success', text: 'تم رفع مرفق الدفعة بنجاح.' });
       await load();
     } catch (error: any) {
@@ -141,9 +158,9 @@ export default function AdvanceDetails() {
       setUploading(false);
     }
   };
-  const openEdit = () => { if (!advance) return; setEditForm({ clientName: advance.clientName, payerName: advance.payerName, amount: String(advance.amount), paymentDate: advance.paymentDate?.slice(0, 10) ?? '', paymentMethod: advance.paymentMethod, reference: advance.reference || '', notes: advance.notes || '' }); setEditOpen(true); };
-  const saveEdit = async (event: FormEvent) => { event.preventDefault(); try { await correctEmgTransaction('advance-payment', id, { ...editForm, amount: Number(editForm.amount) }, 'تصحيح مباشر'); setEditOpen(false); setMessage({ severity: 'success', text: 'تم حفظ تصحيح الدفعة.' }); await load(); } catch (error: any) { setMessage({ severity: 'error', text: error?.message || 'تعذر تصحيح الدفعة.' }); } };
-  const remove = async () => { if (!window.confirm('سيتم حذف الدفعة نهائيًا. هل تريد المتابعة؟')) return; try { await deleteEmgTransaction('advance-payment', id); window.location.assign(advance ? `/emg/projects/${advance.projectId}/advances` : '/emg/advances'); } catch (error: any) { setMessage({ severity: 'error', text: error?.message || 'تعذر حذف الدفعة. قد توجد تخصيصات مرتبطة بها.' }); } };
+  const openEdit = () => { if (!advance) return; setMessage(null); setEditForm({ clientName: advance.clientName, payerName: advance.payerName, amount: String(advance.amount), paymentDate: advance.paymentDate?.slice(0, 10) ?? '', paymentMethod: advance.paymentMethod, reference: advance.reference || '', notes: advance.notes || '' }); setEditOpen(true); };
+  const saveEdit = async (event: FormEvent) => { event.preventDefault(); if (!canEdit || editLock.current) return; editLock.current = true; setSaving(true); try { await correctEmgTransaction('advance-payment', id, { ...editForm, amount: Number(editForm.amount) }, 'تصحيح مباشر'); setEditOpen(false); setMessage({ severity: 'success', text: 'تم حفظ تصحيح الدفعة.' }); await load(); } catch (error: any) { setMessage({ severity: 'error', text: error?.message || 'تعذر تصحيح الدفعة.' }); } finally { editLock.current = false; setSaving(false); } };
+  const remove = async () => { if (!canDelete || !window.confirm('سيتم حذف الدفعة نهائيًا. هل تريد المتابعة؟')) return; try { await deleteEmgTransaction('advance-payment', id); void invalidateEmgCache('emg/projects'); void invalidateEmgCache('emg/advances'); navigate(advance ? `/emg/projects/${advance.projectId}/advances` : '/emg/advances'); } catch (error: any) { setMessage({ severity: 'error', text: error?.message || 'تعذر حذف الدفعة. قد توجد تخصيصات مرتبطة بها.' }); } };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!canSubmitAllocation) {
@@ -193,7 +210,7 @@ export default function AdvanceDetails() {
             {advance.projectName} · الدافع: {advance.payerName || 'غير محدد'}
           </Typography>
         </Box>
-        <Stack direction="row" spacing={1}><Button onClick={openEdit} variant="outlined" startIcon={<IconEdit size={17} />}>تعديل</Button><Button onClick={() => void remove()} color="error" variant="outlined" startIcon={<IconTrash size={17} />}>حذف</Button><Button component={Link} to={`/emg/projects/${advance.projectId}/advances`} endIcon={<IconArrowRight size={18} />} variant="outlined" sx={{ gap: 0.75 }}>كل الدفعات</Button></Stack>
+        <Stack direction="row" spacing={1}><Button disabled={!canEdit} onClick={openEdit} variant="outlined" startIcon={<IconEdit size={17} />}>تعديل</Button><Button disabled={!canDelete} onClick={() => void remove()} color="error" variant="outlined" startIcon={<IconTrash size={17} />}>حذف</Button><Button component={Link} to={`/emg/projects/${advance.projectId}/advances`} endIcon={<IconArrowRight size={18} />} variant="outlined" sx={{ gap: 0.75 }}>كل الدفعات</Button></Stack>
       </Stack>
       <Card sx={{ mb: 2 }}>
         <CardContent>
@@ -284,7 +301,7 @@ export default function AdvanceDetails() {
                   </Select>
                 </FormControl>
               )}
-              <TextField required type="number" label="قيمة التخصيص" value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <TextField required type="number" inputProps={{ step: 'any' }} label="قيمة التخصيص" value={amount} onChange={(e) => setAmount(e.target.value)} />
               {targetRemaining !== null && <Alert severity="info">المتبقي على المستهدف: <strong>{fmt(targetRemaining)}</strong></Alert>}
               {targetWarning && <Alert severity="error">{targetWarning}</Alert>}
               {advanceWarning && <Alert severity="warning">{advanceWarning}</Alert>}
@@ -357,6 +374,7 @@ export default function AdvanceDetails() {
               </Stack>
             }
           >
+            <EmgAttachmentQualityControl preserveOriginal={draft.originalQuality} onChange={draft.changeQuality} attachment={draft.entries[0]?.result} disabled={uploading} />
             <Stack spacing={1.25}>
               {attachments.map((file) => (
                 <Card key={file.id} sx={{ border: '1px solid', borderColor: 'divider', boxShadow: 1 }}>
@@ -399,18 +417,18 @@ export default function AdvanceDetails() {
           </MainCard>
         </Grid>
       </Grid>
-      <Dialog open={editOpen} onClose={() => setEditOpen(false)} fullWidth maxWidth="sm">
+      <Dialog open={editOpen} onClose={() => !saving && setEditOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>تعديل الدفعة</DialogTitle>
-        <DialogContent dividers><Stack component="form" id="advance-edit-form" spacing={2} sx={{ pt: 1 }} onSubmit={saveEdit}>
+        <DialogContent dividers>{message?.severity === 'error' && <Alert severity="error">{message.text}</Alert>}<Stack component="form" id="advance-edit-form" spacing={2} sx={{ pt: 1 }} onSubmit={saveEdit}>
           <TextField label="اسم العميل" value={editForm.clientName} onChange={(e) => setEditForm({ ...editForm, clientName: e.target.value })} />
           <TextField label="اسم الدافع" value={editForm.payerName} onChange={(e) => setEditForm({ ...editForm, payerName: e.target.value })} />
-          <TextField required type="number" label="قيمة الدفعة" value={editForm.amount} onChange={(e) => setEditForm({ ...editForm, amount: e.target.value })} />
+          <TextField required type="number" inputProps={{ step: 'any' }} label="قيمة الدفعة" value={editForm.amount} onChange={(e) => setEditForm({ ...editForm, amount: e.target.value })} />
           <TextField required type="date" label="تاريخ الدفع" value={editForm.paymentDate} onChange={(e) => setEditForm({ ...editForm, paymentDate: e.target.value })} InputLabelProps={{ shrink: true }} />
           <TextField label="طريقة الدفع" value={editForm.paymentMethod} onChange={(e) => setEditForm({ ...editForm, paymentMethod: e.target.value })} />
           <TextField label="المرجع" value={editForm.reference} onChange={(e) => setEditForm({ ...editForm, reference: e.target.value })} />
           <TextField label="ملاحظات" multiline minRows={2} value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} />
         </Stack></DialogContent>
-        <DialogActions><Button onClick={() => setEditOpen(false)}>إلغاء</Button><Button type="submit" form="advance-edit-form" variant="contained">حفظ</Button></DialogActions>
+        <DialogActions><Button onClick={() => !saving && setEditOpen(false)}>إلغاء</Button><Button type="submit" form="advance-edit-form" disabled={saving} variant="contained">حفظ</Button></DialogActions>
       </Dialog>
       <Dialog open={Boolean(previewFile)} onClose={closePreview} fullWidth maxWidth="lg">
         <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2 }}>

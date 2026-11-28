@@ -1,3 +1,4 @@
+import ErrorBoundary from './ErrorBoundary';
 import { lazy, ReactNode } from 'react';
 
 import MainLayout from 'layout/MainLayout';
@@ -39,6 +40,7 @@ const guard = (permissions: string[], element: ReactNode) => (
 );
 
 const ProductionMainRoutes = {
+  errorElement: <ErrorBoundary />,
   path: '/',
   element: (
     <AuthGuard>
@@ -67,7 +69,7 @@ const ProductionMainRoutes = {
     { path: '/emg/notifications', element: guard(['notifications.view'], <Notifications />) },
     { path: '/emg/profile', element: <Profile /> },
     { path: '/emg/users', element: guard(['users.view', 'users.manage'], <Users />) },
-    { path: '/emg/roles', element: guard(['roles.view', 'roles.manage'], <Roles />) },
+    { path: '/emg/roles', element: guard(['roles.view'], <Roles />) },
     { path: '/emg/reports', element: guard(['reports.view'], <Reports />) },
     { path: '/emg/reports/builder', element: guard(['reports.view'], <ReportBuilder />) },
     { path: '/emg/reports/consolidated', element: guard(['reports.view'], <ConsolidatedStatement />) },

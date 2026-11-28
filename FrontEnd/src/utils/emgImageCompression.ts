@@ -124,10 +124,12 @@ async function compressEmgImageInternal(
       ? [1]
       : [Math.min(1, Math.max(0.1, options.quality ?? DEFAULT_QUALITY)), 0.75, 0.65, 0.55];
 
+    let encoded = false;
     let best: File | null = null;
     for (const quality of qualities) {
       const blob = await canvasBlob(canvas, outputType, quality);
       if (!blob || blob.type !== outputType) continue;
+      encoded = true;
       const candidate = fileWithEncodedType(blob, source, outputType);
       if (candidate.size >= originalBytes) continue;
       best = candidate;
@@ -136,7 +138,7 @@ async function compressEmgImageInternal(
 
     return best
       ? { file: best, originalBytes, preparedBytes: best.size, compressed: true, status: 'compressed' }
-      : { file: source, originalBytes, preparedBytes: originalBytes, compressed: false, status: 'fallback' };
+      : { file: source, originalBytes, preparedBytes: originalBytes, compressed: false, status: encoded ? 'unchanged' : 'fallback' };
   } catch {
     return { file: source, originalBytes, preparedBytes: originalBytes, compressed: false, status: 'fallback' };
   } finally {

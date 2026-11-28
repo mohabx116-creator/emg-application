@@ -46,7 +46,7 @@ export default function useProjectWork<T extends { id: number }>(
     setProject(null);
     setDetails({ records: [], historical: [], warnings: [] });
     load();
-    return () => { sequence.current++; };
+    return () => { sequence.current += 1; };
   }, [load]);
   return { project: project?.id === id ? project : null, projectError, ...details, loading, load };
 }

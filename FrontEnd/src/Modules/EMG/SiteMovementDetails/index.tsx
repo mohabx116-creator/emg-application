@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
+import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -66,6 +68,7 @@ export default function EmgSiteMovementDetails() {
   const [previewFile, setPreviewFile] = useState<EmgAttachment | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const draft = useAttachmentPreparation(String(id));
   const [uploading, setUploading] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const loadSequence = useRef(0);
@@ -80,7 +83,7 @@ export default function EmgSiteMovementDetails() {
     details: ''
   });
 
-  const load = async () => {
+  const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     setLoading(true);
     try {
@@ -113,14 +116,17 @@ export default function EmgSiteMovementDetails() {
       if (sequence !== loadSequence.current) return;
       setLoading(false);
     }
-  };
+  }, [id]);
 
   useEffect(() => {
     if (Number.isInteger(id)) load();
     return () => { loadSequence.current += 1; };
-  }, [id]);
+  }, [load, id]);
 
+  const previewSequence = useRef(0);
+  useEffect(() => () => { previewSequence.current += 1; }, [id]);
   const closePreview = () => {
+    previewSequence.current += 1;
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
     setPreviewFile(null);
@@ -132,15 +138,19 @@ export default function EmgSiteMovementDetails() {
 
   const openPreview = async (file: EmgAttachment) => {
     closePreview();
+    const request = previewSequence.current;
     setPreviewFile(file);
     setPreviewLoading(true);
     try {
-      setPreviewUrl(await getEmgAttachmentPreviewUrl(file.id));
+      const url = await getEmgAttachmentPreviewUrl(file.id);
+      if (request === previewSequence.current) setPreviewUrl(url);
+      else URL.revokeObjectURL(url);
     } catch {
+      if (request !== previewSequence.current) return;
       setMessage({ severity: 'error', text: 'تعذر عرض المرفق.' });
       setPreviewFile(null);
     } finally {
-      setPreviewLoading(false);
+      if (request === previewSequence.current) setPreviewLoading(false);
     }
   };
 
@@ -153,7 +163,9 @@ export default function EmgSiteMovementDetails() {
     setUploading(true);
     setMessage(null);
     try {
-      await uploadEmgAttachment(currentMovement.invoiceId ? 'supplier-invoice' : 'site-movement', currentMovement.invoiceId ?? id, file);
+      const [prepared] = await draft.select([file]);
+      if (!prepared) return;
+      await uploadEmgAttachment(currentMovement.invoiceId ? 'supplier-invoice' : 'site-movement', currentMovement.invoiceId ?? id, prepared.file, { prepared: true });
       setMessage({ severity: 'success', text: 'تم رفع المرفق بنجاح.' });
       await load();
     } catch (error: any) {
@@ -163,23 +175,6 @@ export default function EmgSiteMovementDetails() {
     }
   };
 
-  /*
-  const action = async (name: string) => {
-    if (!movement) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      await executeEmgWorkflow('site-movement', movement.id, name);
-      setMessage({ severity: 'success', text: `تم تنفيذ إجراء ${name} بنجاح.` });
-      await load();
-    } catch (error: any) {
-      setMessage({ severity: 'error', text: error?.message || 'الإجراء غير مسموح للحالة الحالية أو لا تملك الصلاحية.' });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  */
   const saveEdit = async () => {
     if (!movement) return;
     if (movement.invoiceId) {
@@ -292,11 +287,11 @@ export default function EmgSiteMovementDetails() {
           {message.text}
         </Alert>
       )}
-      {audit && (audit.blockingChecks.length > 0 || audit.warnings.length > 0) && (
-        <Alert severity={audit.blockingChecks.length > 0 ? 'error' : 'warning'} sx={{ mb: 2 }}>
+      {audit && ((audit.blockingChecks?.length ?? 0) > 0 || (audit.warnings?.length ?? 0) > 0) && (
+        <Alert severity={(audit.blockingChecks?.length ?? 0) > 0 ? 'error' : 'warning'} sx={{ mb: 2 }}>
           <Typography fontWeight={700} sx={{ mb: 0.5 }}>فحوص بيانات الحركة</Typography>
-          {audit.blockingChecks.map((check) => <Typography key={`block-${check}`} variant="body2">• {check}</Typography>)}
-          {audit.warnings.map((warning) => <Typography key={`warn-${warning}`} variant="body2">• تنبيه: {warning}</Typography>)}
+          {(audit.blockingChecks ?? []).map((check) => <Typography key={`block-${check}`} variant="body2">• {check}</Typography>)}
+          {(audit.warnings ?? []).map((warning) => <Typography key={`warn-${warning}`} variant="body2">• تنبيه: {warning}</Typography>)}
         </Alert>
       )}
 
@@ -343,7 +338,7 @@ export default function EmgSiteMovementDetails() {
           <>
             <Divider sx={{ my: 2 }} />
             <Stack direction="row" spacing={1}>
-              <Button disabled={busy} onClick={() => setEditOpen(true)} startIcon={<IconEdit size={16} />}>
+              <Button disabled={busy} onClick={() => { setMessage(null); setEditOpen(true); }} startIcon={<IconEdit size={16} />}>
                 تصحيح
               </Button>
               <Button color="error" disabled={busy} onClick={removePermanently} startIcon={<IconTrash size={16} />}>حذف</Button>
@@ -375,6 +370,7 @@ export default function EmgSiteMovementDetails() {
               </Stack>
             }
           >
+            <EmgAttachmentQualityControl preserveOriginal={draft.originalQuality} onChange={draft.changeQuality} attachment={draft.entries[0]?.result} disabled={uploading} />
             <Stack spacing={1.25}>
               {attachments.map((file) => (
                 <Card key={file.id} sx={{ border: '1px solid', borderColor: 'divider', boxShadow: 1 }}>
@@ -434,9 +430,9 @@ export default function EmgSiteMovementDetails() {
           </MainCard>
         </Grid>
       </Grid>
-      <Dialog open={editOpen} onClose={() => setEditOpen(false)} fullWidth maxWidth="sm">
+      <Dialog open={editOpen} onClose={() => !busy && setEditOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>تعديل حركة الموقع</DialogTitle>
-        <DialogContent>
+        <DialogContent>{message?.severity === 'error' && <Alert severity="error">{message.text}</Alert>}
           <Stack spacing={2} sx={{ pt: 1 }}>
             <TextField
               required
@@ -451,7 +447,7 @@ export default function EmgSiteMovementDetails() {
             />
             <TextField
               required
-              type="number"
+              type="number" inputProps={{ step: 'any' }}
               label="المبلغ"
               value={editForm.amount}
               onChange={(event) => setEditForm({ ...editForm, amount: event.target.value })}

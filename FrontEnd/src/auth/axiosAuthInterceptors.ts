@@ -61,32 +61,21 @@ export function installAuthInterceptors(axiosServices: AxiosInstance): void {
         }
       }
       const currentPath = window.location.pathname;
-      const isPublicLandingRoute = currentPath === '/' || currentPath === '/pages/landing';
-      if (error.response?.status === 401 && !window.location.href.includes('/login') && !isPublicLandingRoute) {
+      const guestPaths = ['/', '/pages/landing', '/login', '/forgot-password', '/reset-password', '/check-mail', '/code-verification'];
+      if (error.response?.status === 401 && !guestPaths.includes(currentPath.replace(/\/$/, '') || '/') && !isAnonymousAuthRequest(error.config?.url)) {
         window.location.pathname = '/login';
       }
       const path = error.config?.url?.split('?')[0];
       if (path === LOGIN_URL || path === SESSION_PROFILE_URL || path === CSRF_URL) {
         return Promise.reject(error);
       }
-      const payload = error.response?.data as
-        | { message?: string; checks?: unknown[]; matches?: unknown[]; [key: string]: unknown }
-        | undefined;
-      // Keep the original AxiosError so callers can inspect status, response
-      // payload, validation details and field-level errors.
-      if (error.isAxiosError) return Promise.reject(error);
-      if (payload && typeof payload === 'object') {
-        const status = error.response?.status;
-        const details = Array.isArray(payload.checks) ? payload.checks : Array.isArray(payload.matches) ? payload.matches : [];
-        if (payload.message && details.length > 0) {
-          return Promise.reject({ ...payload, status, message: `${payload.message} ${details.join(' · ')}` });
-        }
-        if (payload.message) return Promise.reject({ ...payload, status });
+      const body = error.response?.data as { message?: unknown; title?: unknown; errors?: Record<string, unknown>; checks?: unknown[] } | undefined;
+      if (body && typeof body === 'object') {
+        const details = Object.values(body.errors ?? {}).flat().concat(body.checks ?? []);
+        const messages = [body.message ?? body.title, ...details].filter((item): item is string => typeof item === 'string' && !!item);
+        if (messages.length) error.message = messages.join(' · ');
       }
-      if (error.response && !payload) {
-        return Promise.reject({ status: error.response.status, message: 'تعذر تحميل الطلب.' });
-      }
-      return Promise.reject(payload || 'تعذر الاتصال بالخدمة.');
+      return Promise.reject(error);
     }
   );
 }

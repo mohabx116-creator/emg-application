@@ -1,3 +1,7 @@
+import { useEmgSuppliersCache } from 'hooks/useEmgData';
+import { getLocalIsoDate } from 'utils/emgFormatting';
+import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
+import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
 import useProjectWork from '../useProjectWork';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
@@ -32,17 +36,14 @@ import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import SmartEntryAdvisor from 'ui-component/emg/SmartEntryAdvisor';
 import {
   createEmgConcrete,
-  EmgSupplier,
   deleteEmgTransaction,
   getEmgConcrete,
-  getEmgSuppliers,
   uploadEmgAttachment
 } from 'api/emg';
 import type { EmgConcrete } from 'api/emg';
 import useAuth from 'hooks/useAuth';
 import WorkSectionShell, { formatWorkMoney, WorkSectionSkeleton, WorkStatusChip } from '../WorkSectionShell';
 
-const today = new Date().toISOString().slice(0, 10);
 
 export default function EmgConcrete() {
   const { projectId } = useParams();
@@ -51,10 +52,11 @@ export default function EmgConcrete() {
   const canCreate = !user?.permissions || user.permissions.includes('concrete.create') || user.permissions.includes('concrete.manage');
 
   const { project, projectError, records, historical, warnings, loading, load } = useProjectWork(id, 'concrete', getEmgConcrete);
-  const [suppliers, setSuppliers] = useState<EmgSupplier[]>([]);
+  const { data: suppliers = [] } = useEmgSuppliersCache();
   const [saving, setSaving] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [attachment, setAttachment] = useState<File | null>(null);
+  const draft = useAttachmentPreparation(`${id}:${createOpen}`);
+  const attachment = draft.entries[0]?.result?.file;
   const [attachmentTarget, setAttachmentTarget] = useState<number | null>(null);
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
 
@@ -71,7 +73,7 @@ export default function EmgConcrete() {
     quantity: '',
     unit: 'م3',
     unitPrice: '',
-    pourDate: today,
+    pourDate: getLocalIsoDate(),
     deliveryNoteNumber: '',
     description: '',
     supplierId: '',
@@ -80,9 +82,6 @@ export default function EmgConcrete() {
 
   useEffect(() => {
     setPage(0);
-    let active = true;
-    getEmgSuppliers().then(rows => { if (active) setSuppliers(rows); }).catch(() => { if (active) setSuppliers([]); });
-    return () => { active = false; };
   }, [id]);
 
   const total = useMemo(() => (Number(form.quantity) || 0) * (Number(form.unitPrice) || 0), [form.quantity, form.unitPrice]);
@@ -90,6 +89,7 @@ export default function EmgConcrete() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (!draft.beginSubmit()) return;
     setSaving(true);
     setMessage(null);
     try {
@@ -112,7 +112,7 @@ export default function EmgConcrete() {
       let text = 'تم تسجيل أعمال الخرسانة بنجاح.';
       if (attachment) {
         try {
-          await uploadEmgAttachment('concrete', created.id, attachment);
+          await uploadEmgAttachment('concrete', created.id, attachment, { prepared: true });
           text = 'تم تسجيل أعمال الخرسانة ورفع المرفق بنجاح.';
         } catch {
           severity = 'warning';
@@ -120,13 +120,14 @@ export default function EmgConcrete() {
         }
       }
       setMessage({ severity, text });
-      setAttachment(null);
+      draft.reset();
       setCreateOpen(false);
       setForm({ ...form, elementType: '', mixGrade: '', quantity: '', unitPrice: '', deliveryNoteNumber: '', description: '', notes: '' });
       load();
     } catch (error: any) {
       setMessage({ severity: 'error', text: error?.message || 'تعذر تسجيل أعمال الخرسانة.' });
     } finally {
+      draft.endSubmit();
       setSaving(false);
     }
   };
@@ -234,13 +235,13 @@ export default function EmgConcrete() {
         </Grid>
 
         <Grid size={{ xs: 4 }}>
-          <TextField fullWidth size="small" required type="number" label="الكمية" value={form.quantity} onChange={(e) => update('quantity', e.target.value)} />
+          <TextField fullWidth size="small" required type="number" inputProps={{ step: 'any' }} label="الكمية" value={form.quantity} onChange={(e) => update('quantity', e.target.value)} />
         </Grid>
         <Grid size={{ xs: 4 }}>
           <TextField fullWidth size="small" required label="الوحدة" value={form.unit} onChange={(e) => update('unit', e.target.value)} />
         </Grid>
         <Grid size={{ xs: 4 }}>
-          <TextField fullWidth size="small" required type="number" label="سعر الوحدة" value={form.unitPrice} onChange={(e) => update('unitPrice', e.target.value)} />
+          <TextField fullWidth size="small" required type="number" inputProps={{ step: 'any' }} label="سعر الوحدة" value={form.unitPrice} onChange={(e) => update('unitPrice', e.target.value)} />
         </Grid>
 
         <Grid size={{ xs: 12, sm: 6 }}>
@@ -271,13 +272,14 @@ export default function EmgConcrete() {
 
         <Grid size={12}>
           <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', sm: 'center' }} spacing={1.5}>
-            <Button component="label" size="small" variant="outlined" startIcon={<IconPaperclip size={16} />} sx={{ borderRadius: 2 }}>
+            <EmgAttachmentQualityControl preserveOriginal={draft.originalQuality} onChange={draft.changeQuality} attachment={draft.entries[0]?.result} disabled={saving} />
+              <Button component="label" size="small" variant="outlined" startIcon={<IconPaperclip size={16} />} sx={{ borderRadius: 2 }}>
               {attachment ? `المرفق: ${attachment.name}` : 'إرفاق بون الصب أو الفاتورة (اختياري)'}
-              <input hidden type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.doc,.docx" onChange={(e) => setAttachment(e.target.files?.[0] || null)} />
+              <input hidden type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.doc,.docx" onChange={(e) => { if (e.target.files?.length) void draft.select(Array.from(e.target.files)); e.currentTarget.value = ''; }} />
             </Button>
             <Stack direction="row" spacing={1.25} justifyContent="flex-end">
               <Button onClick={() => setCreateOpen(false)} disabled={saving} color="inherit" sx={{ borderRadius: 2, fontWeight: 700 }}>إلغاء</Button>
-              <Button type="submit" disabled={saving} variant="contained" color="secondary" startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <IconPlus size={18} />} sx={{ borderRadius: 2, fontWeight: 700, px: 3 }}>
+              <Button type="submit" disabled={saving || draft.preparing} variant="contained" color="secondary" startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <IconPlus size={18} />} sx={{ borderRadius: 2, fontWeight: 700, px: 3 }}>
                 {saving ? 'جاري الحفظ...' : 'تسجيل الخرسانة'}
               </Button>
             </Stack>
@@ -295,7 +297,7 @@ export default function EmgConcrete() {
         title="أعمال الخرسانات"
         addButtonLabel="تسجيل صب خرسانة جديد"
         canCreate={canCreate}
-        onOpenCreate={() => setCreateOpen(true)}
+        onOpenCreate={() => { setMessage(null); setCreateOpen(true); }}
         onRefresh={load}
         loading={loading}
         detailWarnings={warnings}
