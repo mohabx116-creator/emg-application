@@ -72,6 +72,9 @@ export function installAuthInterceptors(axiosServices: AxiosInstance): void {
       const payload = error.response?.data as
         | { message?: string; checks?: unknown[]; matches?: unknown[]; [key: string]: unknown }
         | undefined;
+      // Keep the original AxiosError so callers can inspect status, response
+      // payload, validation details and field-level errors.
+      if (error.isAxiosError) return Promise.reject(error);
       if (payload && typeof payload === 'object') {
         const status = error.response?.status;
         const details = Array.isArray(payload.checks) ? payload.checks : Array.isArray(payload.matches) ? payload.matches : [];

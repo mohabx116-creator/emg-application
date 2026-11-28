@@ -25,6 +25,7 @@ export default function EmgNotifications() {
   const [tab, setTab] = useState<'all' | 'unread'>('all');
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(15);
+  const [actionBusy, setActionBusy] = useState<number | 'all' | null>(null);
 
   const load = () => {
     setLoading(true);
@@ -40,13 +41,31 @@ export default function EmgNotifications() {
   }, []);
 
   const read = async (id: number) => {
-    await markEmgNotificationRead(id);
-    setItems((current) => current.map((item) => (item.id === id ? { ...item, isRead: true } : item)));
+    if (actionBusy) return;
+    setActionBusy(id);
+    setError(null);
+    try {
+      await markEmgNotificationRead(id);
+      setItems((current) => current.map((item) => (item.id === id ? { ...item, isRead: true } : item)));
+    } catch (caughtError) {
+      setError(caughtError instanceof Error ? caughtError.message : 'تعذر تحديث الإشعار.');
+    } finally {
+      setActionBusy(null);
+    }
   };
 
   const readAll = async () => {
-    await markAllEmgNotificationsRead();
-    setItems((current) => current.map((item) => ({ ...item, isRead: true })));
+    if (actionBusy) return;
+    setActionBusy('all');
+    setError(null);
+    try {
+      await markAllEmgNotificationsRead();
+      setItems((current) => current.map((item) => ({ ...item, isRead: true })));
+    } catch (caughtError) {
+      setError(caughtError instanceof Error ? caughtError.message : 'تعذر تحديث الإشعارات.');
+    } finally {
+      setActionBusy(null);
+    }
   };
 
   const unreadCount = useMemo(() => items.filter((item) => !item.isRead).length, [items]);
@@ -95,7 +114,7 @@ export default function EmgNotifications() {
             variant="contained"
             color="secondary"
             onClick={readAll}
-            disabled={loading || unreadCount === 0}
+            disabled={loading || actionBusy !== null || unreadCount === 0}
             startIcon={<IconChecks size={17} />}
             sx={{ borderRadius: 2, fontWeight: 700 }}
           >
@@ -191,7 +210,8 @@ export default function EmgNotifications() {
                           variant="outlined"
                           color="primary"
                           startIcon={<IconCheck size={15} />}
-                          onClick={() => read(item.id)}
+                          onClick={() => void read(item.id)}
+                          disabled={actionBusy !== null}
                           sx={{ borderRadius: 2, fontWeight: 700, flexShrink: 0 }}
                         >
                           تحديد كمقروء

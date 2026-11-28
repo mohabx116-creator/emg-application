@@ -139,14 +139,14 @@ export default function EmgImports() {
     setValidation(null);
     try {
       if (isRevalidate) {
-        const result = await axios.post<ImportValidation>('/api/universal-import/revalidate', request);
+        const result = await axios.post<ImportValidation>('/api/universal-import/revalidate', request, { timeout: 180_000 });
         setValidation({ result: result.data, input: requestKey });
         setRevalidatedAt(new Date().toLocaleTimeString('ar-EG-u-nu-latn'));
         return;
       }
       const formData = new FormData();
       formData.append('file', file);
-      const { data: uData } = await axios.post<UniversalPreviewResponse>('/api/universal-import/preview', formData);
+      const { data: uData } = await axios.post<UniversalPreviewResponse>('/api/universal-import/preview', formData, { timeout: 300_000 });
       setUniversalPreview(uData);
       setMeta({
         name: file.name.replace(/\.xlsx$/i, ''),
@@ -186,7 +186,7 @@ export default function EmgImports() {
     try {
       const { data: result } = await axios.post<{
         projectId: number; name: string; code: string; counts: Record<string, number>; retainedRecords: number;
-      }>('/api/universal-import/commit', { ...request, confirmExcluded: true });
+      }>('/api/universal-import/commit', { ...request, confirmExcluded: true }, { timeout: 300_000 });
       setCommittedProject({
         projectId: result.projectId,
         name: result.name,
