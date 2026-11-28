@@ -27,7 +27,9 @@ import {
   TableHead,
   TableRow,
   TextField,
-  Typography
+  Typography,
+  useMediaQuery,
+  useTheme
 } from '@mui/material';
 import { IconPaperclip, IconPlus, IconTrash, IconX } from '@tabler/icons-react';
 import { useParams } from 'react-router-dom';
@@ -43,9 +45,13 @@ import {
 import type { EmgExcavation } from 'api/emg';
 import useAuth from 'hooks/useAuth';
 import WorkSectionShell, { formatWorkMoney, WorkSectionSkeleton, WorkStatusChip } from '../WorkSectionShell';
+import WorkSectionMobileCard from '../WorkSectionMobileCard';
 
 
 export default function EmgExcavation() {
+  const theme = useTheme();
+  const downMD = useMediaQuery(theme.breakpoints.down('md'));
+  const downSM = useMediaQuery(theme.breakpoints.down('sm'));
   const { projectId } = useParams();
   const id = Number(projectId);
   const { user } = useAuth();
@@ -339,6 +345,32 @@ export default function EmgExcavation() {
         onCloseCreateModal={() => !saving && setCreateOpen(false)}
         createModalContent={createForm}
       >
+        {downMD ? (
+          <Stack spacing={1.25} sx={{ p: 1.5 }}>
+            {paginated.length === 0 ? (
+              <Typography color="text.secondary" sx={{ py: 4, textAlign: 'center', fontWeight: 600 }}>
+                {search || statusFilter !== 'all' ? 'لا توجد سجلات حفر مطابقة.' : 'لا توجد أعمال حفر مسجلة حتى الآن.'}
+              </Typography>
+            ) : (
+              paginated.map((record) => (
+                <WorkSectionMobileCard
+                  key={record.id}
+                  dateLabel={new Date(record.excavationDate).toLocaleDateString('ar-EG-u-nu-latn')}
+                  description={record.description}
+                  subtitle={record.soilType ? `نوع التربة: ${record.soilType}` : undefined}
+                  badgeLabel={record.calculationMethod}
+                  counterparty={record.supplierName || undefined}
+                  quantityText={`${record.calculatedQuantity} ${record.unit}`}
+                  unitPriceText={formatWorkMoney(record.unitPrice)}
+                  totalAmountText={formatWorkMoney(record.totalAmount)}
+                  status={record.status}
+                  onOpenAttachments={() => setAttachmentTarget(record.id)}
+                  onDelete={() => void deleteRecord(record)}
+                />
+              ))
+            )}
+          </Stack>
+        ) : (
         <TableContainer sx={{ maxHeight: 580, overflowX: 'auto' }}>
           <Table stickyHeader size="small">
             <TableHead>
@@ -394,9 +426,10 @@ export default function EmgExcavation() {
             </TableBody>
           </Table>
         </TableContainer>
+        )}
       </WorkSectionShell>
 
-      <Dialog open={attachmentTarget !== null} onClose={() => setAttachmentTarget(null)} fullWidth maxWidth="md">
+      <Dialog open={attachmentTarget !== null} onClose={() => setAttachmentTarget(null)} fullWidth fullScreen={downSM} maxWidth="md">
         <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           مرفقات سجل الحفر
           <IconButton aria-label="إغلاق" onClick={() => setAttachmentTarget(null)} size="small"><IconX size={18} /></IconButton>
