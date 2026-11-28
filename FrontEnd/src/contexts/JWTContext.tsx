@@ -66,7 +66,11 @@ export function JWTProvider({ children }: { children: ReactElement }) {
   }, []);
 
   const register = useCallback(async (email: string, password: string, firstName: string, lastName: string) => {
-    await axios.post('/api/account/register', { email, password, firstName, lastName });
+    void email;
+    void password;
+    void firstName;
+    void lastName;
+    throw new Error('Public registration is disabled.');
   }, []);
 
   const refreshUser = useCallback(async () => {
