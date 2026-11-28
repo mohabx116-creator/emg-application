@@ -28,6 +28,8 @@ import { IconCalendar, IconClock, IconEdit, IconLogin, IconLogout, IconRefresh, 
 import MainCard from 'ui-component/cards/MainCard';
 import { checkInAttendance, checkOutAttendance, correctEmgTransaction, deleteEmgTransaction, EmgAttendance as AttendanceRecord, getEmgAttendance, getTodayAttendance } from 'api/emg';
 import { getLocalIsoDate } from 'utils/emgFormatting';
+import useAuth from 'hooks/useAuth';
+import { hasAnyPermission } from '../roleAccess';
 
 const formatTime = (value: string | null) =>
   value ? new Date(value).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : '—';
@@ -42,6 +44,11 @@ const toLocalDateTimeInput = (value: string | null) => {
 };
 
 export default function EmgAttendance() {
+  const { user } = useAuth();
+  const canCheckIn = hasAnyPermission(user, ['attendance.check-in', 'attendance.manage']);
+  const canCheckOut = hasAnyPermission(user, ['attendance.check-out', 'attendance.manage']);
+  const canCorrect = hasAnyPermission(user, ['transactions.correct', 'attendance.manage']);
+  const canCancel = hasAnyPermission(user, ['transactions.cancel', 'attendance.manage']);
   const [attendance, setAttendance] = useState<AttendanceRecord | null>(null);
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [selectedDate, setSelectedDate] = useState(todayIso);
@@ -98,6 +105,7 @@ export default function EmgAttendance() {
   };
 
   const remove = async (record: AttendanceRecord) => {
+    if (!canCancel) return;
     if (!window.confirm('سيتم حذف سجل الحضور نهائيًا. هل تريد المتابعة؟')) return;
     try { await deleteEmgTransaction('attendance', record.id); setMessage({ severity: 'success', text: 'تم حذف سجل الحضور.' }); load(selectedDate); }
     catch { setMessage({ severity: 'warning', text: 'تعذر حذف سجل الحضور.' }); }
@@ -107,6 +115,7 @@ export default function EmgAttendance() {
     setEditing(record); setEditForm({ checkIn: toLocalDateTimeInput(record.checkInAtUtc), checkOut: toLocalDateTimeInput(record.checkOutAtUtc), notes: record.notes || '' });
   };
   const saveEdit = async () => {
+    if (!canCorrect) return;
     if (!editing || !editForm.checkIn) return;
     try {
       await correctEmgTransaction('attendance', editing.id, { CheckInAtUtc: new Date(editForm.checkIn).toISOString(), CheckOutAtUtc: editForm.checkOut ? new Date(editForm.checkOut).toISOString() : null, Notes: editForm.notes }, 'تصحيح مباشر');
@@ -234,7 +243,7 @@ export default function EmgAttendance() {
                     <Button
                       variant="contained"
                       color="secondary"
-                      disabled={saving || Boolean(attendance)}
+                      disabled={saving || Boolean(attendance) || !canCheckIn}
                       startIcon={<IconLogin size={18} />}
                       onClick={checkIn}
                       sx={{ borderRadius: 2, fontWeight: 700, minWidth: { xs: 0, sm: 150 }, width: { xs: '100%', sm: 'auto' } }}
@@ -244,7 +253,7 @@ export default function EmgAttendance() {
                     <Button
                       variant="outlined"
                       color="error"
-                      disabled={saving || !attendance || Boolean(attendance.checkOutAtUtc)}
+                      disabled={saving || !attendance || Boolean(attendance.checkOutAtUtc) || !canCheckOut}
                       startIcon={<IconLogout size={18} />}
                       onClick={checkOut}
                       sx={{ borderRadius: 2, fontWeight: 700, minWidth: { xs: 0, sm: 150 }, width: { xs: '100%', sm: 'auto' } }}

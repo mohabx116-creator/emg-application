@@ -304,6 +304,15 @@ export default function EmgSiteMovements() {
       return;
     }
 
+    if (validLines.some((line) => !Number.isFinite(computeLineTotal(line)) || computeLineTotal(line) <= 0)) {
+      setMessage({ severity: 'error', text: 'Enter a positive amount or valid quantity and unit price for every line.' });
+      return;
+    }
+    const requestedPartial = Number(header.partialPaidAmount);
+    if (header.paymentMode === 'partial' && (!Number.isFinite(requestedPartial) || requestedPartial <= 0 || requestedPartial > grandTotal)) {
+      setMessage({ severity: 'error', text: 'Partial payment must be greater than zero and no more than the invoice total.' });
+      return;
+    }
     setSaving(true);
     setMessage(null);
     try {

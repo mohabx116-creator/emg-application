@@ -55,6 +55,7 @@ export default function EmgSiteMovementDetails() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const canUpdate = hasAnyPermission(user, ['site-movements.edit', 'site-movements.manage', 'transactions.correct']);
+  const canDelete = hasAnyPermission(user, ['site-movements.delete', 'site-movements.manage', 'transactions.cancel']);
   const [movement, setMovement] = useState<EmgSiteMovement | null>(null);
   const [attachments, setAttachments] = useState<EmgAttachment[]>([]);
   const [history, setHistory] = useState<EmgWorkflowResult[]>([]);
@@ -238,6 +239,7 @@ export default function EmgSiteMovementDetails() {
 
   */
   const removePermanently = async () => {
+    if (!canDelete) return;
     if (!movement) return;
     if (!window.confirm('هل تريد حذف الحركة نهائيًا؟')) return;
     setBusy(true);
