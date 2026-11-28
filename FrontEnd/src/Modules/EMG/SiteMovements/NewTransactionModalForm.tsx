@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useMemo, useRef, useState } from 'react';
 import {
   Autocomplete,
   Box,
@@ -37,6 +37,7 @@ import {
   IconX
 } from '@tabler/icons-react';
 import { EmgContractor, EmgEntrySuggestion, EmgProject, EmgSupplier } from 'api/emg';
+import useAuth from 'hooks/useAuth';
 import { formatFinancialAmount } from '../FinancialSummary';
 import EmgAttachmentQualityControl, { type EmgPreparedAttachment } from 'ui-component/emg/EmgAttachmentQualityControl';
 
@@ -89,6 +90,11 @@ export const APPROVED_WORK_CATEGORIES = [
 
 const COMMON_UNITS = ['قطعة', 'متر', 'م2', 'م3', 'طن', 'شكارة', 'برميل', 'لفة', 'نقلة', 'يومية', 'ساعة', 'مقطوعية', 'جنيه'];
 const ADD_NEW_SENTINEL = '__EMG_ADD_NEW__';
+const ADD_WORK_CATEGORY_OPTION = 'أخرى — إضافة تصنيف جديد';
+const isWorkCategoryPlaceholder = (value: string) => {
+  const trimmed = value.trim();
+  return trimmed === ADD_WORK_CATEGORY_OPTION || trimmed === 'أخرى';
+};
 
 type PartyOption = { id: string; name: string; subtitle?: string; isAddNew?: boolean };
 
@@ -192,15 +198,27 @@ export default function NewTransactionModalForm({
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const { user } = useAuth();
+  const canCreateWorkCategory = Boolean(user?.permissions?.includes('work-items.manage'));
+  const workCategoryInputRef = useRef<HTMLInputElement | null>(null);
+  const [customCategoryMode, setCustomCategoryMode] = useState(false);
+  const [workCategoryOpen, setWorkCategoryOpen] = useState(false);
 
   // Simple entry mode (single description + direct amount) vs multi-line invoice items
   const [entryMode, setEntryMode] = useState<'invoice' | 'simple'>('invoice');
 
+  const rawWorkCategory = header.workCategory || header.expenseCategory || '';
+  const displayWorkCategory = rawWorkCategory.trim() === ADD_WORK_CATEGORY_OPTION ? '' : rawWorkCategory;
+
   // Merged 13 approved default categories + server categories
   const mergedCategories = useMemo(() => {
-    const set = new Set<string>([...APPROVED_WORK_CATEGORIES, ...workCategories.filter(Boolean)]);
-    return Array.from(set);
-  }, [workCategories]);
+    const set = new Set<string>([
+      ...APPROVED_WORK_CATEGORIES,
+      ...workCategories.filter((item) => Boolean(item) && !isWorkCategoryPlaceholder(item))
+    ]);
+    const categories = Array.from(set);
+    return canCreateWorkCategory ? [ADD_WORK_CATEGORY_OPTION, ...categories] : categories;
+  }, [workCategories, canCreateWorkCategory]);
 
   // Supplier dropdown options with built-in "أخرى — إضافة جديد"
   const supplierOptions = useMemo<PartyOption[]>(() => {
@@ -506,22 +524,77 @@ export default function NewTransactionModalForm({
                 freeSolo
                 fullWidth
                 size="small"
+                open={workCategoryOpen}
+                onOpen={() => setWorkCategoryOpen(true)}
+                onClose={() => setWorkCategoryOpen(false)}
                 options={mergedCategories}
-                value={header.workCategory || header.expenseCategory || ''}
+                value={displayWorkCategory}
+                inputValue={displayWorkCategory}
                 onInputChange={(_, value) => {
+                  if (value.trim() === ADD_WORK_CATEGORY_OPTION) {
+                    updateHeader('workCategory', '');
+                    updateHeader('expenseCategory', '');
+                    return;
+                  }
                   updateHeader('workCategory', value);
                   updateHeader('expenseCategory', value);
                 }}
                 onChange={(_, value) => {
                   const next = typeof value === 'string' ? value : '';
+                  if (isWorkCategoryPlaceholder(next)) {
+                    updateHeader('workCategory', '');
+                    updateHeader('expenseCategory', '');
+                    setCustomCategoryMode(true);
+                    setWorkCategoryOpen(false);
+                    requestAnimationFrame(() => {
+                      workCategoryInputRef.current?.focus();
+                    });
+                    return;
+                  }
+                  setCustomCategoryMode(false);
                   updateHeader('workCategory', next);
                   updateHeader('expenseCategory', next);
+                }}
+                renderOption={(props, option) => {
+                  const { key, ...rest } = props;
+                  const isAddOption = option === ADD_WORK_CATEGORY_OPTION;
+                  return (
+                    <li key={key} {...rest}>
+                      {isAddOption ? (
+                        <Stack direction="row" spacing={1} alignItems="center" sx={{ color: 'primary.main', fontWeight: 800 }}>
+                          <IconPlus size={16} />
+                          <span>{option}</span>
+                        </Stack>
+                      ) : (
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                          {option}
+                        </Typography>
+                      )}
+                    </li>
+                  );
                 }}
                 renderInput={(params) => (
                   <TextField
                     {...params}
-                    placeholder="اختر تصنيف الأعمال أو اكتب تصنيفاً جديداً..."
-                    onBlur={() => void ensureWorkCategory()}
+                    inputRef={workCategoryInputRef}
+                    placeholder={
+                      customCategoryMode
+                        ? 'اكتب اسم التصنيف الجديد...'
+                        : 'اختر تصنيف الأعمال أو اكتب تصنيفاً جديداً...'
+                    }
+                    onBlur={() => {
+                      const currentVal = (header.workCategory || header.expenseCategory || '').trim();
+                      if (isWorkCategoryPlaceholder(currentVal)) {
+                        updateHeader('workCategory', '');
+                        updateHeader('expenseCategory', '');
+                        setCustomCategoryMode(false);
+                        return;
+                      }
+                      if (currentVal) {
+                        setCustomCategoryMode(false);
+                        void ensureWorkCategory();
+                      }
+                    }}
                     sx={pillInputSx}
                   />
                 )}
