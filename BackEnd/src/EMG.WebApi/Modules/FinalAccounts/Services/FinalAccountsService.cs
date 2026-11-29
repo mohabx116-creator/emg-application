@@ -29,6 +29,11 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             .ToDictionaryAsync(row => row.Direct, row => row.Amount, cancellationToken);
         var totalExpenses = siteTotals.GetValueOrDefault(false) + supplierPayments.GetValueOrDefault(false) + contractorPayments.GetValueOrDefault(false);
         var supplierSupplies = await db.SupplierSupplies.Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل")).SumAsync(item => item.TotalAmount, cancellationToken);
+        // An invoice-linked supply is already represented by its canonical site
+        // movement. Only standalone, posted supplies add a work cost here.
+        var standaloneSupplierSupplies = await db.SupplierSupplies
+            .Where(item => item.ProjectId == projectId && item.InvoiceId == null && (item.Status == "معتمد" || item.Status == "مرحّل"))
+            .SumAsync(item => item.TotalAmount, cancellationToken);
         var supplierPaid = supplierPayments.Values.Sum();
         var historicalSupplierWorks = await db.HistoricalWorkLines.Where(w => w.Batch.ProjectId == projectId && w.SupplierId != null && w.Currency == "EGP").SumAsync(w => w.Amount,cancellationToken);
         var historicalSupplierPaid = await db.HistoricalSettlements.Where(s => s.Batch.ProjectId == projectId && s.SupplierId != null && s.Currency == "EGP").SumAsync(s => s.Amount,cancellationToken);
@@ -40,6 +45,7 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             .Select(g => new { g.Key.Currency, g.Key.Category, Amount = g.Sum(w => w.Amount) }).ToListAsync(cancellationToken);
         void AddOutgoing(string category, decimal amount) => outgoingByCategory[category] = outgoingByCategory.GetValueOrDefault(category) + amount;
         AddOutgoing("الموقع", siteTotals.GetValueOrDefault(false));
+        AddOutgoing("توريدات الموردين", standaloneSupplierSupplies);
         // Canonical financial buckets are independent from the detailed
         // operational section.  In particular, imported concrete and
         // finishing rows historically entered with the entity default

@@ -201,26 +201,36 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
     {
         if (request.Currency is not null && !string.Equals(request.Currency.Trim(), "EGP", StringComparison.OrdinalIgnoreCase)) return null;
         if (request.Amount <= 0 || !await db.Suppliers.AnyAsync(item => item.Id == supplierId && item.IsActive, cancellationToken)) return null;
-        if (!globalAccess && request.ProjectId is null) return null;
         if (request.ProjectId is not null && (!await db.Projects.AnyAsync(item => item.Id == request.ProjectId, cancellationToken) ||
             !globalAccess && (!userId.HasValue || !await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == request.ProjectId && a.UserId == userId && a.IsActive, cancellationToken)))) return null;
         await using var paymentTransaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         int? invoiceId = null;
+        var effectiveProjectId = request.ProjectId;
         if (request.SupplyId is not null)
         {
             var supply = await db.SupplierSupplies.FirstOrDefaultAsync(item => item.Id == request.SupplyId && item.SupplierId == supplierId, cancellationToken);
-            if (supply is null || request.ProjectId is not null && supply.ProjectId != request.ProjectId) return null;
+            if (supply is null) return null;
+            if (request.ProjectId is not null && supply.ProjectId != request.ProjectId)
+                throw new DuplicateSupplierTransactionException("المشروع المحدد لا يطابق مشروع التوريدة المرتبطة.");
+            effectiveProjectId = supply.ProjectId;
+            if (!globalAccess && (!userId.HasValue || !await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == effectiveProjectId && a.UserId == userId && a.IsActive, cancellationToken))) return null;
             invoiceId = supply.InvoiceId;
             var settled = await db.SupplierPayments.Where(item => item.SupplyId == supply.Id && (item.Status == "معتمد" || item.Status == "مرحّل"))
                 .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
             if (request.Amount > supply.TotalAmount - settled)
                 throw new DuplicateSupplierTransactionException("قيمة الدفع تتجاوز المتبقي على التوريدة بعد الدفعات المعتمدة.");
         }
+        else if (!globalAccess && effectiveProjectId is null)
+        {
+            // A truly unallocated supplier advance is an explicit global-only
+            // record. It must not be silently attached to a project.
+            return null;
+        }
         if (!string.IsNullOrWhiteSpace(request.Reference))
         {
             var reference = request.Reference.Trim().ToLowerInvariant();
-            var duplicateReference = await db.SupplierPayments.AnyAsync(item => item.SupplierId == supplierId && item.Amount == request.Amount &&
-                item.ProjectId == request.ProjectId && item.Reference != null && item.Reference.ToLower() == reference, cancellationToken);
+            var duplicateReference = await db.SupplierPayments.AnyAsync(item => item.SupplierId == supplierId &&
+                item.ProjectId == effectiveProjectId && item.Reference != null && item.Reference.ToLower() == reference, cancellationToken);
             if (duplicateReference) throw new DuplicateSupplierTransactionException("مرجع الدفع مستخدم بالفعل لنفس المورد والقيمة والمشروع.");
         }
 
@@ -236,7 +246,7 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         }
         var payment = new SupplierPayment
         {
-            SupplierId = supplierId, ProjectId = request.ProjectId, SupplyId = request.SupplyId, InvoiceId = invoiceId, Amount = request.Amount,
+            SupplierId = supplierId, ProjectId = effectiveProjectId, SupplyId = request.SupplyId, InvoiceId = invoiceId, Amount = request.Amount,
             PaymentDate = request.PaymentDate is null ? DateTime.UtcNow.Date : DateTime.SpecifyKind(request.PaymentDate.Value.Date, DateTimeKind.Utc),
             PaymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod) ? "نقدي" : request.PaymentMethod.Trim(),
             Reference = request.Reference?.Trim(), Notes = NormalizePaymentNotes(request.Notes, request.PaymentSource), PaymentSource = NormalizePaymentSource(request.PaymentSource), Status = "مرحّل", CreatedByUserId = userId
@@ -255,7 +265,12 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         return value[..Math.Min(120, value.Length)];
     }
 
-    private static string NormalizePaymentSource(string? source) => source?.Trim() == "مالك مباشر" ? "مالك مباشر" : "مكتب";
+    private static string NormalizePaymentSource(string? source) => source?.Trim() switch
+    {
+        "مالك مباشر" => "مالك مباشر",
+        null or "" or "مكتب" => "مكتب",
+        _ => throw new InvalidOperationException("مصدر الدفع غير مدعوم. اختر المكتب أو المالك مباشرة.")
+    };
 
     private static string? NormalizePaymentNotes(string? notes, string? source) =>
         string.IsNullOrWhiteSpace(notes) && NormalizePaymentSource(source) == "مالك مباشر" ? "تخليص حساب" : notes?.Trim();

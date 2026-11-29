@@ -39,7 +39,7 @@ public sealed class AccountingClassificationService(EmgDbContext db) : IAccounti
         lines.AddRange(finishing.Select(ClassifyFinishing));
 
         var supplies = await db.SupplierSupplies.AsNoTracking().Where(item => item.ProjectId == projectId)
-            .Select(item => new RawLine("supplier-supply", item.Id, item.TotalAmount, item.Status, item.Notes, item.SupplyType, item.Notes, item.SupplyDate, item.Supplier.Name)).ToListAsync(cancellationToken);
+            .Select(item => new RawLine(item.InvoiceId == null ? "supplier-supply-operational" : "supplier-supply", item.Id, item.TotalAmount, item.Status, item.Notes, item.SupplyType, item.Notes, item.SupplyDate, item.Supplier.Name)).ToListAsync(cancellationToken);
         lines.AddRange(supplies.Select(item => Resolve(item, AccountingClassificationCode.SupplierSupply, "توريد مورد منفصل عن تكلفة العمل")));
         var supplierPayments = await db.SupplierPayments.AsNoTracking().Where(item => item.ProjectId == projectId)
             .Select(item => new RawLine("supplier-payment", item.Id, item.Amount, item.Status, item.Notes, null, item.Notes, item.PaymentDate, item.Supplier.Name)).ToListAsync(cancellationToken);

@@ -92,6 +92,7 @@ export default function SupplierDetails() {
   const [payment, setPayment] = useState({
     projectId: '',
     supplyId: '',
+    paymentSource: 'مكتب',
     amount: '',
     paymentDate: getLocalIsoDate(),
     paymentMethod: 'نقدي',
@@ -194,13 +195,14 @@ export default function SupplierDetails() {
         projectId: payment.projectId ? Number(payment.projectId) : null,
         supplyId: payment.supplyId ? Number(payment.supplyId) : null,
         amount: Number(payment.amount),
+        paymentSource: payment.paymentSource,
         paymentDate: payment.paymentDate,
         paymentMethod: payment.paymentMethod,
         reference: payment.reference,
         notes: payment.notes
       });
       let severity: 'success' | 'warning' = 'success';
-      let text = 'تم تسجيل الدفعة وتحديث حساب المورد. قد يظهر الرصيد بالسالب إذا كانت الدفعة أكبر من المستحق.';
+      let text = 'تم تسجيل الدفعة وتحديث حساب المورد.';
       if (paymentAttachment) {
         try {
           await uploadEmgAttachment('supplier-payment', created.id, paymentAttachment, { prepared: true });
@@ -559,6 +561,17 @@ export default function SupplierDetails() {
                     onChange={(e) => setPayment({ ...payment, amount: e.target.value })}
                   />
                   {paymentWarning && <Alert severity="warning">{paymentWarning}</Alert>}
+                  <FormControl fullWidth required>
+                    <InputLabel>مصدر الدفع</InputLabel>
+                    <Select
+                      value={payment.paymentSource}
+                      label="مصدر الدفع"
+                      onChange={(e) => setPayment({ ...payment, paymentSource: e.target.value })}
+                    >
+                      <MenuItem value="مكتب">دفع من المكتب</MenuItem>
+                      <MenuItem value="مالك مباشر">دفع مباشر من المالك</MenuItem>
+                    </Select>
+                  </FormControl>
                   <TextField
                     label="طريقة الدفع"
                     value={payment.paymentMethod}

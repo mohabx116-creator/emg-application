@@ -1,5 +1,8 @@
 using EMG.Api.Modules.Suppliers.Dtos;
 using EMG.Api.Modules.Suppliers.Services;
+using EMG.Api.Modules.FinalAccounts.Services;
+using EMG.Api.Modules.AccountingClassification.Services;
+using EMG.Api.Modules.ConsolidatedStatements.Services;
 using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
 using Microsoft.Data.Sqlite;
@@ -11,6 +14,69 @@ namespace EMG.WebApi.Tests;
 
 public sealed class SupplierInvoiceTests
 {
+    [Fact]
+    public async Task StandaloneSupplyCountsAsWorkOnceWhileLinkedInvoiceSupplyDoesNotDoubleCount()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var project = new Project { Name = "Supply cost QA", Code = "SUPPLY-COST-QA" };
+        var supplier = new Supplier { Name = "Supply cost supplier" };
+        db.AddRange(project, supplier);
+        await db.SaveChangesAsync();
+
+        var standalone = await new SuppliersService(db).AddSupplyAsync(supplier.Id,
+            new CreateSupplyRequest(project.Id, "خامات", "Standalone", "وحدة", 2m, 50m, DateTime.UtcNow.Date, "S-1", null),
+            7, true, CancellationToken.None);
+        Assert.NotNull(standalone);
+
+        var invoice = await new SupplierInvoiceService(db, TestEnvironment()).CreateAsync(
+            new CreateSupplierInvoiceRequest(supplier.Id, project.Id, null, null,
+                [new SupplierInvoiceLineRequest("Linked", "وحدة", 1m, 75m, "خامات")], 0, "آجل", null, null),
+            7, true, CancellationToken.None);
+        Assert.NotNull(invoice);
+
+        var account = await new FinalAccountsService(db).GetAsync(project.Id, 7, true, CancellationToken.None);
+        Assert.NotNull(account);
+        Assert.Equal(175m, account!.TotalWorks);
+        Assert.Equal(100m, account.Sections.Single(item => item.Category == "توريدات الموردين").Works);
+        var consolidated = await new ConsolidatedStatementService(db, new AccountingClassificationService(db))
+            .PreviewAsync(7, true, CancellationToken.None);
+        var row = Assert.Single(consolidated.Projects);
+        Assert.Equal(175m, row.TotalWorks);
+        Assert.Equal(175m, row.Dimensions.OperationalCosts.CurrentAmount);
+        Assert.Equal(175m, row.Dimensions.SupplierSupplies.CurrentAmount);
+    }
+
+    [Fact]
+    public async Task PaymentLinkedToSupplyDerivesProjectAndRejectsContradictoryProject()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var project = new Project { Name = "Payment project", Code = "PAYMENT-PROJECT-QA" };
+        var otherProject = new Project { Name = "Other project", Code = "PAYMENT-OTHER-QA" };
+        var supplier = new Supplier { Name = "Payment supplier" };
+        db.AddRange(project, otherProject, supplier);
+        await db.SaveChangesAsync();
+        var supply = await new SuppliersService(db).AddSupplyAsync(supplier.Id,
+            new CreateSupplyRequest(project.Id, "خامات", "Material", "وحدة", 1m, 100m, null, "P-1", null),
+            7, true, CancellationToken.None);
+        Assert.NotNull(supply);
+
+        var service = new SuppliersService(db);
+        var payment = await service.AddPaymentAsync(supplier.Id,
+            new CreateSupplierPaymentRequest(null, supply!.Id, 40m, null, null, "PAY-1", null, "مالك مباشر"),
+            7, true, CancellationToken.None);
+        Assert.NotNull(payment);
+        Assert.Equal(project.Id, await db.SupplierPayments.Where(item => item.Id == payment!.Id).Select(item => item.ProjectId).SingleAsync());
+
+        await Assert.ThrowsAsync<DuplicateSupplierTransactionException>(() => service.AddPaymentAsync(supplier.Id,
+            new CreateSupplierPaymentRequest(otherProject.Id, supply.Id, 10m, null, null, "PAY-2", null, "مكتب"),
+            7, true, CancellationToken.None));
+    }
     private static IWebHostEnvironment TestEnvironment() => new TestWebHostEnvironment(AppContext.BaseDirectory);
 
     [Theory]

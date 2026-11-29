@@ -58,9 +58,9 @@ public sealed class ConsolidatedStatementTests
         var final = await new FinalAccountsService(db).GetAsync(project.Id, user.Id, false, CancellationToken.None);
         Assert.NotNull(final);
         Assert.True(row.OfficeAccrual.IsOfficial);
-        Assert.Equal(6463998m, final.TotalOutgoing);
-        Assert.Equal(323199.90m, final.OfficeShareAmount);
-        Assert.Equal(96199.90m, final.OfficeNetDue);
+        Assert.Equal(6464498m, final.TotalOutgoing);
+        Assert.Equal(323224.90m, final.OfficeShareAmount);
+        Assert.Equal(96224.90m, final.OfficeNetDue);
         Assert.Equal(final.TotalOutgoing, row.OfficeAccrual.BasisAmount);
         Assert.Equal(final.OfficeShareAmount, row.OfficeAccrual.OfficeFee);
         Assert.Equal(final.OfficeNetDue, row.OfficeAccrual.OfficeOutstanding);

@@ -135,11 +135,12 @@ public sealed class ConsolidatedStatementService(EmgDbContext db, IAccountingCla
             matching.Count(item => item.Provenance.IsImported), matching.Count, meaning);
     }
 
-    private static bool IsOperational(AccountingClassificationLine item) => item.Resolution == ClassificationResolution.Resolved && item.Classification is
+    private static bool IsOperational(AccountingClassificationLine item) => item.Resolution == ClassificationResolution.Resolved &&
+        (item.EntityType == "supplier-supply-operational" && item.Classification == AccountingClassificationCode.SupplierSupply || item.Classification is
         AccountingClassificationCode.SiteExpense or AccountingClassificationCode.Excavation or AccountingClassificationCode.ContractorWorkmanship or AccountingClassificationCode.ConcreteStation or
-        AccountingClassificationCode.Steel or AccountingClassificationCode.Buildings or AccountingClassificationCode.Plaster or AccountingClassificationCode.Insulation or AccountingClassificationCode.Electrical or AccountingClassificationCode.Plumbing or AccountingClassificationCode.OtherWork;
+        AccountingClassificationCode.Steel or AccountingClassificationCode.Buildings or AccountingClassificationCode.Plaster or AccountingClassificationCode.Insulation or AccountingClassificationCode.Electrical or AccountingClassificationCode.Plumbing or AccountingClassificationCode.OtherWork);
 
-    private static bool IsOperationalSource(string entityType) => entityType is "site-movement" or "excavation" or "concrete" or "steel" or "finishing" or "historical-work";
+    private static bool IsOperationalSource(string entityType) => entityType is "site-movement" or "excavation" or "concrete" or "steel" or "finishing" or "historical-work" or "supplier-supply-operational";
 
     private sealed record ProjectRef(int Id, string Code = "", string Name = "");
 }
