@@ -63,6 +63,38 @@ public sealed class UsersController(IUsersService usersService, EmgDbContext db)
     public async Task<IActionResult> UnassignProject(int userId, int projectId, CancellationToken cancellationToken) =>
         await usersService.UnassignProjectAsync(userId, projectId, cancellationToken) ? NoContent() : NotFound();
 
+    [HttpPut("{userId:int}/projects/{projectId:int}/custodian")]
+    [PermissionAuthorize("custody.designate")]
+    public async Task<IActionResult> SetCustodian(int userId, int projectId, [FromBody] bool designated, CancellationToken ct)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return Forbid();
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        if (!User.IsInRole("admin"))
+        {
+            var assigned = await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == projectId &&
+                a.UserId == actor && a.IsActive && a.User.IsActive, ct);
+            var permitted = await db.RolePermissions.AnyAsync(g => g.Permission.Code == "custody.designate" &&
+                (g.Scope == "all" || g.Scope == "assigned" || g.Scope == "project") &&
+                db.UserRoles.Any(r => r.RoleId == g.RoleId && r.UserId == actor && r.User.IsActive), ct);
+            if (!assigned || !permitted) return Forbid();
+        }
+        var assignment = await db.UserProjectAssignments.SingleOrDefaultAsync(a => a.ProjectId == projectId &&
+            a.UserId == userId && a.IsActive && a.User.IsActive, ct);
+        if (assignment is null) return NotFound();
+        if (assignment.IsCustodian != designated)
+        {
+            db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
+            {
+                EntityType = "custody-designation", EntityId = projectId, UserId = actor,
+                Action = designated ? "custody.designated" : "custody.revoked", Details = $"UserId={userId}"
+            });
+            assignment.IsCustodian = designated;
+            await db.SaveChangesAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
+        return NoContent();
+    }
+
     [HttpPost("{userId:int}/reset-password")]
     [PermissionAuthorize("users.reset-password")]
     public async Task<IActionResult> ResetPassword(int userId, ResetPasswordRequest request, CancellationToken cancellationToken)

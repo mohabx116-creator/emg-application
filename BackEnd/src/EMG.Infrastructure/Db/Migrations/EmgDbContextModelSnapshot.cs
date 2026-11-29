@@ -2381,6 +2381,9 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsCustodian")
+                        .HasColumnType("boolean");
+
                     b.HasKey("UserId", "ProjectId");
 
                     b.HasIndex("ProjectId");

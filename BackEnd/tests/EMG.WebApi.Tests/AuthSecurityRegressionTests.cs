@@ -18,6 +18,38 @@ namespace EMG.WebApi.Tests;
 public sealed class AuthSecurityRegressionTests
 {
     [Fact]
+    public async Task CustodyDesignationRequiresExplicitGrantAndActiveProjectScope()
+    {
+        await using var db = CreateSqliteDb();
+        var users = new UsersService(db, new PasswordHasher<AppUser>(), new RecordingSessions());
+        var actor = new AppUser { UserName = "manager", Email = "manager@example.test", IsActive = true };
+        var engineer = new AppUser { UserName = "engineer", Email = "engineer@example.test", IsActive = true };
+        var role = new Role { Name = "delegated" };
+        var project = new EMG.Domain.Entities.Project { Name = "Custody QA", Code = "CQA" };
+        db.AddRange(engineer, project, new UserRole { User = actor, Role = role });
+        await db.SaveChangesAsync();
+        await users.AssignProjectAsync(engineer.Id, project.Id, default);
+        var controller = new UsersController(users, db) { ControllerContext = new ControllerContext {
+            HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, actor.Id.ToString())], "test")) }
+        }};
+        Task<IActionResult> Designate() => controller.SetCustodian(engineer.Id, project.Id, true, default);
+        Assert.IsType<ForbidResult>(await Designate());
+        db.RolePermissions.Add(new RolePermission { Role = role, Permission = new Permission { Code = "custody.designate" }, Scope = "assigned" });
+        await db.SaveChangesAsync();
+        Assert.IsType<ForbidResult>(await Designate());
+        await users.AssignProjectAsync(actor.Id, project.Id, default);
+        Assert.IsType<NoContentResult>(await Designate());
+        Assert.IsType<NoContentResult>(await Designate());
+        Assert.Single(await db.SecurityAuditLogs.ToListAsync());
+        Assert.True((await db.UserProjectAssignments.FindAsync(engineer.Id, project.Id))!.IsCustodian);
+        await users.UnassignProjectAsync(engineer.Id, project.Id, default);
+        Assert.IsType<NotFoundResult>(await Designate());
+        await users.AssignProjectAsync(engineer.Id, project.Id, default);
+        Assert.False((await db.UserProjectAssignments.FindAsync(engineer.Id, project.Id))!.IsCustodian);
+    }
+
+    [Fact]
     public async Task DelegatedUserManagementRejectsAdminAndHigherLimits()
     {
         await using var db = CreateSqliteDb();

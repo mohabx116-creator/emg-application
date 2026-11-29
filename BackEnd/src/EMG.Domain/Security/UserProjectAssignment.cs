@@ -7,4 +7,5 @@ public sealed class UserProjectAssignment
     public int ProjectId { get; set; }
     public DateTime AssignedAtUtc { get; set; } = DateTime.UtcNow;
     public bool IsActive { get; set; } = true;
+    public bool IsCustodian { get; set; }
 }

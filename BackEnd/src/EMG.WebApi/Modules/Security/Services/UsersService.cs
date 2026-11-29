@@ -122,6 +122,7 @@ public sealed class UsersService(
         var assignment = await db.UserProjectAssignments.FindAsync([userId, projectId], cancellationToken);
         if (assignment is null) return false;
         assignment.IsActive = false;
+        assignment.IsCustodian = false;
         await db.SaveChangesAsync(cancellationToken);
         return true;
     }

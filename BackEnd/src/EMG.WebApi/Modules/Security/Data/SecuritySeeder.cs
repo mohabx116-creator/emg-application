@@ -14,6 +14,7 @@ public static class SecuritySeeder
 
         var permissions = new[]
         {
+            new Permission { Code = "custody.designate", DisplayName = "تعيين أمناء عهدة المشروع" },
             new Permission { Code = "projects.view", DisplayName = "عرض المشاريع" },
             new Permission { Code = "projects.create", DisplayName = "إضافة مشروع" },
             new Permission { Code = "projects.update", DisplayName = "تعديل مشروع" },
