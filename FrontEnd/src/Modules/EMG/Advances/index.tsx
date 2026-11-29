@@ -1,4 +1,5 @@
 import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
+import { getReceivingCustodians } from 'api/emg';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -88,6 +89,8 @@ export default function EmgAdvances() {
   const [projectFilter, setProjectFilter] = useState<string>(lockedProjectId ? String(lockedProjectId) : '');
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [recipient, setRecipient] = useState('');
+  const [custodians, setCustodians] = useState<{ id: number; displayName: string }[]>([]);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
   const [form, setForm] = useState({
@@ -103,6 +106,17 @@ export default function EmgAdvances() {
   });
   const draft = useAttachmentPreparation(`${lockedProjectId}:${form.projectId}:${open}`);
   const attachment = draft.entries[0]?.result?.file;
+  useEffect(() => {
+    let active = true;
+    setRecipient('');
+    setCustodians([]);
+    if (open && form.projectId) getReceivingCustodians(Number(form.projectId)).then(rows => {
+      if (active) setCustodians(rows);
+    }).catch(() => {
+      if (active) setMessage({ severity: 'warning', text: 'تعذر تحميل أمناء العهدة.' });
+    });
+    return () => { active = false; };
+  }, [open, form.projectId]);
 
   const activeProject = useMemo(
     () => (lockedProjectId ? projects.find((p) => p.id === lockedProjectId) || null : null),
@@ -171,7 +185,9 @@ export default function EmgAdvances() {
     if (!draft.beginSubmit()) return;
     setSaving(true);
     try {
-      const created = await createEmgAdvance({ ...form, projectId: Number(form.projectId), amount });
+      const created = await createEmgAdvance({ ...form, projectId: Number(form.projectId), amount,
+        receivingCustody: recipient === 'office' ? 'office' : 'engineer',
+        receivingCustodianId: recipient === 'office' ? null : Number(recipient) });
       let severity: 'success' | 'warning' | 'error' = 'success';
       let text = 'تم تسجيل الدفعة تحت الحساب وترحيلها بنجاح.';
       if (attachment) {
@@ -1121,7 +1137,13 @@ export default function EmgAdvances() {
                 <TextField fullWidth label="طريقة الدفع" value={form.paymentMethod} onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })} />
               </Grid>
               <Grid size={{ xs: 12, sm: 6 }}>
-                <TextField fullWidth label="المرجع" value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
+                <TextField fullWidth required label="المرجع" value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <TextField fullWidth select required label="مستلم العهدة" value={recipient} onChange={e => setRecipient(e.target.value)}>
+                  <MenuItem value="office">المكتب</MenuItem>
+                  {custodians.map(c => <MenuItem key={c.id} value={String(c.id)}>{c.displayName} (#{c.id})</MenuItem>)}
+                </TextField>
               </Grid>
               <Grid size={{ xs: 12 }}>
                 <TextField fullWidth multiline minRows={2} label="ملاحظات" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />

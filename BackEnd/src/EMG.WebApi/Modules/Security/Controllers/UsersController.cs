@@ -68,7 +68,8 @@ public sealed class UsersController(IUsersService usersService, EmgDbContext db)
     public async Task<IActionResult> SetCustodian(int userId, int projectId, [FromBody] bool designated, CancellationToken ct)
     {
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return Forbid();
-        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await CustodyAssignmentGuard.LockProjectAsync(db, projectId, ct);
         if (!User.IsInRole("admin"))
         {
             var assigned = await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == projectId &&
@@ -81,6 +82,8 @@ public sealed class UsersController(IUsersService usersService, EmgDbContext db)
         var assignment = await db.UserProjectAssignments.SingleOrDefaultAsync(a => a.ProjectId == projectId &&
             a.UserId == userId && a.IsActive && a.User.IsActive, ct);
         if (assignment is null) return NotFound();
+        if (!designated && await CustodyAssignmentGuard.HasEffectiveReceiptsAsync(db, projectId, userId, ct))
+            return Conflict(new { message = "توجد عهدة مالية مرتبطة بهذا المستخدم." });
         if (assignment.IsCustodian != designated)
         {
             db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog

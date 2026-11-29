@@ -118,6 +118,12 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<int>("ProjectId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("ReceivingCustodianId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ReceivingCustody")
+                        .HasColumnType("text");
+
                     b.Property<string>("Reference")
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
@@ -131,7 +137,16 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     b.HasIndex("ProjectId", "PaymentDate");
 
-                    b.ToTable("advance_payments", (string)null);
+                    b.HasIndex("ReceivingCustodianId", "ProjectId");
+
+                    b.HasIndex("ProjectId", "Currency", "Reference")
+                        .IsUnique()
+                        .HasFilter(" \"ReceivingCustody\" IS NOT NULL ");
+
+                    b.ToTable("advance_payments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_advance_receipt_custody", "(\"ReceivingCustody\" IS NULL AND \"ReceivingCustodianId\" IS NULL) OR (\"ReceivingCustody\" IS NOT NULL AND ((\"ReceivingCustody\" = 'office' AND \"ReceivingCustodianId\" IS NULL) OR (\"ReceivingCustody\" = 'engineer' AND \"ReceivingCustodianId\" IS NOT NULL)))");
+                        });
                 });
 
             modelBuilder.Entity("EMG.Domain.Entities.Attachment", b =>
@@ -2438,6 +2453,11 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("EMG.Domain.Security.UserProjectAssignment", null)
+                        .WithMany()
+                        .HasForeignKey("ReceivingCustodianId", "ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Project");
                 });

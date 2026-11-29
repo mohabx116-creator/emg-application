@@ -17,4 +17,8 @@ public sealed record AdvanceSummary(
     string PaymentMethod,
     string Reference,
     string Status,
-    string Notes);
+    string Notes)
+{
+    public string? ReceivingCustody { get; init; }
+    public int? ReceivingCustodianId { get; init; }
+}

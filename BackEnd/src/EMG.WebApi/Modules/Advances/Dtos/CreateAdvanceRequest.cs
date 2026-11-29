@@ -9,4 +9,6 @@ public sealed record CreateAdvanceRequest(
     string? PaymentMethod,
     string? Reference,
     string? Notes,
-    string? Currency = null);
+    string? Currency = null,
+    string? ReceivingCustody = null,
+    int? ReceivingCustodianId = null);

@@ -986,6 +986,9 @@ export async function getEmgAdvances(projectId?: number): Promise<EmgAdvance[]> 
 export async function createEmgAdvance(payload: Record<string, unknown>): Promise<EmgAdvance> {
   return (await axios.post<EmgAdvance>('/api/advances', payload)).data;
 }
+export async function getReceivingCustodians(projectId: number) {
+  return (await axios.get<{ id: number; displayName: string }[]>('/api/advances/receiving-custodians', { params: { projectId } })).data;
+}
 export async function getEmgAdvance(id: number): Promise<EmgAdvance> {
   return (await axios.get<EmgAdvance[]>('/api/advances')).data.find((item) => item.id === id) as EmgAdvance;
 }

@@ -494,7 +494,12 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
 
         modelBuilder.Entity<AdvancePayment>(entity =>
         {
-            entity.ToTable("advance_payments");
+            entity.ToTable("advance_payments", table => table.HasCheckConstraint("ck_advance_receipt_custody",
+                """("ReceivingCustody" IS NULL AND "ReceivingCustodianId" IS NULL) OR ("ReceivingCustody" IS NOT NULL AND (("ReceivingCustody" = 'office' AND "ReceivingCustodianId" IS NULL) OR ("ReceivingCustody" = 'engineer' AND "ReceivingCustodianId" IS NOT NULL)))"""));
+            entity.HasOne<UserProjectAssignment>().WithMany().HasForeignKey(item => new { item.ReceivingCustodianId, item.ProjectId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(item => new { item.ProjectId, item.Currency, item.Reference }).IsUnique()
+                .HasFilter(""" "ReceivingCustody" IS NOT NULL """);
             entity.HasKey(item => item.Id);
             entity.Property(item => item.ClientName).HasMaxLength(250).IsRequired();
             entity.Property(item => item.PayerName).HasMaxLength(250).IsRequired();

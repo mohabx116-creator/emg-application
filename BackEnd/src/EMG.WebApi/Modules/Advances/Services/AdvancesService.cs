@@ -31,10 +31,23 @@ public sealed partial class AdvancesService(EmgDbContext db) : IAdvancesService
         var project = await db.Projects.FirstOrDefaultAsync(item => item.Id == request.ProjectId, cancellationToken);
         var currency = (request.Currency ?? "EGP").Trim().ToUpperInvariant();
         if (project is null || request.Amount <= 0 || currency is not ("EGP" or "USD")) return null;
+        if (request.ReceivingCustody is not (null or "office" or "engineer") ||
+            (request.ReceivingCustody == "engineer") != request.ReceivingCustodianId.HasValue ||
+            request.ReceivingCustody != null && (string.IsNullOrWhiteSpace(request.Reference) ||
+                request.Reference.Trim().Length > 150 || decimal.Round(request.Amount, 2) != request.Amount)) return null;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (request.ReceivingCustody != null)
+        {
+            await EMG.Api.Modules.Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, request.ProjectId, cancellationToken);
+            if (request.ReceivingCustodianId is int recipient && !await db.UserProjectAssignments.AnyAsync(a =>
+                a.ProjectId == request.ProjectId && a.UserId == recipient && a.User.IsActive && a.IsActive && a.IsCustodian, cancellationToken)) return null;
+            if (await db.AdvancePayments.AnyAsync(p => p.ProjectId == request.ProjectId && p.Currency == currency &&
+                p.Reference == request.Reference!.Trim(), cancellationToken)) return null;
+        }
         var advance = new AdvancePayment
         {
             ProjectId = request.ProjectId, Currency = currency,
+            ReceivingCustody = request.ReceivingCustody, ReceivingCustodianId = request.ReceivingCustodianId,
             ClientName = string.IsNullOrWhiteSpace(request.ClientName) ? project.ClientName ?? string.Empty : request.ClientName.Trim(),
             PayerName = string.IsNullOrWhiteSpace(request.PayerName) ? project.PayerName ?? string.Empty : request.PayerName.Trim(),
             Amount = request.Amount,
@@ -144,5 +157,6 @@ public sealed partial class AdvancesService(EmgDbContext db) : IAdvancesService
         item.Amount - item.Allocations.Sum(allocation => allocation.Amount) > 0 ? item.Amount - item.Allocations.Sum(allocation => allocation.Amount) : 0,
         item.Allocations.Sum(allocation => allocation.Amount) - item.Amount > 0 ? item.Allocations.Sum(allocation => allocation.Amount) - item.Amount : 0,
         item.Amount - item.Allocations.Sum(allocation => allocation.Amount) < 0 ? "تجاوز التخصيص" : "مسجلة",
-        item.PaymentDate, item.PaymentMethod, item.Reference ?? string.Empty, item.Status, item.Notes ?? string.Empty);
+        item.PaymentDate, item.PaymentMethod, item.Reference ?? string.Empty, item.Status, item.Notes ?? string.Empty)
+        { ReceivingCustody = item.ReceivingCustody, ReceivingCustodianId = item.ReceivingCustodianId };
 }

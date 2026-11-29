@@ -13,6 +13,35 @@ namespace EMG.WebApi.Tests;
 public sealed class AdvanceAllocationTargetsTests
 {
     [Fact]
+    public async Task ReceiptCustodyUsesDesignatedRecipientAndRecognizesFundingOnce()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var project = new Project { Code = "QA", Name = "Custody" };
+        var engineer = new AppUser { UserName = "receiver", Email = "receiver@example.test", IsActive = true };
+        db.AddRange(project, engineer);
+        await db.SaveChangesAsync();
+        var assignment = new UserProjectAssignment { ProjectId = project.Id, User = engineer };
+        db.Add(assignment);
+        await db.SaveChangesAsync();
+        var service = new AdvancesService(db);
+        var receipt = new CreateAdvanceRequest(project.Id, null, null, 20000, null, null, "R-1", null, "EGP", "engineer", engineer.Id);
+        Assert.Null(await service.CreateAsync(receipt, null, true, default));
+        assignment.IsCustodian = true;
+        await db.SaveChangesAsync();
+        var posted = await service.CreateAsync(receipt, null, true, default);
+        Assert.Equal(engineer.Id, posted!.ReceivingCustodianId);
+        Assert.Null(await service.CreateAsync(receipt, null, true, default));
+        Assert.Null(await service.CreateAsync(receipt with { ReceivingCustody = "office" }, null, true, default));
+        var office = receipt with { Reference = "R-2", Amount = 80000, ReceivingCustody = "office", ReceivingCustodianId = null };
+        Assert.Equal("office", (await service.CreateAsync(office, null, true, default))!.ReceivingCustody);
+        Assert.Equal(100000m, await db.AdvancePayments.SumAsync(p => p.Amount));
+        Assert.Empty(await db.AdvanceAllocations.ToListAsync());
+    }
+
+    [Fact]
     public async Task OperationalUsdEntriesKeepTheirCurrencyThroughCorrectionsAndAccounts()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

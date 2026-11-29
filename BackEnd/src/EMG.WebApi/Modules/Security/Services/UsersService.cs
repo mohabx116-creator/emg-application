@@ -119,11 +119,15 @@ public sealed class UsersService(
 
     public async Task<bool> UnassignProjectAsync(int userId, int projectId, CancellationToken cancellationToken)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await CustodyAssignmentGuard.LockProjectAsync(db, projectId, cancellationToken);
+        if (await CustodyAssignmentGuard.HasEffectiveReceiptsAsync(db, projectId, userId, cancellationToken)) return false;
         var assignment = await db.UserProjectAssignments.FindAsync([userId, projectId], cancellationToken);
         if (assignment is null) return false;
         assignment.IsActive = false;
         assignment.IsCustodian = false;
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return true;
     }
 
