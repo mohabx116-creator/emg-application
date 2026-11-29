@@ -37,8 +37,15 @@ public sealed class SiteMovementsController(ISiteMovementsService siteMovementsS
             return BadRequest(new { message = "أدخل قيمة الحركة مباشرة أو الكمية وسعر الوحدة." });
         if (request.MovementType.Trim() == "مصروفات" && string.IsNullOrWhiteSpace(request.ExpenseCategory))
             return BadRequest(new { message = "بند المصروف مطلوب للمصروفات اليومية." });
-        var movement = await siteMovementsService.CreateAsync(request, CurrentUserId(), IsAdmin(), cancellationToken);
-        return movement is null ? NotFound(new { message = "المشروع أو المورد غير موجود، أو لا تملك صلاحية المشروع." }) : Ok(movement);
+        try
+        {
+            var movement = await siteMovementsService.CreateAsync(request, CurrentUserId(), IsAdmin(), cancellationToken);
+            return movement is null ? NotFound(new { message = "المشروع أو المورد غير موجود، أو لا تملك صلاحية المشروع." }) : Ok(movement);
+        }
+        catch (SiteMovementSettlementException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
     }
 
     [HttpPost("batch")]
@@ -47,8 +54,15 @@ public sealed class SiteMovementsController(ISiteMovementsService siteMovementsS
     {
         if (request.Movements is null || request.Movements.Count == 0 || request.Movements.Any(item => item.ProjectId <= 0 || string.IsNullOrWhiteSpace(item.Description) || string.IsNullOrWhiteSpace(item.MovementType) || item.Amount < 0 || item.Quantity < 0 || item.UnitPrice < 0))
             return BadRequest(new { message = "بيانات الحركات غير صحيحة." });
-        var movements = await siteMovementsService.CreateBatchAsync(request, CurrentUserId(), IsAdmin(), cancellationToken);
-        return movements is null ? BadRequest(new { message = "المشروع أو المورد غير موجود، أو لا تملك صلاحية المشروع." }) : Ok(movements);
+        try
+        {
+            var movements = await siteMovementsService.CreateBatchAsync(request, CurrentUserId(), IsAdmin(), cancellationToken);
+            return movements is null ? BadRequest(new { message = "المشروع أو المورد غير موجود، أو لا تملك صلاحية المشروع." }) : Ok(movements);
+        }
+        catch (SiteMovementSettlementException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
     }
 
     [HttpPut("{id:int}")]

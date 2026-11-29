@@ -2,6 +2,7 @@ using EMG.Api.Modules.Contractors.Dtos;
 using EMG.Api.Modules.Contractors.Services;
 using EMG.Api.Modules.Notifications.Services;
 using EMG.Api.Modules.Transactions.Services;
+using EMG.Api.Modules.Transactions.Dtos;
 using EMG.Api.Modules.Workflow.Services;
 using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
@@ -35,6 +36,7 @@ public sealed class ContractorStatementTests
         await using var fixture = await Fixture.CreateAsync();
         var contract = await fixture.Db.ContractorContracts.SingleAsync();
         contract.Currency = "EUR";
+        await fixture.Db.SiteMovements.Where(item => item.Id == fixture.MovementId).ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Currency, "EUR"));
         await fixture.Db.SaveChangesAsync();
         var service = new ContractorStatementService(fixture.Db);
         var request = fixture.Request(1m, 100m, 1) with { Currency = "EUR" };
@@ -156,6 +158,44 @@ public sealed class ContractorStatementTests
         await corrections.DeleteAsync("contractor-payment", payment!.Id, fixture.UserId, true, true, default);
         Assert.Equal("ملغى", await fixture.Db.ContractorPayments.Select(item => item.Status).SingleAsync());
         Assert.Equal(100m, await fixture.Db.ContractorStatements.Select(item => item.NetAmount).SingleAsync());
+    }
+
+    [Fact]
+    public async Task SourceCurrencyMustMatchAndCancelledStatementReleasesSourceQuantity()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var contract = await fixture.Db.ContractorContracts.SingleAsync();
+        contract.Currency = "USD";
+        await fixture.Db.SaveChangesAsync();
+        var service = new ContractorStatementService(fixture.Db);
+        Assert.Null(await service.CreateDraftAsync(fixture.Request(1m, 100m, 1) with { Currency = "USD", Lines = [fixture.Request(1m, 100m, 1).Lines[0] with { Currency = "USD" }] }, fixture.UserId, false, default));
+
+        contract.Currency = "EGP";
+        await fixture.Db.SaveChangesAsync();
+        var draft = await service.CreateDraftAsync(fixture.Request(1m, 100m, 1), fixture.UserId, false, default);
+        Assert.NotNull(draft);
+        var workflow = new WorkflowService(fixture.Db, new NotificationService(fixture.Db));
+        await workflow.ExecuteAsync("contractor-statement", draft!.Id, "إلغاء", "تحرير المصدر للاختبار", fixture.UserId, true, default);
+        var replacement = await service.CreateDraftAsync(fixture.Request(1m, 100m, 1), fixture.UserId, false, default);
+        Assert.NotNull(replacement);
+    }
+
+    [Fact]
+    public async Task DirectOwnerPaymentCannotBeCreatedByCorrectionWithoutStatement()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var contractorId = await fixture.Db.Contractors.Select(item => item.Id).SingleAsync();
+        var payment = new ContractorPayment
+        {
+            ProjectId = fixture.ProjectId, ContractorId = contractorId, Amount = 10m, Currency = "EGP", PaymentSource = "مكتب",
+            PaymentMethod = "نقدي", PaymentDate = DateTime.UtcNow.Date, Status = "مرحّل", CreatedByUserId = fixture.UserId
+        };
+        fixture.Db.ContractorPayments.Add(payment);
+        await fixture.Db.SaveChangesAsync();
+        using var json = System.Text.Json.JsonDocument.Parse("{\"PaymentSource\":\"مالك مباشر\"}");
+        var request = new TransactionCorrectionRequest(json.RootElement.EnumerateObject().ToDictionary(item => item.Name, item => item.Value.Clone()), "مصدر غير مرتبط");
+        await Assert.ThrowsAsync<TransactionValidationException>(() => new TransactionCorrectionService(fixture.Db).CorrectAsync("contractor-payment", payment.Id, request, fixture.UserId, true, true, default));
+        Assert.Equal("مكتب", await fixture.Db.ContractorPayments.Where(item => item.Id == payment.Id).Select(item => item.PaymentSource).SingleAsync());
     }
 
     private sealed class Fixture : IAsyncDisposable

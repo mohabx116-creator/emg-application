@@ -36,6 +36,8 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         if (type == "contractor-payment") await LockContractorPaymentAsync(entityId, cancellationToken);
         var record = await FindAsync(type, entityId, cancellationToken);
         if (record is null || !await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken) || IsCancelled(record)) return null;
+        if (type == "contractor-payment" && record is ContractorPayment contractorPayment && contractorPayment.ContractorStatementId is int statementId)
+            await LockContractorStatementAsync(statementId, cancellationToken);
         if (!ValidateValues(type, request.Values, out var validation)) throw new TransactionValidationException(validation!);
 
         var before = Capture(record, EditableProperties[type]);
@@ -87,7 +89,12 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             : [];
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         if (type == "site-settlement") await LockSettlementAsync(entityId, cancellationToken);
-        if (type == "contractor-payment") await LockContractorPaymentAsync(entityId, cancellationToken);
+        if (type == "contractor-payment")
+        {
+            await LockContractorPaymentAsync(entityId, cancellationToken);
+            if (record is ContractorPayment contractorPayment && contractorPayment.ContractorStatementId is int statementId)
+                await LockContractorStatementAsync(statementId, cancellationToken);
+        }
         if (type != "site-settlement") await db.WorkflowActions.Where(x => x.EntityType == type && x.EntityId == entityId).ExecuteDeleteAsync(cancellationToken);
         await db.Attachments.Where(x => x.EntityType == type && x.EntityId == entityId).ExecuteDeleteAsync(cancellationToken);
         db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
@@ -241,6 +248,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             if (payment.Status == "ملغى") return "لا يمكن تصحيح دفعة ملغاة.";
             if (payment.Amount <= 0m || payment.Amount != decimal.Round(payment.Amount, 2, MidpointRounding.AwayFromZero)) return "مبلغ دفعة المقاول يجب أن يكون موجباً وبحد أقصى منزلتين عشريتين.";
             if (payment.PaymentSource is not ("مكتب" or "مالك مباشر")) return "مصدر دفعة المقاول غير صحيح.";
+            if (payment.PaymentSource == "مالك مباشر" && payment.ContractorStatementId is null) return "الدفع المباشر من المالك يجب أن يرتبط بكشف مقاول مثبت.";
             if (payment.ContractorStatementId is int statementId)
             {
                 var statement = await db.ContractorStatements.SingleOrDefaultAsync(x => x.Id == statementId, cancellationToken);
@@ -298,6 +306,12 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
     {
         if (!db.Database.IsNpgsql()) return;
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext('emg.contractor-payment'), {paymentId})", cancellationToken);
+    }
+
+    private async Task LockContractorStatementAsync(int statementId, CancellationToken cancellationToken)
+    {
+        if (db.Database.IsNpgsql())
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext('emg.contractor-statement'), {statementId})", cancellationToken);
     }
 
     private async Task LockSettlementAsync(int settlementId, CancellationToken cancellationToken)

@@ -329,6 +329,10 @@ export default function EmgSiteMovements() {
       setMessage({ severity: 'error', text: 'يجب أن يكون الدفع الجزئي أكبر من صفر ولا يتجاوز إجمالي الفاتورة.' });
       return;
     }
+    if (header.counterpartyType === 'مقاول' && header.contractorId && header.paymentMode !== 'credit') {
+      setMessage({ severity: 'error', text: 'الحركة المرتبطة بمقاول تُسجل أولاً كآجل. لا يمكن ترحيل النقدي أو الجزئي هنا قبل إنشاء كشف مقاول واعتماده؛ غيّر طريقة الدفع إلى «آجل» ثم استخدم مسار دفعات المقاولين حتى لا تُفقد الدفعة المدخلة.' });
+      return;
+    }
     if (!draft.beginSubmit()) return;
     setSaving(true);
     setMessage(null);

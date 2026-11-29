@@ -1,6 +1,7 @@
 import { FormEvent, useMemo, useRef, useState } from 'react';
 import {
   Autocomplete,
+  Alert,
   Box,
   Button,
   Card,
@@ -349,6 +350,11 @@ export default function NewTransactionModalForm({
               flexShrink: 0
             }}
           >
+            {header.counterpartyType === 'مقاول' && (
+              <Alert severity="info" sx={{ mb: 1.5 }}>
+                أعمال المقاول تُسجل كآجل من هذه الشاشة. بعد اعتماد كشف المقاول، تُسجل دفعات المكتب أو المالك من «كشوف وحسابات المقاولين»؛ النقدي والجزئي لا يُرسل كـتسوية عامة ولا يُحذف بصمت.
+              </Alert>
+            )}
             <IconReceipt size={20} />
           </Box>
           <Box sx={{ minWidth: 0 }}>

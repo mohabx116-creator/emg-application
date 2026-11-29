@@ -54,6 +54,12 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         }
         var next = NextStatus(normalizedAction);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (normalizedType == "contractor-statement")
+        {
+            await LockContractorStatementAsync(entityId, cancellationToken);
+            if (normalizedAction == "إلغاء" && await db.ContractorPayments.AnyAsync(item => item.ContractorStatementId == entityId && item.Status != "ملغى", cancellationToken))
+                throw new WorkflowValidationException(["لا يمكن إلغاء كشف مقاول له دفعات فعالة؛ ألغِ الدفعات التابعة أولاً."]);
+        }
         if (await SetStatusAsync(normalizedType, entityId, current, next, cancellationToken) != 1)
             throw new WorkflowConcurrencyException(normalizedType, entityId, current.Status);
         // The row update holds the supply lock. Recheck the review cycle before committing it.
@@ -571,6 +577,12 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
 
     private static bool IsTechnicalAcceptance(WorkflowAction? action) =>
         action is { Action: AcceptTechnically, FromStatus: "للمراجعة", ToStatus: TechnicallyAccepted, UserId: > 0 };
+
+    private async Task LockContractorStatementAsync(int statementId, CancellationToken cancellationToken)
+    {
+        if (db.Database.IsNpgsql())
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext('emg.contractor-statement'), {statementId})", cancellationToken);
+    }
 
     private static string Normalize(string value) => value.Trim().ToLowerInvariant();
 

@@ -39,6 +39,7 @@ import {
   IconArrowRight,
   IconBuilding,
   IconDownload,
+  IconEdit,
   IconFileDescription,
   IconPlus,
   IconRefresh,
@@ -54,16 +55,20 @@ import {
   createEmgContractor,
   createEmgContractorDraft,
   createEmgContractorPayment,
+  correctEmgTransaction,
+  deleteEmgTransaction,
   downloadEmgContractorDraft,
   executeEmgWorkflow,
   getEmgContractItems,
   getEmgContractorContracts,
   getEmgContractorStatements,
+  getEmgContractorPayments,
   getEmgContractors,
   getEmgEligibleContractorWork,
   type EmgContract,
   type EmgContractItem,
   type EmgContractor,
+  type EmgContractorPayment,
   type EmgContractorStatement,
   type EmgEligibleContractorWork
 } from 'api/emg';
@@ -105,6 +110,8 @@ export default function ContractorStatements() {
   const canExport = !!user?.permissions?.includes('reports.export');
   const canPay = !!user?.permissions?.includes('suppliers.payments-create');
   const canReport = !!user?.permissions?.includes('reports.view');
+  const canCorrectPayment = !!user?.permissions?.includes('transactions.correct');
+  const canCancelPayment = !!user?.permissions?.includes('transactions.cancel');
   const paymentLock = useRef(false);
   const theme = useTheme();
   const downSM = useMediaQuery(theme.breakpoints.down('sm'));
@@ -114,6 +121,7 @@ export default function ContractorStatements() {
   const [contractors, setContractors] = useState<EmgContractor[]>([]);
   const [allContracts, setAllContracts] = useState<EmgContract[]>([]);
   const [statements, setStatements] = useState<EmgContractorStatement[]>([]);
+  const [payments, setPayments] = useState<EmgContractorPayment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -157,19 +165,28 @@ export default function ContractorStatements() {
   const [paymentStatementId, setPaymentStatementId] = useState<number | ''>('');
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentSource, setPaymentSource] = useState<'مكتب' | 'مالك مباشر'>('مكتب');
+  const [paymentDate, setPaymentDate] = useState(getLocalIsoDate());
+  const [paymentReference, setPaymentReference] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('نقدي');
+  const [editPayment, setEditPayment] = useState<EmgContractorPayment | null>(null);
+  const [editPaymentAmount, setEditPaymentAmount] = useState('');
+  const [editPaymentDate, setEditPaymentDate] = useState(getLocalIsoDate());
+  const [editPaymentReference, setEditPaymentReference] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setError('');
-      const [c, contractsList, s] = await Promise.all([
+      const [c, contractsList, s, p] = await Promise.all([
         getEmgContractors(),
         getEmgContractorContracts(),
-        canReport ? getEmgContractorStatements() : Promise.resolve([])
+        canReport ? getEmgContractorStatements() : Promise.resolve([]),
+        canReport ? getEmgContractorPayments() : Promise.resolve([])
       ]);
       setContractors(c);
       setAllContracts(contractsList);
       setStatements(s);
+      setPayments(p);
     } catch {
       setError('تعذر تحميل بيانات كشوف المقاولين.');
     } finally {
@@ -283,6 +300,9 @@ export default function ContractorStatements() {
     setPaymentStatementId(firstStatement?.id ?? '');
     setPaymentAmount('');
     setPaymentSource('مكتب');
+    setPaymentDate(getLocalIsoDate());
+    setPaymentReference('');
+    setPaymentMethod('نقدي');
     setError('');
     setPaymentOpen(true);
   };
@@ -301,8 +321,11 @@ export default function ContractorStatements() {
         contractorStatementId: paymentStatement.id,
         amount: Number(paymentAmount),
         currency: paymentStatement.currency,
+        paymentDate,
+        paymentMethod,
+        reference: paymentReference.trim() || null,
          paymentSource,
-         notes: paymentSource === 'مالك مباشر' ? 'تخليص حساب' : 'دفعة مكتب للمقاول'
+        notes: paymentSource === 'مالك مباشر' ? 'تخليص حساب' : 'دفعة مكتب للمقاول'
       });
       setPaymentOpen(false);
       setMessage('تم تسجيل دفع فاتورة مباشرة من المالك وربطها بحساب المقاول.');
@@ -311,6 +334,45 @@ export default function ContractorStatements() {
       setError('تعذر تسجيل دفعة المقاول أو تجاوزت الرصيد المتبقي.');
     } finally {
       paymentLock.current = false;
+      setSaving(false);
+    }
+  };
+
+  const openPaymentCorrection = (payment: EmgContractorPayment) => {
+    setEditPayment(payment);
+    setEditPaymentAmount(String(payment.amount));
+    setEditPaymentDate(payment.paymentDate.slice(0, 10));
+    setEditPaymentReference(payment.reference);
+    setError('');
+  };
+
+  const savePaymentCorrection = async () => {
+    if (!editPayment || !canCorrectPayment || !Number.isFinite(Number(editPaymentAmount)) || Number(editPaymentAmount) <= 0) return;
+    setSaving(true);
+    try {
+      await correctEmgTransaction('contractor-payment', editPayment.id, {
+        Amount: Number(editPaymentAmount), PaymentDate: editPaymentDate, Reference: editPaymentReference.trim() || null
+      }, 'تصحيح دفعة المقاول من حساب المقاول');
+      setEditPayment(null);
+      setMessage('تم تصحيح دفعة المقاول وإعادة احتساب رصيد الكشف.');
+      await load();
+    } catch {
+      setError('تعذر تصحيح الدفعة؛ تحقق من الرصيد والمرجع والصلاحية.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const cancelPayment = async (payment: EmgContractorPayment) => {
+    if (!canCancelPayment || !window.confirm('سيتم إلغاء الدفعة مع الاحتفاظ بسجل التدقيق. هل تريد المتابعة؟')) return;
+    setSaving(true);
+    try {
+      await deleteEmgTransaction('contractor-payment', payment.id);
+      setMessage('تم إلغاء الدفعة وإعادة احتساب الرصيد.');
+      await load();
+    } catch {
+      setError('تعذر إلغاء الدفعة؛ قد تكون مرتبطة باعتماد أو صلاحية أخرى.');
+    } finally {
       setSaving(false);
     }
   };
@@ -459,6 +521,7 @@ export default function ContractorStatements() {
   // ======================== DETAIL VIEW ========================
   if (selectedAccount) {
     const { contractor, contracts: cContracts, statements: cStatements, totalEntitlement, totalPaid, outstandingBalance } = selectedAccount;
+    const accountPayments = payments.filter((payment) => payment.contractorId === contractor.id && (!projectFilter || payment.projectId === projectFilter));
 
     return (
       <Box sx={{ pb: 4 }}>
@@ -765,47 +828,43 @@ export default function ContractorStatements() {
             {detailTab === 3 && (
               <Stack spacing={1.5}>
                 <HistoricalAccountDetails type="contractors" id={contractor.id} projectId={projectFilter || undefined} kind="settlements" />
-                {cStatements.length === 0 ? (
+                {accountPayments.length === 0 ? (
                   <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>
-                    لا توجد مدفوعات أو خصومات مسجلة على كشوف هذا المقاول حتى الآن.
+                    لا توجد دفعات مسجلة لهذا المقاول حتى الآن.
                   </Typography>
                 ) : (
                   <TableContainer sx={{ overflowX: 'auto' }}>
                     <Table size="small">
                       <TableHead>
                         <TableRow>
-                          <TableCell sx={{ fontWeight: 800 }}>الكشف</TableCell>
                           <TableCell sx={{ fontWeight: 800 }}>المشروع</TableCell>
+                          <TableCell sx={{ fontWeight: 800 }}>الكشف</TableCell>
+                          <TableCell sx={{ fontWeight: 800 }}>التاريخ والمرجع</TableCell>
+                          <TableCell sx={{ fontWeight: 800 }}>المصدر</TableCell>
                           <TableCell align="right" sx={{ fontWeight: 800 }}>
-                            إجمالي الأعمال
+                            المبلغ
                           </TableCell>
-                          <TableCell align="right" sx={{ fontWeight: 800 }}>
-                            المدفوع
-                          </TableCell>
-                          <TableCell align="right" sx={{ fontWeight: 800 }}>
-                            الخصومات
-                          </TableCell>
-                          <TableCell align="right" sx={{ fontWeight: 800 }}>
-                            الصافي المستحق
-                          </TableCell>
+                          <TableCell align="center" sx={{ fontWeight: 800 }}>الإجراء</TableCell>
                         </TableRow>
                       </TableHead>
                       <TableBody>
-                        {cStatements.map((stmt) => (
-                          <TableRow key={stmt.id} hover>
-                            <TableCell sx={{ fontWeight: 700 }}>#{stmt.id}</TableCell>
-                            <TableCell>{stmt.projectName}</TableCell>
+                        {accountPayments.map((payment) => (
+                          <TableRow key={payment.id} hover>
+                            <TableCell>{payment.projectName}</TableCell>
+                            <TableCell>
+                              <Typography variant="body2">{payment.contractorStatementId ? `كشف #${payment.contractorStatementId}` : 'غير مرتبط'}</Typography>
+                              <Typography variant="caption" color="text.secondary">{payment.paymentDate.slice(0, 10)} · {payment.reference || 'بدون مرجع'}</Typography>
+                            </TableCell>
+                            <TableCell>
+                              <Chip size="small" label={payment.paymentSource} color={payment.paymentSource === 'مالك مباشر' ? 'secondary' : 'primary'} variant="outlined" />
+                              {payment.status === 'ملغى' && <Chip size="small" label="ملغاة" color="error" variant="outlined" sx={{ ml: 0.5 }} />}
+                            </TableCell>
                             <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                              {formatEmgMoney(stmt.grossAmount, stmt.currency)}
+                              {formatEmgMoney(payment.amount, payment.currency)}
                             </TableCell>
-                            <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', color: 'success.main', fontWeight: 700 }}>
-                              {formatEmgMoney(stmt.previousPaymentsAmount, stmt.currency)}
-                            </TableCell>
-                            <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                              {formatEmgMoney(stmt.deductionsAmount, stmt.currency)}
-                            </TableCell>
-                            <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 800 }}>
-                              {formatEmgMoney(stmt.netAmount, stmt.currency)}
+                            <TableCell align="center">
+                              {payment.status !== 'ملغى' && canCorrectPayment && <IconButton size="small" aria-label="تصحيح الدفعة" onClick={() => openPaymentCorrection(payment)}><IconEdit size={16} /></IconButton>}
+                              {payment.status !== 'ملغى' && canCancelPayment && <Button size="small" color="error" onClick={() => void cancelPayment(payment)}>إلغاء</Button>}
                             </TableCell>
                           </TableRow>
                         ))}
@@ -844,12 +903,31 @@ export default function ContractorStatements() {
               </Select>
             </FormControl>
             <TextField fullWidth required size="small" type="number" label={paymentStatement ? `المبلغ (${paymentStatement.currency})` : 'المبلغ'} value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} />
+            <TextField fullWidth size="small" type="date" label="تاريخ الدفع" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} InputLabelProps={{ shrink: true }} />
+            <TextField fullWidth size="small" label="المرجع" value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} />
+            <TextField fullWidth size="small" label="طريقة الدفع" value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} />
             <Alert severity="info">{paymentSource === 'مالك مباشر' ? 'الدفع المباشر يزيد تمويل المشروع ولا يخصم من النقدية المكتبية.' : 'الدفع من المكتب يخصم من النقدية المكتبية ولا يزيد تمويل المالك.'}</Alert>
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button disabled={saving} onClick={() => setPaymentOpen(false)}>إلغاء</Button>
           <Button variant="contained" color="success" disabled={saving || !paymentProjectId || !paymentStatement || !paymentAmount} onClick={() => void handlePayment()}>حفظ الدفع</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!editPayment} onClose={() => !saving && setEditPayment(null)} fullWidth maxWidth="xs" fullScreen={downSM}>
+        <DialogTitle>تصحيح دفعة المقاول</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <TextField fullWidth required size="small" type="number" label="المبلغ" value={editPaymentAmount} onChange={(e) => setEditPaymentAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} />
+            <TextField fullWidth required size="small" type="date" label="تاريخ الدفع" value={editPaymentDate} onChange={(e) => setEditPaymentDate(e.target.value)} InputLabelProps={{ shrink: true }} />
+            <TextField fullWidth size="small" label="المرجع" value={editPaymentReference} onChange={(e) => setEditPaymentReference(e.target.value)} />
+            <Alert severity="info">مصدر الدفع والكشف المرتبط لا يمكن تغييرهما أثناء التصحيح؛ يبقى التصحيح داخل نفس المشروع والعملة.</Alert>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setEditPayment(null)} disabled={saving}>إلغاء</Button>
+          <Button variant="contained" onClick={() => void savePaymentCorrection()} disabled={saving || !canCorrectPayment}>حفظ التصحيح</Button>
         </DialogActions>
       </Dialog>
         {/* Dialog: Create Contract */}

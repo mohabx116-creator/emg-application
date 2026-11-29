@@ -14,10 +14,12 @@ public sealed record CreateContractorPaymentRequest(
 public sealed record ContractorPaymentSummary(
     int Id,
     int ProjectId,
+    string ProjectName,
     int ContractorId,
     int? ContractorStatementId,
     decimal Amount,
     string Currency,
+    string Status,
     DateTime PaymentDate,
     string PaymentMethod,
     string PaymentSource,
