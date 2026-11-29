@@ -143,6 +143,25 @@ public sealed partial class WorkflowAuthorizationTests
     }
 
     [Fact]
+    public async Task ForeignApprovalRequiresMatchingCurrencyScopeAndLimit()
+    {
+        await using var qa = await WorkflowQa.CreateAsync();
+        var project = await qa.AddProjectAsync("foreign-approval");
+        var actor = await qa.AddUserAsync("project_manager");
+        await qa.AssignAsync(actor, project);
+        var movement = await qa.AddSiteMovementAsync(project, "للمراجعة", 9000m, currency: "USD");
+        var controller = qa.Controller(actor, "project_manager");
+        await qa.GrantAsync("project_manager", "site-movements.approve", "assigned", 10000m);
+        await qa.GrantAsync("project_manager", "site-movements.approve.eur", "assigned");
+        AssertForbidden((await controller.Execute("site-movement", movement, "اعتماد", new(null), Cancellation)).Result);
+        await qa.GrantAsync("project_manager", "site-movements.approve.usd", "assigned", 8999m);
+        AssertForbidden((await controller.Execute("site-movement", movement, "اعتماد", new(null), Cancellation)).Result);
+        await qa.AssertNoSideEffectsAsync();
+        await qa.GrantAsync("project_manager", "site-movements.approve.usd", "assigned", 9000m);
+        Assert.IsType<OkObjectResult>((await controller.Execute("site-movement", movement, "اعتماد", new(null), Cancellation)).Result);
+    }
+
+    [Fact]
     public async Task MixedRolesCannotBorrowScopeOrAnAmountLimitAcrossGrants()
     {
         await using var qa = await WorkflowQa.CreateAsync();
@@ -453,10 +472,10 @@ public sealed partial class WorkflowAuthorizationTests
             await Db.SaveChangesAsync();
         }
 
-        public Task<int> AddSiteMovementAsync(int project, string status, decimal amount = 100m, string? category = "QA") =>
+        public Task<int> AddSiteMovementAsync(int project, string status, decimal amount = 100m, string? category = "QA", string currency = "EGP") =>
             AddAsync(new SiteMovement
             {
-                ProjectId = project, Status = status, TotalAmount = amount, ExpenseCategory = category,
+                ProjectId = project, Status = status, TotalAmount = amount, ExpenseCategory = category, Currency = currency,
                 Description = amount < 0 ? "تسوية QA" : "مصاريف QA"
             });
 

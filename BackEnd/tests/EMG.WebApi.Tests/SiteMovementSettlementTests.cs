@@ -14,6 +14,40 @@ namespace EMG.WebApi.Tests;
 public sealed class SiteMovementSettlementTests
 {
     [Fact]
+    public async Task PartialExternalPaymentBeyondOwnerReceiptsPreservesWorksAndRemainingLiability()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = CreateDb(connection);
+        await db.Database.EnsureCreatedAsync();
+        var project = new Project { Code = "SHORTFALL", Name = "Shortfall QA" };
+        db.Add(project);
+        await db.SaveChangesAsync();
+        var advances = new EMG.Api.Modules.Advances.Services.AdvancesService(db);
+        var accounts = new EMG.Api.Modules.FinalAccounts.Services.FinalAccountsService(db);
+        var payments = new SiteMovementSettlementsService(db);
+        var movement = (await CreateMovement(db, project.Id, 50_000m))!;
+        async Task Receive(decimal amount, string reference) =>
+            Assert.NotNull(await advances.CreateAsync(new(project.Id, null, null, amount, null, null, reference, null,
+                "EGP", "office"), null, true, default));
+        async Task Verify(decimal funding, decimal clientBalance, decimal outstanding)
+        {
+            var account = (await accounts.GetAsync(project.Id, null, true, default))!;
+            Assert.Equal((50_000m, funding, clientBalance), (account.TotalWorks, account.RecognizedOwnerFunding, account.ClientBalance));
+            var detail = (await new SiteMovementsService(db).GetByIdAsync(movement.Id, null, true, default))!;
+            Assert.Equal(outstanding, detail.OutstandingAmount);
+        }
+        await Receive(20_000m, "ADV-1");
+        await payments.CreateAsync(movement.Id, Request(30_000m, "مكتب", "PAY-1"), null, true, default);
+        await Verify(20_000m, -30_000m, 20_000m);
+        Assert.Equal(-10_000m, await db.AdvancePayments.SumAsync(r => r.Amount) - await db.SiteMovementSettlements.SumAsync(p => p.Amount));
+        await Receive(30_000m, "ADV-2");
+        await Verify(50_000m, 0m, 20_000m);
+        await payments.CreateAsync(movement.Id, Request(20_000m, "مكتب", "PAY-2"), null, true, default);
+        await Verify(50_000m, 0m, 0m);
+    }
+
+    [Fact]
     public async Task PartialSubsequentAndDirectOwnerSettlementsReconcileExactly()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

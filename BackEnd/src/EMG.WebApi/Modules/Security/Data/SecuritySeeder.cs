@@ -122,7 +122,11 @@ public static class SecuritySeeder
             new Permission { Code = "attendance.check-out", DisplayName = "تسجيل الانصراف" }
         };
 
-        foreach (var permission in permissions)
+        var currencyPermissions = from permission in permissions
+            where permission.Code is "advances.approve" or "advances.post" or "site-movements.approve" or "site-movements.post" or "suppliers.approve" or "suppliers.post"
+            from currency in new[] { "USD", "EUR" }
+            select new Permission { Code = permission.Code + "." + currency.ToLowerInvariant(), DisplayName = permission.DisplayName + " (" + currency + ")" };
+        foreach (var permission in permissions.Concat(currencyPermissions))
         {
             if (!await db.Permissions.AnyAsync(item => item.Code == permission.Code)) db.Permissions.Add(permission);
         }

@@ -31,7 +31,9 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
             await db.ContractorPayments.AnyAsync(item => item.ContractorStatementId == entityId && item.Status != "ملغى", cancellationToken))
             throw new WorkflowValidationException(["لا يمكن إلغاء كشف مقاول له دفعات فعالة؛ ألغِ الدفعات التابعة أولاً."]);
         if (!CanPerformAction(access, current, normalizedType, normalizedAction))
-            throw new WorkflowForbiddenException("لا تملك الصلاحية لتنفيذ هذا الإجراء.");
+            throw new WorkflowForbiddenException(current.Currency != "EGP" && normalizedAction is ("اعتماد" or "ترحيل")
+                ? $"يتطلب هذا الإجراء صلاحية تغطي المشروع والمبلغ بعملة {current.Currency}."
+                : "لا تملك الصلاحية لتنفيذ هذا الإجراء.");
         if (normalizedType == "supplier-supply")
         {
             if (normalizedAction == "رفض" && string.IsNullOrWhiteSpace(notes))
@@ -304,7 +306,13 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
             "اعتماد" or "رفض" => type is "advance-payment" or "supplier-payment" ? "accountant" : "project_manager",
             _ => null
         };
-        return HasScopedGrant(access, record, GetPermissionCode(type, operation), reviewerRole, Math.Abs(record.Amount));
+        var code = GetPermissionCode(type, operation);
+        if (operation is "approve" or "post" && record.Currency != "EGP")
+        {
+            if (record.Currency is not ("USD" or "EUR")) return false;
+            code += "." + record.Currency.ToLowerInvariant();
+        }
+        return HasScopedGrant(access, record, code, reviewerRole, Math.Abs(record.Amount));
     }
 
     private static bool HasScopedGrant(WorkflowAccess access, WorkflowRecord record, string code, string? reviewerRole = null, decimal? amount = null)
@@ -326,7 +334,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
 
     private static bool RoleReachesAllProjects(string role) => role is "director" or "accountant";
 
-    private sealed record WorkflowRecord(int? ProjectId, int? OwnerUserId, string Status, decimal Amount, int? LatestSupplyActionId = null);
+    private sealed record WorkflowRecord(int? ProjectId, int? OwnerUserId, string Status, decimal Amount, int? LatestSupplyActionId = null, string Currency = "EGP");
     private sealed record WorkflowGrant(string Role, string Code, string Scope, decimal? AmountLimit);
     private sealed record WorkflowAccess(int UserId, bool IsCanonicalAdmin, IReadOnlyList<int> AssignedProjectIds, IReadOnlyList<WorkflowGrant> Grants);
 
@@ -484,7 +492,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
     private Task<WorkflowRecord?> GetRecordAsync(string type, int id, CancellationToken cancellationToken) => type switch
     {
         "site-movement" => db.SiteMovements.Where(item => item.Id == id)
-            .Select(item => new WorkflowRecord(item.ProjectId, item.CreatedByUserId, item.Status, item.TotalAmount)).FirstOrDefaultAsync(cancellationToken),
+            .Select(item => new WorkflowRecord(item.ProjectId, item.CreatedByUserId, item.Status, item.TotalAmount, null, item.Currency)).FirstOrDefaultAsync(cancellationToken),
         "excavation" => db.ExcavationRecords.Where(item => item.Id == id)
             .Select(item => new WorkflowRecord(item.ProjectId, item.CreatedByUserId, item.Status, item.TotalAmount)).FirstOrDefaultAsync(cancellationToken),
         "concrete" => db.ConcreteRecords.Where(item => item.Id == id)
@@ -496,7 +504,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         // Imported advances store the importing user's ID, which is not ownership of the source record.
         "advance-payment" => db.AdvancePayments.Where(item => item.Id == id)
             .Select(item => new WorkflowRecord(item.ProjectId, item.Notes != null && item.Notes.StartsWith("استيراد:") ? null : item.CreatedByUserId,
-                item.Status, item.Amount)).FirstOrDefaultAsync(cancellationToken),
+                item.Status, item.Amount, null, item.Currency)).FirstOrDefaultAsync(cancellationToken),
         "supplier-supply" => db.SupplierSupplies.Where(item => item.Id == id)
             .Select(item => new WorkflowRecord(item.ProjectId, item.CreatedByUserId, item.Status, item.TotalAmount,
                 db.WorkflowActions.Where(history => history.EntityType == "supplier-supply" && history.EntityId == item.Id)
@@ -505,7 +513,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         "supplier-payment" => db.SupplierPayments.Where(item => item.Id == id)
             .Select(item => new WorkflowRecord(item.ProjectId, item.CreatedByUserId, item.Status, item.Amount)).FirstOrDefaultAsync(cancellationToken),
         "contractor-statement" => db.ContractorStatements.Where(item => item.Id == id)
-            .Select(item => new WorkflowRecord(item.ProjectId, item.CreatedByUserId, item.Status, item.NetAmount)).FirstOrDefaultAsync(cancellationToken),
+            .Select(item => new WorkflowRecord(item.ProjectId, item.CreatedByUserId, item.Status, item.NetAmount, null, item.Currency)).FirstOrDefaultAsync(cancellationToken),
         _ => Task.FromResult<WorkflowRecord?>(null)
     };
 
@@ -513,6 +521,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
     private Task<int> SetStatusAsync(string type, int id, WorkflowRecord current, string status, CancellationToken cancellationToken) => type switch
     {
         "site-movement" => db.SiteMovements.Where(item => item.Id == id && item.Status == current.Status
+            && item.Currency == current.Currency
             && item.ProjectId == current.ProjectId && item.TotalAmount == current.Amount && item.CreatedByUserId == current.OwnerUserId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, status), cancellationToken),
         "excavation" => db.ExcavationRecords.Where(item => item.Id == id && item.Status == current.Status
@@ -528,6 +537,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
             && item.ProjectId == current.ProjectId && item.TotalAmount == current.Amount && item.CreatedByUserId == current.OwnerUserId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, status), cancellationToken),
         "advance-payment" => db.AdvancePayments.Where(item => item.Id == id && item.Status == current.Status
+            && item.Currency == current.Currency
             && item.ProjectId == current.ProjectId && item.Amount == current.Amount
             && (item.Notes != null && item.Notes.StartsWith("استيراد:") ? null : item.CreatedByUserId) == current.OwnerUserId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, status), cancellationToken),
@@ -538,6 +548,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
             && item.ProjectId == current.ProjectId && item.Amount == current.Amount && item.CreatedByUserId == current.OwnerUserId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, status), cancellationToken),
         "contractor-statement" => db.ContractorStatements.Where(item => item.Id == id && item.Status == current.Status
+            && item.Currency == current.Currency
             && item.ProjectId == current.ProjectId && item.NetAmount == current.Amount && item.CreatedByUserId == current.OwnerUserId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, status), cancellationToken),
         _ => throw new InvalidOperationException("Unsupported workflow entity.")
