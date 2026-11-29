@@ -142,6 +142,7 @@ public sealed class ReportBuilderService(EmgDbContext db, IAccountingClassificat
         AccountingClassificationCode.OfficePayment => "office-payment",
         AccountingClassificationCode.SupplierSupply => "supplier-supply",
         AccountingClassificationCode.SupplierPayment => "supplier-payment",
+        AccountingClassificationCode.SiteSettlement => "site-settlement",
         AccountingClassificationCode.Unresolved => "unresolved",
         _ => "operational-cost"
     };

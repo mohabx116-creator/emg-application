@@ -27,6 +27,13 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var contractorPayments = await db.ContractorPayments.Where(item => item.ProjectId == projectId && item.Currency == "EGP")
             .GroupBy(item => item.PaymentSource == "مالك مباشر").Select(group => new { Direct = group.Key, Amount = group.Sum(item => item.Amount) })
             .ToDictionaryAsync(row => row.Direct, row => row.Amount, cancellationToken);
+        var siteSettlements = await db.SiteMovementSettlements.AsNoTracking()
+            .Where(item => item.ProjectId == projectId && item.Currency == "EGP" && (item.Status == "معتمد" || item.Status == "مرحّل"))
+            .Select(item => new { item.Amount, item.PaymentSource })
+            .ToListAsync(cancellationToken);
+        var siteSettlementTotal = siteSettlements.Sum(item => item.Amount);
+        var siteOwnerSettlementTotal = siteSettlements.Where(item => item.PaymentSource == "مالك مباشر").Sum(item => item.Amount);
+        var siteOfficeSettlementTotal = siteSettlements.Where(item => item.PaymentSource == "مكتب").Sum(item => item.Amount);
         var totalExpenses = siteTotals.GetValueOrDefault(false) + supplierPayments.GetValueOrDefault(false) + contractorPayments.GetValueOrDefault(false);
         var supplierSupplies = await db.SupplierSupplies.Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل")).SumAsync(item => item.TotalAmount, cancellationToken);
         // An invoice-linked supply is already represented by its canonical site
@@ -82,7 +89,7 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var totalIncoming = await db.AdvancePayments
             .Where(item => item.ProjectId == projectId && item.Currency == "EGP" && (item.Status == "معتمد" || item.Status == "مرحّل"))
             .SumAsync(item => item.Amount, cancellationToken);
-        totalIncoming += siteTotals.GetValueOrDefault(true) + supplierPayments.GetValueOrDefault(true) + contractorPayments.GetValueOrDefault(true);
+        totalIncoming += siteTotals.GetValueOrDefault(true) + supplierPayments.GetValueOrDefault(true) + contractorPayments.GetValueOrDefault(true) + siteOwnerSettlementTotal;
         var fundingAdjustments = funding.Where(f => f.Basis == "signed_schedule_adjustment").Sum(f => f.Amount);
         var sourceControl = funding.FirstOrDefault(f => f.Stream == "source_control");
         totalIncoming += funding.Where(basis.AdditionalFunding).Sum(f => f.Amount);
@@ -100,9 +107,12 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var status = incomplete ? "غير مكتمل: توجد سجلات استيراد قيد المراجعة" :
             payerBalance > 0 ? "مستحق على الدافع" : payerBalance < 0 ? "رصيد زائد لدى الدافع" : "متزن";
         var cashBalance = decimal.Round(totalIncoming - totalOutgoing, 2);
-        var warnings = new List<string>();
         var unknownFunding = ownershipConflict || sourceControl == null && await db.HistoricalImportBatches.AnyAsync(b => b.ProjectId == projectId && b.Status == "POSTED" && b.MappingVersion == "universal-v1.1", cancellationToken)
             && !funding.Any(f => f.Basis == "main_schedule_entry" || f.Basis == "signed_schedule_adjustment");
+        var officeCashOutflows = siteOfficeSettlementTotal + supplierPayments.GetValueOrDefault(false) + contractorPayments.GetValueOrDefault(false);
+        var ownerDirectOutflows = siteOwnerSettlementTotal + supplierPayments.GetValueOrDefault(true) + contractorPayments.GetValueOrDefault(true);
+        decimal? officeCashExpectation = unknownFunding ? null : decimal.Round(totalIncoming - ownerDirectOutflows - officeCashOutflows, 2);
+        var warnings = new List<string>();
         if (ownershipConflict)
             warnings.Add($"ورد توزيع بمبلغ {sourceControl?.Amount:N2} ج.م في كشف مطابق لدفعات عميل آخر. لم تتأكد ملكية الدفعة لهذا المشروع.");
         else if (unknownFunding) warnings.Add("لم تثبت قيمة الدفعات التاريخية. تظهر التوزيعات المثبتة لكل بند.");
@@ -129,6 +139,7 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var foreignReceipts = db.AdvancePayments.Where(p => p.ProjectId == projectId && p.Currency != "EGP" && (p.Status == "معتمد" || p.Status == "مرحّل"));
         var receipts = await foreignReceipts.Select(p => new { p.Currency, p.Amount })
             .Concat(db.ContractorPayments.Where(p => p.ProjectId == projectId && p.Currency != "EGP" && p.PaymentSource == "مالك مباشر").Select(p => new { p.Currency,p.Amount }))
+            .Concat(db.SiteMovementSettlements.Where(p => p.ProjectId == projectId && p.Currency != "EGP" && p.PaymentSource == "مالك مباشر" && (p.Status == "معتمد" || p.Status == "مرحّل")).Select(p => new { p.Currency, p.Amount }))
             .ToListAsync(cancellationToken);
         var site = await db.SiteMovements.Where(p => p.ProjectId == projectId && p.Currency != "EGP" && (p.Status == "معتمد" || p.Status == "مرحّل"))
             .Select(p => new { p.Currency, p.MovementType, p.TotalAmount }).ToListAsync(cancellationToken);
@@ -173,6 +184,10 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             CashBalanceStatus = unknownFunding ? "الرصيد غير محدد" : cashBalance > 0 ? "العميل له فلوس" : cashBalance < 0 ? "لنا مستحقات لدى العميل" : "الحساب متوازن",
             OfficePaid = officePaid,
             OfficeNetDue = office.Outstanding,
+            OfficeCashExpectation = officeCashExpectation,
+            SiteSettlementTotal = siteSettlementTotal,
+            SiteOfficeSettlementTotal = siteOfficeSettlementTotal,
+            SiteOwnerSettlementTotal = siteOwnerSettlementTotal,
             HasUnresolvedImportRecords = incomplete,
             OutgoingByCategory = outgoingByCategory,
             IncomingByCategory = incomingByCategory

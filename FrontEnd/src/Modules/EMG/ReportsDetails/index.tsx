@@ -359,6 +359,7 @@ export default function EmgReportsDetails() {
     { label: 'الرصيد قبل نصيب المكتب', value: verifiedBalance(account.netBeforeOfficeShare) },
     { label: `نصيب المكتب (${account.officeSharePercentage}%)`, value: verifiedBalance(account.officeShareAmount) },
     { label: 'دفعات المكتب المسددة', value: formatMoney(account.officePaid) },
+    { label: 'النقدية الفعلية المتوقعة', value: verifiedBalance(account.officeCashExpectation) },
     {
       label: 'صافي المستحق للمكتب',
       value: verifiedBalance(account.officeNetDue),

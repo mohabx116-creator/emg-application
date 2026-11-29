@@ -45,6 +45,14 @@ public sealed class AccountingClassificationService(EmgDbContext db) : IAccounti
             .Select(item => new RawLine("supplier-payment", item.Id, item.Amount, item.Status, item.Notes, null, item.Notes, item.PaymentDate, item.Supplier.Name)).ToListAsync(cancellationToken);
         lines.AddRange(supplierPayments.Select(item => Resolve(item, AccountingClassificationCode.SupplierPayment, "دفعة مورد منفصلة عن أصل التوريد")));
 
+        var siteSettlements = await db.SiteMovementSettlements.AsNoTracking()
+            .Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل"))
+            .Select(item => new RawLine("site-settlement", item.Id, item.Amount, item.Status, item.Reference, item.PaymentSource,
+                item.Reference, item.PaymentDate, item.PaymentSource))
+            .ToListAsync(cancellationToken);
+        lines.AddRange(siteSettlements.Select(item => Resolve(item, AccountingClassificationCode.SiteSettlement,
+            "تسوية منظمة لحركة موقع؛ لا تضيف تكلفة عمل جديدة")));
+
         var advances = await db.AdvancePayments.AsNoTracking().Where(item => item.ProjectId == projectId && item.Currency == "EGP").Select(item => new RawLine("advance-payment", item.Id, item.Amount, item.Status, item.Notes, null, item.Notes, item.PaymentDate, item.PayerName)).ToListAsync(cancellationToken);
         lines.AddRange(advances.Select(item => Resolve(item, AccountingClassificationCode.OwnerFunding, "إيصال/تمويل من المالك أو الدافع")));
         var advanceIds = advances.Select(item => item.EntityId).ToArray();

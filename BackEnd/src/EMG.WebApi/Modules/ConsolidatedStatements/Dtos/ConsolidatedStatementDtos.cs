@@ -23,6 +23,7 @@ public sealed record ConsolidatedStatementRow(
     public decimal TotalWorks { get; init; }
     public decimal? TotalPayments { get; init; }
     public decimal? CashBalance { get; init; }
+    public decimal? OfficeCashExpectation { get; init; }
 }
 
 public sealed record MasterStatementColumn(
@@ -44,7 +45,10 @@ public sealed record ConsolidatedFinancialDimensions(
     StatementDimension OwnerFunding,
     StatementDimension AdvanceAllocations,
     StatementDimension OfficePayments,
-    StatementDimension UnresolvedFinancialRecords);
+    StatementDimension UnresolvedFinancialRecords)
+{
+    public StatementDimension SiteSettlements { get; init; } = new(0m, 0m, 0, 0, "Structured site settlements; not additional work costs.");
+}
 
 public sealed record StatementDimension(
     decimal ImportedAmount,

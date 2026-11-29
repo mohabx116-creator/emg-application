@@ -28,6 +28,10 @@ public sealed record FinalAccountSummary(
     public decimal TotalOutgoing { get; init; }
     public decimal OfficePaid { get; init; }
     public decimal OfficeNetDue { get; init; }
+    public decimal? OfficeCashExpectation { get; init; }
+    public decimal SiteSettlementTotal { get; init; }
+    public decimal SiteOfficeSettlementTotal { get; init; }
+    public decimal SiteOwnerSettlementTotal { get; init; }
     public decimal TotalWorks { get; init; }
     public decimal? TotalPayments { get; init; }
     public decimal? CashBalance { get; init; }

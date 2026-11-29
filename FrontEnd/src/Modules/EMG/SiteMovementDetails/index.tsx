@@ -34,11 +34,15 @@ import {
   downloadEmgAttachment,
   EmgAttachment,
   EmgSiteMovement,
+  EmgSiteMovementSettlement,
   EmgWorkflowAudit,
   EmgWorkflowResult,
   getEmgAttachmentPreviewUrl,
   getEmgAttachments,
   getEmgSiteMovement,
+  getEmgSiteMovementSettlements,
+  createEmgSiteMovementSettlement,
+  correctEmgTransaction,
   getEmgWorkflowHistory,
   getEmgWorkflowAudit,
   deleteEmgTransaction,
@@ -63,6 +67,7 @@ export default function EmgSiteMovementDetails() {
   const [attachments, setAttachments] = useState<EmgAttachment[]>([]);
   const [history, setHistory] = useState<EmgWorkflowResult[]>([]);
   const [audit, setAudit] = useState<EmgWorkflowAudit | null>(null);
+  const [settlements, setSettlements] = useState<EmgSiteMovementSettlement[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ severity: 'success' | 'error'; text: string } | null>(null);
@@ -72,6 +77,9 @@ export default function EmgSiteMovementDetails() {
   const draft = useAttachmentPreparation(String(id));
   const [uploading, setUploading] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [settlementOpen, setSettlementOpen] = useState(false);
+  const [settlementEditId, setSettlementEditId] = useState<number | null>(null);
+  const [settlementForm, setSettlementForm] = useState({ amount: '', paymentDate: '', paymentMethod: 'نقدي', paymentSource: 'مكتب', reference: '', notes: '' });
   const loadSequence = useRef(0);
   const [editForm, setEditForm] = useState({
     description: '',
@@ -101,15 +109,17 @@ export default function EmgSiteMovementDetails() {
         reference: data.reference,
         details: data.details
       });
-      const [files, actions, auditResult] = await Promise.all([
+      const [files, actions, auditResult, movementSettlements] = await Promise.all([
         getEmgAttachments(data.invoiceId ? 'supplier-invoice' : 'site-movement', data.invoiceId ?? id).catch(() => []),
         getEmgWorkflowHistory('site-movement', id).catch(() => []),
-        getEmgWorkflowAudit('site-movement', id).catch(() => null)
+        getEmgWorkflowAudit('site-movement', id).catch(() => null),
+        getEmgSiteMovementSettlements(id).catch(() => [])
       ]);
       if (sequence !== loadSequence.current) return;
       setAttachments(files);
       setHistory(actions);
       setAudit(auditResult);
+      setSettlements(movementSettlements);
     } catch {
       if (sequence !== loadSequence.current) return;
       setMessage({ severity: 'error', text: 'تعذر تحميل تفاصيل الحركة.' });
@@ -255,6 +265,64 @@ export default function EmgSiteMovementDetails() {
     }
   };
 
+  const openSettlement = (settlement?: EmgSiteMovementSettlement) => {
+    setSettlementEditId(settlement?.id ?? null);
+    setSettlementForm({
+      amount: String(settlement?.amount ?? movement?.outstandingAmount ?? movement?.totalAmount ?? ''),
+      paymentDate: (settlement?.paymentDate ?? movement?.movementDate ?? new Date().toISOString()).slice(0, 10),
+      paymentMethod: settlement?.paymentMethod ?? movement?.paymentMethod ?? 'نقدي',
+      paymentSource: settlement?.paymentSource ?? 'مكتب',
+      reference: settlement?.reference ?? '',
+      notes: settlement?.notes ?? ''
+    });
+    setSettlementOpen(true);
+  };
+
+  const saveSettlement = async () => {
+    if (!movement || !canUpdate) return;
+    const amount = Number(settlementForm.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setMessage({ severity: 'error', text: 'يجب إدخال مبلغ تسوية موجب.' });
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const values = {
+        amount,
+        paymentDate: settlementForm.paymentDate,
+        paymentMethod: settlementForm.paymentMethod || 'نقدي',
+        paymentSource: settlementForm.paymentSource,
+        reference: settlementForm.reference || null,
+        notes: settlementForm.notes || null
+      };
+      if (settlementEditId) await correctEmgTransaction('site-settlement', settlementEditId, values, 'تصحيح تسوية حركة الموقع');
+      else await createEmgSiteMovementSettlement(movement.id, values);
+      setSettlementOpen(false);
+      setMessage({ severity: 'success', text: settlementEditId ? 'تم تصحيح التسوية بنجاح.' : 'تم تسجيل التسوية بنجاح.' });
+      await load();
+    } catch (error: any) {
+      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر حفظ التسوية.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelSettlement = async (settlement: EmgSiteMovementSettlement) => {
+    if (!canDelete || !window.confirm('سيؤدي إلغاء هذه التسوية إلى إعادة احتساب الرصيد المستحق. هل تريد المتابعة؟')) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      await deleteEmgTransaction('site-settlement', settlement.id);
+      setMessage({ severity: 'success', text: 'تم إلغاء التسوية وإعادة احتساب الرصيد.' });
+      await load();
+    } catch (error: any) {
+      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر إلغاء التسوية.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (loading)
     return (
       <Box sx={{ p: 4, display: 'grid', placeItems: 'center' }}>
@@ -320,7 +388,9 @@ export default function EmgSiteMovementDetails() {
             ['الكمية', movement.quantity == null ? '—' : `${movement.quantity} ${movement.unit || ''}`],
             ['سعر الوحدة', movement.unitPrice == null ? '—' : formatMoney(movement.unitPrice, movement.currency)],
             ['الإجمالي', formatMoney(movement.totalAmount, movement.currency)],
-            ['حالة الدفع', movement.isPaid ? `مدفوع · ${movement.paymentMethod || '—'}` : 'غير مدفوع'],
+            ['المدفوع', formatMoney(movement.paidAmount ?? settlements.reduce((sum, item) => sum + item.allocatedAmount, 0), movement.currency)],
+            ['المتبقي', formatMoney(movement.outstandingAmount ?? Math.max(0, movement.totalAmount - (movement.paidAmount ?? settlements.reduce((sum, item) => sum + item.allocatedAmount, 0))), movement.currency)],
+            ['حالة الدفع', (movement.outstandingAmount ?? 0) <= 0 ? 'مسدد بالكامل' : (movement.paidAmount ?? 0) > 0 ? 'مسدد جزئيًا' : 'غير مسدد'],
             ['دُفع إلى', movement.paidTo || '—'],
             ['المرجع', movement.reference || '—']
           ].map(([label, value]) => (
@@ -338,6 +408,35 @@ export default function EmgSiteMovementDetails() {
             <Typography sx={{ whiteSpace: 'pre-wrap' }}>{movement.details || 'لا توجد تفاصيل إضافية.'}</Typography>
           </Grid>
         </Grid>
+        <Divider sx={{ my: 2 }} />
+        <Stack spacing={1.25}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', sm: 'center' }} spacing={1}>
+            <Typography variant="subtitle1" fontWeight={800}>تسويات حركة الموقع</Typography>
+            {canUpdate && (movement.outstandingAmount ?? 0) > 0 && movement.status !== 'محذوف' && (
+              <Button size="small" variant="contained" onClick={() => openSettlement()} disabled={busy}>تسجيل تسوية</Button>
+            )}
+          </Stack>
+          {settlements.map((settlement) => (
+            <Card key={settlement.id} variant="outlined">
+              <CardContent sx={{ '&:last-child': { pb: 1.5 } }}>
+                <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1}>
+                  <Box>
+                    <Typography fontWeight={700}>{formatMoney(settlement.allocatedAmount, settlement.currency)} · {settlement.paymentSource}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {new Date(settlement.paymentDate).toLocaleDateString('ar-EG-u-nu-latn')} · {settlement.paymentMethod || '—'} · {settlement.reference || 'بدون مرجع'}
+                    </Typography>
+                    {settlement.notes && <Typography variant="body2" sx={{ mt: 0.5 }}>{settlement.notes}</Typography>}
+                  </Box>
+                  <Stack direction="row" spacing={1} alignSelf={{ xs: 'stretch', sm: 'center' }}>
+                    {canUpdate && <Button size="small" onClick={() => openSettlement(settlement)} disabled={busy}>تصحيح</Button>}
+                    {canDelete && <Button size="small" color="error" onClick={() => void cancelSettlement(settlement)} disabled={busy}>إلغاء</Button>}
+                  </Stack>
+                </Stack>
+              </CardContent>
+            </Card>
+          ))}
+          {settlements.length === 0 && <Typography color="text.secondary">لا توجد تسويات مسجلة حتى الآن.</Typography>}
+        </Stack>
         <Divider sx={{ my: 2 }} />
         {canUpdate && movement.status !== 'محذوف' && (
           <>
@@ -494,6 +593,23 @@ export default function EmgSiteMovementDetails() {
           <Button variant="contained" disabled={busy} onClick={saveEdit}>
             حفظ التعديل
           </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog open={settlementOpen} onClose={() => !busy && setSettlementOpen(false)} fullWidth maxWidth="sm">
+        <DialogTitle>{settlementEditId ? 'تصحيح تسوية حركة الموقع' : 'تسجيل تسوية حركة الموقع'}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <TextField required type="number" inputProps={{ step: 'any', min: 0 }} label="المبلغ" value={settlementForm.amount} onChange={(event) => setSettlementForm({ ...settlementForm, amount: event.target.value })} />
+            <TextField required type="date" label="تاريخ الدفع" value={settlementForm.paymentDate} onChange={(event) => setSettlementForm({ ...settlementForm, paymentDate: event.target.value })} InputLabelProps={{ shrink: true }} />
+            <TextField label="مصدر الدفع (مكتب أو مالك مباشر)" value={settlementForm.paymentSource} onChange={(event) => setSettlementForm({ ...settlementForm, paymentSource: event.target.value })} />
+            <TextField label="طريقة الدفع" value={settlementForm.paymentMethod} onChange={(event) => setSettlementForm({ ...settlementForm, paymentMethod: event.target.value })} />
+            <TextField label="المرجع" value={settlementForm.reference} onChange={(event) => setSettlementForm({ ...settlementForm, reference: event.target.value })} />
+            <TextField label="ملاحظات" multiline minRows={2} value={settlementForm.notes} onChange={(event) => setSettlementForm({ ...settlementForm, notes: event.target.value })} />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setSettlementOpen(false)}>إلغاء</Button>
+          <Button variant="contained" disabled={busy} onClick={() => void saveSettlement()}>حفظ التسوية</Button>
         </DialogActions>
       </Dialog>
       <Dialog open={Boolean(previewFile)} onClose={closePreview} fullWidth maxWidth="lg">

@@ -19,6 +19,7 @@ public sealed record ProjectReportSummary(
     public IReadOnlyList<HistoricalWorkDetail> HistoricalWorks { get; init; } = [];
     public IReadOnlyList<HistoricalSettlementDetail> HistoricalSettlements { get; init; } = [];
     public IReadOnlyList<ProjectContractorPaymentRow> ContractorPayments { get; init; } = [];
+    public IReadOnlyList<ProjectSiteMovementSettlementRow> SiteMovementSettlements { get; init; } = [];
 }
 
 public sealed record ProjectScheduleRow(DateTime? Date, string Category, decimal Amount, string Currency, string Narrative, string Reference);
@@ -33,4 +34,6 @@ public sealed record ProjectAdvanceRow(int Id, DateTime? Date, string ClientName
 public sealed record ProjectSupplierSupplyRow(int Id, DateTime Date, string SupplierName, string SupplyType, string ItemName, string Unit, decimal Quantity, decimal UnitPrice, decimal TotalAmount, string InvoiceNumber);
 public sealed record ProjectSupplierPaymentRow(int Id, DateTime Date, string SupplierName, decimal Amount, string Method, string Reference, string PaymentSource = "مكتب");
 public sealed record ProjectContractorPaymentRow(int Id, DateTime Date, string ContractorName, decimal Amount, string Currency, string Method, string PaymentSource, string Reference);
+public sealed record ProjectSiteMovementSettlementRow(int Id, DateTime Date, decimal Amount, decimal AllocatedAmount, string Currency,
+    string PaymentMethod, string PaymentSource, string Reference, string Notes, int? SiteMovementId);
 public sealed record ProjectWorkRow(long Id, DateTime? Date, string SupplierName, string Category, string Item, string Description, string Unit, decimal? Quantity, decimal? UnitPrice, decimal TotalAmount, string Extra1, string Extra2, string Extra3, string Status, string Reference, string Family = "", decimal? Progress = null, string Currency = "EGP");

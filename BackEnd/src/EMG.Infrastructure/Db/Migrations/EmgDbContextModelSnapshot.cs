@@ -1530,6 +1530,99 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.ToTable("site_movements", (string)null);
                 });
 
+            modelBuilder.Entity("EMG.Domain.Entities.SiteMovementSettlement", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("CreatedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<DateTime>("PaymentDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("PaymentSource")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int>("ProjectId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasDefaultValue("مرحّل");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId", "PaymentDate");
+
+                    b.HasIndex("ProjectId", "Reference")
+                        .IsUnique()
+                        .HasFilter("\"Reference\" IS NOT NULL AND \"Reference\" <> ''");
+
+                    b.ToTable("site_movement_settlements", (string)null);
+                });
+
+            modelBuilder.Entity("EMG.Domain.Entities.SiteMovementSettlementAllocation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int>("SettlementId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SiteMovementId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SiteMovementId");
+
+                    b.HasIndex("SettlementId", "SiteMovementId")
+                        .IsUnique();
+
+                    b.ToTable("site_movement_settlement_allocations", (string)null);
+                });
+
             modelBuilder.Entity("EMG.Domain.Entities.SteelRecord", b =>
                 {
                     b.Property<int>("Id")
@@ -2669,6 +2762,36 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Navigation("Supplier");
                 });
 
+            modelBuilder.Entity("EMG.Domain.Entities.SiteMovementSettlement", b =>
+                {
+                    b.HasOne("EMG.Domain.Entities.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("EMG.Domain.Entities.SiteMovementSettlementAllocation", b =>
+                {
+                    b.HasOne("EMG.Domain.Entities.SiteMovementSettlement", "Settlement")
+                        .WithMany("Allocations")
+                        .HasForeignKey("SettlementId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("EMG.Domain.Entities.SiteMovement", "SiteMovement")
+                        .WithMany("SettlementAllocations")
+                        .HasForeignKey("SiteMovementId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Settlement");
+
+                    b.Navigation("SiteMovement");
+                });
+
             modelBuilder.Entity("EMG.Domain.Entities.SteelRecord", b =>
                 {
                     b.HasOne("EMG.Domain.Entities.Project", "Project")
@@ -2925,6 +3048,16 @@ namespace EMG.Infrastructure.Db.Migrations
             modelBuilder.Entity("EMG.Domain.Entities.Project", b =>
                 {
                     b.Navigation("SupplierPayments");
+                });
+
+            modelBuilder.Entity("EMG.Domain.Entities.SiteMovement", b =>
+                {
+                    b.Navigation("SettlementAllocations");
+                });
+
+            modelBuilder.Entity("EMG.Domain.Entities.SiteMovementSettlement", b =>
+                {
+                    b.Navigation("Allocations");
                 });
 
             modelBuilder.Entity("EMG.Domain.Entities.Supplier", b =>

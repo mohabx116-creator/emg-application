@@ -9,8 +9,10 @@ using System.Data;
 
 namespace EMG.Api.Modules.SiteMovements.Services;
 
-public sealed class SiteMovementsService(EmgDbContext db) : ISiteMovementsService
+public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlementsService? settlementsService = null) : ISiteMovementsService
 {
+    private ISiteMovementSettlementsService Settlements => settlementsService ?? new SiteMovementSettlementsService(db);
+
     public async Task<IReadOnlyList<SiteMovementSummary>> GetAsync(int? projectId, string? movementType, int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
         var query = db.SiteMovements.AsNoTracking();
@@ -22,8 +24,9 @@ public sealed class SiteMovementsService(EmgDbContext db) : ISiteMovementsServic
         }
         if (projectId is not null) query = query.Where(item => item.ProjectId == projectId);
         if (!string.IsNullOrWhiteSpace(movementType)) query = query.Where(item => item.MovementType == movementType.Trim());
-        return await query.OrderByDescending(item => item.MovementDate).ThenByDescending(item => item.Id)
+        var rows = await query.OrderByDescending(item => item.MovementDate).ThenByDescending(item => item.Id)
             .Select(ToSummary()).ToListAsync(cancellationToken);
+        return await EnrichAsync(rows, cancellationToken);
     }
 
     public async Task<SiteMovementSummary?> GetByIdAsync(int id, int? userId, bool isAdmin, CancellationToken cancellationToken)
@@ -35,7 +38,8 @@ public sealed class SiteMovementsService(EmgDbContext db) : ISiteMovementsServic
             query = query.Where(item => db.UserProjectAssignments.Any(assignment =>
                 assignment.ProjectId == item.ProjectId && assignment.UserId == userId && assignment.IsActive));
         }
-        return await query.Select(ToSummary()).FirstOrDefaultAsync(cancellationToken);
+        var row = await query.Select(ToSummary()).FirstOrDefaultAsync(cancellationToken);
+        return row is null ? null : (await EnrichAsync([row], cancellationToken)).Single();
     }
 
     public async Task<SiteMovementSummary?> CreateAsync(CreateSiteMovementRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken)
@@ -59,14 +63,17 @@ public sealed class SiteMovementsService(EmgDbContext db) : ISiteMovementsServic
             MovementDate = request.MovementDate is null ? DateTime.UtcNow.Date : DateTime.SpecifyKind(request.MovementDate.Value.Date, DateTimeKind.Utc),
             Status = "مرحّل", Reference = request.Reference?.Trim(), Details = request.Details?.Trim(), CreatedByUserId = userId,
             ExpenseCategory = request.ExpenseCategory?.Trim(), PaidTo = request.PaidTo?.Trim(),
-            PaymentMethod = request.PaymentMethod?.Trim(), IsPaid = request.IsPaid ?? false
+            PaymentMethod = request.PaymentMethod?.Trim(), IsPaid = false
         };
         db.SiteMovements.Add(movement);
         await db.SaveChangesAsync(cancellationToken);
         db.WorkflowActions.Add(new WorkflowAction { EntityType = "site-movement", EntityId = movement.Id, Action = "ترحيل مباشر", FromStatus = "", ToStatus = "مرحّل", UserId = userId, Notes = "تسجيل مباشر وفق سياسة النشر الموحد" });
         await db.SaveChangesAsync(cancellationToken);
+        if (request.InitialSettlement is not null)
+            await Settlements.CreateForMovementsAsync([movement], request.InitialSettlement, userId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return await db.SiteMovements.AsNoTracking().Where(item => item.Id == movement.Id).Select(ToSummary()).FirstAsync(cancellationToken);
+        var row = await db.SiteMovements.AsNoTracking().Where(item => item.Id == movement.Id).Select(ToSummary()).FirstAsync(cancellationToken);
+        return (await EnrichAsync([row], cancellationToken)).Single();
     }
 
     public async Task<IReadOnlyList<SiteMovementSummary>?> CreateBatchAsync(CreateSiteMovementBatchRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken)
@@ -89,16 +96,19 @@ public sealed class SiteMovementsService(EmgDbContext db) : ISiteMovementsServic
             TotalAmount = decimal.Round(item.Amount ?? (item.Quantity ?? 0) * (item.UnitPrice ?? 0), 2),
             MovementDate = item.MovementDate is null ? DateTime.UtcNow.Date : DateTime.SpecifyKind(item.MovementDate.Value.Date, DateTimeKind.Utc),
             Status = "مرحّل", Reference = item.Reference?.Trim(), Details = item.Details?.Trim(), CreatedByUserId = userId,
-            ExpenseCategory = item.ExpenseCategory?.Trim(), PaidTo = item.PaidTo?.Trim(), PaymentMethod = item.PaymentMethod?.Trim(), IsPaid = item.IsPaid ?? false
+            ExpenseCategory = item.ExpenseCategory?.Trim(), PaidTo = item.PaidTo?.Trim(), PaymentMethod = item.PaymentMethod?.Trim(), IsPaid = false
         }).ToList();
         if (entities.Any(item => item.TotalAmount < 0)) return null;
         db.SiteMovements.AddRange(entities);
         await db.SaveChangesAsync(cancellationToken);
         db.WorkflowActions.AddRange(entities.Select(item => new WorkflowAction { EntityType = "site-movement", EntityId = item.Id, Action = "ترحيل مباشر", FromStatus = "", ToStatus = "مرحّل", UserId = userId, Notes = "تسجيل مجموعة حركات في معاملة واحدة" }));
         await db.SaveChangesAsync(cancellationToken);
+        if (request.InitialSettlement is not null)
+            await Settlements.CreateForMovementsAsync(entities, request.InitialSettlement, userId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return await db.SiteMovements.AsNoTracking().Where(item => entities.Select(entity => entity.Id).Contains(item.Id))
+        var rows = await db.SiteMovements.AsNoTracking().Where(item => entities.Select(entity => entity.Id).Contains(item.Id))
             .OrderBy(item => item.Id).Select(ToSummary()).ToListAsync(cancellationToken);
+        return await EnrichAsync(rows, cancellationToken);
     }
 
     public async Task<SiteMovementSummary?> UpdateAsync(int id, CreateSiteMovementRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken, bool hasOverridePermission)
@@ -118,7 +128,11 @@ public sealed class SiteMovementsService(EmgDbContext db) : ISiteMovementsServic
         if (amount < 0) return null;
         var currency = request.Currency is null ? movement.Currency : NormalizeCurrency(request.Currency);
         var allocated = await db.AdvanceAllocations.Where(a => a.SiteMovementId == id).SumAsync(a => (decimal?)a.Amount, cancellationToken);
+        var settled = await db.SiteMovementSettlementAllocations
+            .Where(a => a.SiteMovementId == id && (a.Settlement.Status == "معتمد" || a.Settlement.Status == "مرحّل"))
+            .SumAsync(a => (decimal?)a.Amount, cancellationToken) ?? 0m;
         if (allocated is > 0 && (currency != movement.Currency || decimal.Round(amount, 2) < allocated.Value)) return null;
+        if (currency != movement.Currency || decimal.Round(amount, 2) < settled) return null;
         if (currency != movement.Currency && await db.ContractorStatementLines.AnyAsync(
             line => line.SourceEntityType == "site-movement" && line.SourceEntityId == id, cancellationToken)) return null;
         var previousStatus = movement.Status;
@@ -142,12 +156,13 @@ public sealed class SiteMovementsService(EmgDbContext db) : ISiteMovementsServic
         movement.ExpenseCategory = request.ExpenseCategory?.Trim();
         movement.PaidTo = request.PaidTo?.Trim();
         movement.PaymentMethod = request.PaymentMethod?.Trim();
-        movement.IsPaid = request.IsPaid ?? false;
+        movement.IsPaid = settled >= movement.TotalAmount;
         var updatedValues = JsonSerializer.Serialize(new { movement.Description, movement.Quantity, movement.UnitPrice, movement.TotalAmount, movement.MovementDate, movement.SupplierId });
         db.WorkflowActions.Add(new WorkflowAction { EntityType = "site-movement", EntityId = id, Action = "تصحيح", FromStatus = previousStatus, ToStatus = previousStatus, UserId = userId, Notes = $"قبل={previousValues};بعد={updatedValues}" });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return await db.SiteMovements.AsNoTracking().Where(item => item.Id == id).Select(ToSummary()).FirstAsync(cancellationToken);
+        var row = await db.SiteMovements.AsNoTracking().Where(item => item.Id == id).Select(ToSummary()).FirstAsync(cancellationToken);
+        return (await EnrichAsync([row], cancellationToken)).Single();
     }
 
     public async Task<bool> DeleteAsync(int id, int? userId, bool isAdmin, CancellationToken cancellationToken, bool hasOverridePermission)
@@ -156,7 +171,9 @@ public sealed class SiteMovementsService(EmgDbContext db) : ISiteMovementsServic
             await db.SupplierInvoices.AnyAsync(item => item.SiteMovementId == id, cancellationToken)) return false;
         var movement = await db.SiteMovements.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (movement is null || (!isAdmin && (userId is null || !await CanManageAsync(movement, userId.Value, hasOverridePermission, cancellationToken)))) return false;
-        if (await db.AdvanceAllocations.AnyAsync(item => item.SiteMovementId == id, cancellationToken) || await db.ContractorStatementLines.AnyAsync(item => item.SourceEntityType == "site-movement" && item.SourceEntityId == id, cancellationToken)) return false;
+        if (await db.AdvanceAllocations.AnyAsync(item => item.SiteMovementId == id, cancellationToken) ||
+            await db.SiteMovementSettlementAllocations.AnyAsync(item => item.SiteMovementId == id, cancellationToken) ||
+            await db.ContractorStatementLines.AnyAsync(item => item.SourceEntityType == "site-movement" && item.SourceEntityId == id, cancellationToken)) return false;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.WorkflowActions.Where(item => item.EntityType == "site-movement" && item.EntityId == id).ExecuteDeleteAsync(cancellationToken);
         await db.Attachments.Where(item => item.EntityType == "site-movement" && item.EntityId == id).ExecuteDeleteAsync(cancellationToken);
@@ -191,6 +208,23 @@ public sealed class SiteMovementsService(EmgDbContext db) : ISiteMovementsServic
             : request.CounterpartyType.Trim();
 
     private static string NormalizeCurrency(string? currency) => currency?.Trim().ToUpperInvariant() ?? "EGP";
+
+    private async Task<IReadOnlyList<SiteMovementSummary>> EnrichAsync(IReadOnlyList<SiteMovementSummary> rows, CancellationToken cancellationToken)
+    {
+        var facts = await Settlements.GetFactsAsync(rows.Select(item => item.Id).ToArray(), cancellationToken);
+        return rows.Select(row =>
+        {
+            var fact = facts.GetValueOrDefault(row.Id) ?? new SiteMovementSettlementFacts(0m, []);
+            var outstanding = Math.Max(0m, decimal.Round(row.TotalAmount - fact.PaidAmount, 2));
+            return row with
+            {
+                PaidAmount = fact.PaidAmount,
+                OutstandingAmount = outstanding,
+                IsPaid = row.TotalAmount > 0 && outstanding == 0m,
+                Settlements = fact.Settlements
+            };
+        }).ToList();
+    }
 
     private Expression<Func<SiteMovement, SiteMovementSummary>> ToSummary() => item => new SiteMovementSummary(
         item.Id, item.ProjectId, item.Project.Name, item.SupplierId, item.Supplier == null ? string.Empty : item.Supplier.Name,

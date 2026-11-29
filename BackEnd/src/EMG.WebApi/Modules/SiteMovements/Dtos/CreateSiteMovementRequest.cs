@@ -21,4 +21,5 @@ public sealed record CreateSiteMovementRequest(
     string? ExpenseCategory,
     string? PaidTo,
     string? PaymentMethod,
-    bool? IsPaid);
+    bool? IsPaid,
+    SiteMovementSettlementRequest? InitialSettlement = null);

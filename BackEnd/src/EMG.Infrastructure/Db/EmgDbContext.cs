@@ -20,6 +20,8 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
     public DbSet<SupplierInvoiceLine> SupplierInvoiceLines => Set<SupplierInvoiceLine>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
     public DbSet<SiteMovement> SiteMovements => Set<SiteMovement>();
+    public DbSet<SiteMovementSettlement> SiteMovementSettlements => Set<SiteMovementSettlement>();
+    public DbSet<SiteMovementSettlementAllocation> SiteMovementSettlementAllocations => Set<SiteMovementSettlementAllocation>();
     public DbSet<ExcavationRecord> ExcavationRecords => Set<ExcavationRecord>();
     public DbSet<ConcreteRecord> ConcreteRecords => Set<ConcreteRecord>();
     public DbSet<SteelRecord> SteelRecords => Set<SteelRecord>();
@@ -323,6 +325,36 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.HasOne(item => item.Supplier).WithMany().HasForeignKey(item => item.SupplierId).OnDelete(DeleteBehavior.SetNull);
             entity.HasOne(item => item.Contractor).WithMany().HasForeignKey(item => item.ContractorId).OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(item => new { item.ProjectId, item.MovementDate, item.MovementType });
+        });
+
+        modelBuilder.Entity<SiteMovementSettlement>(entity =>
+        {
+            entity.ToTable("site_movement_settlements");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Currency).HasMaxLength(10).IsRequired();
+            entity.Property(item => item.Amount).HasPrecision(18, 2);
+            entity.Property(item => item.PaymentMethod).HasMaxLength(100).IsRequired();
+            entity.Property(item => item.PaymentSource).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Reference).HasMaxLength(150);
+            entity.Property(item => item.Notes).HasMaxLength(2000);
+            entity.Property(item => item.Status).HasMaxLength(80).IsRequired().HasDefaultValue("مرحّل");
+            entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId);
+            entity.HasIndex(item => new { item.ProjectId, item.Reference }).IsUnique()
+                .HasFilter("\"Reference\" IS NOT NULL AND \"Reference\" <> ''");
+            entity.HasIndex(item => new { item.ProjectId, item.PaymentDate });
+        });
+
+        modelBuilder.Entity<SiteMovementSettlementAllocation>(entity =>
+        {
+            entity.ToTable("site_movement_settlement_allocations");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Amount).HasPrecision(18, 2);
+            entity.HasOne(item => item.Settlement).WithMany(item => item.Allocations)
+                .HasForeignKey(item => item.SettlementId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(item => item.SiteMovement).WithMany(item => item.SettlementAllocations)
+                .HasForeignKey(item => item.SiteMovementId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(item => new { item.SettlementId, item.SiteMovementId }).IsUnique();
+            entity.HasIndex(item => item.SiteMovementId);
         });
 
         modelBuilder.Entity<HistoricalSettlement>(entity =>

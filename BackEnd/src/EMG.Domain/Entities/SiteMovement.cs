@@ -30,4 +30,5 @@ public sealed class SiteMovement
     public string? Details { get; set; }
     public int? CreatedByUserId { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+    public ICollection<SiteMovementSettlementAllocation> SettlementAllocations { get; set; } = [];
 }

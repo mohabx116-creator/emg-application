@@ -55,7 +55,7 @@ const categories = [
   ['SiteExpense', 'مصروفات الموقع'], ['Excavation', 'الحفر'], ['ContractorWorkmanship', 'أعمال المقاول'], ['ConcreteStation', 'خرسانة المحطة'],
   ['Steel', 'الحديد'], ['Buildings', 'المباني'], ['Plaster', 'المحارة'], ['Insulation', 'العزل'], ['Electrical', 'الكهرباء'], ['Plumbing', 'السباكة'],
   ['OfficePayment', 'مدفوعات المكتب'], ['OwnerFunding', 'تمويل المالك'], ['FundingAllocation', 'توزيعات الدفعات'], ['SupplierSupply', 'توريدات الموردين'],
-  ['SupplierPayment', 'مدفوعات الموردين'], ['Unresolved', 'غير محسوم']
+  ['SupplierPayment', 'مدفوعات الموردين'], ['SiteSettlement', 'تسويات حركة الموقع'], ['Unresolved', 'غير محسوم']
 ] as const;
 const categoryLabelMap: Record<string, string> = Object.fromEntries(categories);
 const groupOptions = [['project', 'المشروع'], ['category', 'التصنيف'], ['party', 'الطرف'], ['date', 'التاريخ'], ['dimension', 'البعد المالي']] as const;

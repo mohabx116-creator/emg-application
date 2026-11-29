@@ -26,6 +26,8 @@ internal static partial class XlsxBuilder
         }
 
         var historical = HistoricalSheets(report);
+        if (report.SiteMovementSettlements.Count > 0)
+            historical.Add(("تسويات حركة الموقع", SettlementsSheet(report.SiteMovementSettlements)));
         var sheetCount = 6 + historical.Count;
         using var output = new MemoryStream();
         using (var archive = new ZipArchive(output, ZipArchiveMode.Create, true))
@@ -123,6 +125,8 @@ internal static partial class XlsxBuilder
         if (report.Steels.Count > 45) sheets.Add(("كل توريدات الحديد", WorkSheet(report.Steels)));
         if (report.Concretes.Count > 20) sheets.Add(("كل أعمال الخرسانات", WorkSheet(report.Concretes)));
         if (report.Finishings.Count > 36) sheets.Add(("كل أعمال التشطيبات", WorkSheet(report.Finishings)));
+        if (report.SiteMovementSettlements.Count > 0)
+            sheets.Add(("تسويات حركة الموقع", SettlementsSheet(report.SiteMovementSettlements)));
         return sheets;
     }
 
@@ -799,6 +803,10 @@ internal static partial class XlsxBuilder
             new[] { "ح/ نسبة المكتب", "", "", "", "", "", N(report.FinalAccount.OfficeShareAmount) },
             new[] { "إجمالي الدفعات تحت ح/ المكتب", "", "", "", "", "", N(report.FinalAccount.OfficePaid) },
             new[] { "صافي المستحق للمكتب", "", "", "", "", "", N(report.FinalAccount.OfficeNetDue) },
+            new[] { "تسويات حركة الموقع", N(report.FinalAccount.SiteSettlementTotal) },
+            new[] { "تسويات المكتب", N(report.FinalAccount.SiteOfficeSettlementTotal) },
+            new[] { "تسويات المالك المباشر", N(report.FinalAccount.SiteOwnerSettlementTotal) },
+            new[] { "النقدية الفعلية المتوقعة", report.FinalAccount.OfficeCashExpectation is decimal expected ? N(expected) : "" },
             Array.Empty<string>(),
             new[] { "إجمالي المصروفات النقدية", N(report.FinalAccount.TotalExpenses) },
             new[] { "صافي المشروع بعد نصيب المكتب", N(report.FinalAccount.NetAfterOfficeShare) },
@@ -862,6 +870,17 @@ internal static partial class XlsxBuilder
         rows.AddRange(payments.Select(item => new[] { item.Date.ToString("yyyy-MM-dd"), item.SupplierName, N(item.Amount), "EGP", item.Method, item.PaymentSource, item.Reference }));
         rows.AddRange(contractorPayments.Select(item => new[] { item.Date.ToString("yyyy-MM-dd"), item.ContractorName, N(item.Amount), item.Currency, item.Method, item.PaymentSource, item.Reference }));
         return Sheet(rows, numericColumns: new HashSet<int> { 2 });
+    }
+
+    private static XDocument SettlementsSheet(IReadOnlyList<ProjectSiteMovementSettlementRow> settlements)
+    {
+        var rows = new List<string[]> { new[] { "التاريخ", "المبلغ", "المخصص للحركة", "العملة", "مصدر الدفع", "طريقة الدفع", "المرجع", "الملاحظات", "رقم حركة الموقع" } };
+        rows.AddRange(settlements.Select(item => new[]
+        {
+            item.Date.ToString("yyyy-MM-dd"), N(item.Amount), N(item.AllocatedAmount), item.Currency, item.PaymentSource,
+            item.PaymentMethod, item.Reference, item.Notes, item.SiteMovementId?.ToString(CultureInfo.InvariantCulture) ?? ""
+        }));
+        return Sheet(rows, numericColumns: new HashSet<int> { 1, 2, 8 });
     }
 
     private static XDocument AuditSheet(OperationalAuditSummary? audit)

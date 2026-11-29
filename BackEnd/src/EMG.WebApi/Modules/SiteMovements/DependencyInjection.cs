@@ -8,6 +8,7 @@ public static class DependencyInjection
     public static IServiceCollection AddSiteMovementsModule(this IServiceCollection services)
     {
         services.AddScoped<ISiteMovementsService, SiteMovementsService>();
+        services.AddScoped<ISiteMovementSettlementsService, SiteMovementSettlementsService>();
         return services;
     }
 }

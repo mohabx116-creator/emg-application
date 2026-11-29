@@ -65,6 +65,13 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
             .Select(item => new ProjectSupplierPaymentRow(item.Id, item.PaymentDate, item.Supplier.Name, item.Amount, item.PaymentMethod, item.Reference ?? string.Empty, item.PaymentSource)).ToListAsync(cancellationToken);
         var contractorPayments = await db.ContractorPayments.AsNoTracking().Where(item => item.ProjectId == projectId).OrderBy(item => item.Id)
             .Select(item => new ProjectContractorPaymentRow(item.Id, item.PaymentDate, item.Contractor.Name, item.Amount, item.Currency, item.PaymentMethod, item.PaymentSource, item.Reference ?? string.Empty)).ToListAsync(cancellationToken);
+        var siteSettlements = await db.SiteMovementSettlements.AsNoTracking()
+            .Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل"))
+            .OrderBy(item => item.Id)
+            .Select(item => new ProjectSiteMovementSettlementRow(item.Id, item.PaymentDate, item.Amount, item.Amount, item.Currency,
+                item.PaymentMethod, item.PaymentSource, item.Reference ?? string.Empty, item.Notes ?? string.Empty,
+                item.Allocations.Select(allocation => (int?)allocation.SiteMovementId).FirstOrDefault()))
+            .ToListAsync(cancellationToken);
         var excavations = await db.ExcavationRecords.AsNoTracking().Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل")).OrderBy(item => item.Id)
             .Select(item => new ProjectWorkRow(item.Id, item.ExcavationDate, item.Supplier == null ? string.Empty : item.Supplier.Name, item.AccountCategory, item.Description, item.Description, item.Unit, item.CalculatedQuantity, item.UnitPrice, item.TotalAmount, item.CalculationMethod, item.SoilType ?? string.Empty, $"{item.Length} × {item.Width} × {item.Depth}", item.Status, item.Notes ?? string.Empty)).ToListAsync(cancellationToken);
         var concretes = await db.ConcreteRecords.AsNoTracking().Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل")).OrderBy(item => item.Id)
@@ -144,7 +151,8 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
                 .OrderBy(item => item.SourceRow).ThenBy(item => item.Cell)
                 .Select(item => new ProjectFundingDetail(item.Sheet, item.Cell, item.Stream, item.Basis,
                     item.Category, item.Currency, item.Amount, item.SourceDate, item.Narrative))
-                .ToListAsync(cancellationToken)
+                .ToListAsync(cancellationToken),
+            SiteMovementSettlements = siteSettlements
         };
     }
 

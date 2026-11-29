@@ -254,7 +254,7 @@ internal static class ReportBuilderXlsxWriter
             sheet.Set("K7", Total(category));
             yield return sheet;
         }
-        foreach (var (name, category) in new[] { ("توريدات الموردين", "SupplierSupply"), ("مدفوعات الموردين", "SupplierPayment") })
+        foreach (var (name, category) in new[] { ("توريدات الموردين", "SupplierSupply"), ("مدفوعات الموردين", "SupplierPayment"), ("تسويات حركة الموقع", "SiteSettlement") })
         {
             var rows = byCategory[category].ToArray();
             if (rows.Length > 0) yield return TransactionGrid(prefix + name, rows, columns, styles);

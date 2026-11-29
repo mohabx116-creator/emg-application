@@ -57,7 +57,8 @@ public sealed class ConsolidatedStatementService(EmgDbContext db, IAccountingCla
             if (classification is null) continue;
             var account = await accounts.GetAsync(project.Id,userId,isGlobalAccess,cancellationToken);
             if (account != null) rows.Add(BuildRow(classification) with
-                { Currencies = account.Currencies, TotalWorks = account.TotalWorks, TotalPayments = account.TotalPayments, CashBalance = account.CashBalance });
+                { Currencies = account.Currencies, TotalWorks = account.TotalWorks, TotalPayments = account.TotalPayments,
+                    CashBalance = account.CashBalance, OfficeCashExpectation = account.OfficeCashExpectation });
         }
 
         return new ConsolidatedStatementPreview(DateTime.UtcNow,
@@ -77,10 +78,14 @@ public sealed class ConsolidatedStatementService(EmgDbContext db, IAccountingCla
             Dimension(visible, IsOperational, "Direct operational costs; each classified work row is counted once."),
             Dimension(visible, item => item.Classification == AccountingClassificationCode.SupplierSupply, "Supplier liability/supply schedule; not another operational cost."),
             Dimension(visible, item => item.Classification == AccountingClassificationCode.SupplierPayment, "Supplier cash payment schedule; not another supply or work cost."),
-            Dimension(visible, item => item.Classification == AccountingClassificationCode.OwnerFunding, "Actual approved/posted owner funding receipts only."),
+            Dimension(visible, IsOwnerFunding, "Actual approved/posted owner funding receipts, including direct-owner site settlements."),
             Dimension(visible, item => item.Classification == AccountingClassificationCode.FundingAllocation, "Advance allocations; not new owner receipts."),
             Dimension(visible, item => item.Classification == AccountingClassificationCode.OfficePayment, "Office allocations/payments; separate from office-fee accrual."),
-            Dimension(visible, item => item.Resolution == ClassificationResolution.Unresolved, "Financial rows requiring review; excluded from resolved category totals."));
+            Dimension(visible, item => item.Resolution == ClassificationResolution.Unresolved, "Financial rows requiring review; excluded from resolved category totals."))
+        {
+            SiteSettlements = Dimension(visible, item => item.Classification == AccountingClassificationCode.SiteSettlement,
+                "Structured site settlements; not additional work costs.")
+        };
 
         var officePercentage = source.OfficeSharePercentage;
         var hasUnresolvedBasis = source.HasUnresolvedImportRecords && !source.HasRecoveredLedger ||
@@ -118,6 +123,18 @@ public sealed class ConsolidatedStatementService(EmgDbContext db, IAccountingCla
         if (column == "T") return new(column, heading, null, null, null, 0, 0, false, "UNAPPROVED", "Net Transaction remains null until its sign and component basis are approved.");
         if (column == "U") return new(column, heading, null, null, null, unresolved.Sum(item => item.Amount), unresolved.Count, false, "DIAGNOSTIC", "Source references and unresolved diagnostics are returned at row level.");
         var total = source.Totals.Single(item => item.Classification == code);
+        if (column == "S")
+        {
+            var directSite = source.Lines.Where(item => item.Classification == AccountingClassificationCode.SiteSettlement &&
+                item.PartyName == "مالك مباشر" && item.IncludedInCurrentTotals).ToList();
+            total = total with
+            {
+                ImportedApprovedPostedAmount = total.ImportedApprovedPostedAmount + directSite.Where(item => item.Provenance.IsImported).Sum(item => item.Amount),
+                CurrentApprovedPostedAmount = total.CurrentApprovedPostedAmount + directSite.Sum(item => item.Amount),
+                ImportedRecordCount = total.ImportedRecordCount + directSite.Count(item => item.Provenance.IsImported),
+                CurrentRecordCount = total.CurrentRecordCount + directSite.Count()
+            };
+        }
         var affected = unresolved.Where(item => code == AccountingClassificationCode.ContractorWorkmanship || code == AccountingClassificationCode.ConcreteStation
             ? item.EntityType == "concrete" : false).ToList();
         if (column == "S" && source.FundingOwnershipConflict) return new(column,heading,null,null,null,0,1,false,"INCOMPLETE_UNVERIFIED","لم تتأكد ملكية الدفعة.");
@@ -134,6 +151,10 @@ public sealed class ConsolidatedStatementService(EmgDbContext db, IAccountingCla
         return new(matching.Where(item => item.Provenance.IsImported).Sum(item => item.Amount), matching.Sum(item => item.Amount),
             matching.Count(item => item.Provenance.IsImported), matching.Count, meaning);
     }
+
+    private static bool IsOwnerFunding(AccountingClassificationLine item) =>
+        item.Classification == AccountingClassificationCode.OwnerFunding ||
+        item.Classification == AccountingClassificationCode.SiteSettlement && item.PartyName == "مالك مباشر";
 
     private static bool IsOperational(AccountingClassificationLine item) => item.Resolution == ClassificationResolution.Resolved &&
         (item.EntityType == "supplier-supply-operational" && item.Classification == AccountingClassificationCode.SupplierSupply || item.Classification is

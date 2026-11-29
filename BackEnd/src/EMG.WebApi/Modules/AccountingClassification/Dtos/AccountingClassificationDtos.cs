@@ -17,6 +17,7 @@ public enum AccountingClassificationCode
     FundingAllocation,
     SupplierSupply,
     SupplierPayment,
+    SiteSettlement,
     Unresolved,
     OtherWork
 }

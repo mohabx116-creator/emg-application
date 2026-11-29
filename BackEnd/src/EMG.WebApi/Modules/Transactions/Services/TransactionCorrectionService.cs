@@ -20,6 +20,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         ["finishing"] = ["AccountCategory", "WorkType", "AreaName", "Quantity", "Unit", "UnitPrice", "TotalAmount", "WorkDate", "Description", "Notes"],
         ["supplier-supply"] = ["SupplyType", "ItemName", "Unit", "Quantity", "UnitPrice", "TotalAmount", "SupplyDate", "InvoiceNumber", "Notes"],
         ["supplier-payment"] = ["Amount", "PaymentDate", "PaymentMethod", "Reference", "Notes"],
+        ["site-settlement"] = ["Amount", "PaymentDate", "PaymentMethod", "PaymentSource", "Reference", "Notes"],
         ["advance-payment"] = ["ClientName", "PayerName", "Amount", "PaymentDate", "PaymentMethod", "Reference", "Notes"],
         ["attendance"] = ["CheckInAtUtc", "CheckOutAtUtc", "Notes"]
     };
@@ -38,6 +39,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         var originalAmount = FinancialAmount(record);
         Apply(record, request.Values, EditableProperties[type]);
         Recalculate(record, type);
+        await SynchronizeSettlementAllocationAsync(type, record, entityId, cancellationToken);
         if (!await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken, originalAmount))
         {
             foreach (var (name, value) in before)
@@ -89,6 +91,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         "finishing" => await db.FinishingRecords.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
         "supplier-supply" => await db.SupplierSupplies.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
         "supplier-payment" => await db.SupplierPayments.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
+        "site-settlement" => await db.SiteMovementSettlements.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
         "advance-payment" => await db.AdvancePayments.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
         "attendance" => await db.AttendanceRecords.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
         _ => null
@@ -191,7 +194,35 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
                 }
             }
         }
+        if (type == "site-settlement")
+        {
+            var settlement = (SiteMovementSettlement)record;
+            if (settlement.PaymentSource is not ("مكتب" or "مالك مباشر")) return "مصدر التسوية غير صحيح.";
+            var allocated = await db.SiteMovementSettlementAllocations.Where(x => x.SettlementId == id &&
+                (x.Settlement.Status == "معتمد" || x.Settlement.Status == "مرحّل")).SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
+            if (settlement.Amount < allocated) return "قيمة التسوية لا يمكن أن تقل عن التوزيع المرتبط بها.";
+            var movementIds = await db.SiteMovementSettlementAllocations.Where(x => x.SettlementId == id)
+                .Select(x => x.SiteMovementId).ToListAsync(cancellationToken);
+            var remaining = await db.SiteMovements.Where(x => movementIds.Contains(x.Id)).SumAsync(x => (decimal?)x.TotalAmount, cancellationToken) ?? 0m;
+            var other = await db.SiteMovementSettlementAllocations.Where(x => movementIds.Contains(x.SiteMovementId) && x.SettlementId != id &&
+                (x.Settlement.Status == "معتمد" || x.Settlement.Status == "مرحّل")).SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
+            if (settlement.Amount > remaining - other) return "قيمة التسوية تتجاوز المتبقي على حركة الموقع.";
+        }
         return null;
+    }
+
+    private async Task SynchronizeSettlementAllocationAsync(string type, object record, int id, CancellationToken cancellationToken)
+    {
+        if (type != "site-settlement") return;
+        var settlement = (SiteMovementSettlement)record;
+        var allocations = await db.SiteMovementSettlementAllocations.Where(item => item.SettlementId == id).ToListAsync(cancellationToken);
+        if (allocations.Count == 1)
+        {
+            allocations[0].Amount = settlement.Amount;
+            return;
+        }
+        if (allocations.Count > 1 && allocations.Sum(item => item.Amount) != settlement.Amount)
+            throw new TransactionValidationException(["لا يمكن تغيير إجمالي تسوية موزعة على أكثر من حركة دون إعادة توزيعها صراحة."]);
     }
 
     private static bool ValidateValues(string type, IReadOnlyDictionary<string, JsonElement> values, out IReadOnlyList<string>? errors)
@@ -235,7 +266,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         if (quantity is not null && unitPrice is not null && total is not null && type is not "site-movement" && type is not "supplier-payment" && type is not "advance-payment") total.SetValue(record, decimal.Round(quantity.Value * unitPrice.Value, 2));
     }
 
-    private static string Normalize(string type) => type.Trim().ToLowerInvariant() switch { "site" or "site-movement" => "site-movement", "supplier" or "supplier-supply" => "supplier-supply", "payment" or "supplier-payment" => "supplier-payment", "advance" or "advance-payment" => "advance-payment", _ => type.Trim().ToLowerInvariant() };
+    private static string Normalize(string type) => type.Trim().ToLowerInvariant() switch { "site" or "site-movement" => "site-movement", "supplier" or "supplier-supply" => "supplier-supply", "payment" or "supplier-payment" => "supplier-payment", "site-settlement" or "settlement" => "site-settlement", "advance" or "advance-payment" => "advance-payment", _ => type.Trim().ToLowerInvariant() };
     private static string StatusOf(object record) => (string?)record.GetType().GetProperty("Status")?.GetValue(record) ?? "";
     private static void SetStatus(object record, string status) => record.GetType().GetProperty("Status")?.SetValue(record, status);
     private static bool IsCancelled(object record) => StatusOf(record) == "ملغى";

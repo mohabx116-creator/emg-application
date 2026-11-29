@@ -336,6 +336,7 @@ export default function EmgSiteMovements() {
             ? ' | آجل'
             : '';
       const combinedDetails = `${header.details.trim()}${paymentDetailsSuffix}`.trim() || null;
+      const movementDetails = header.details.trim() || null;
 
       const createdMovements: EmgSiteMovement[] = [];
       let attachmentEntityType = 'site-movement';
@@ -379,11 +380,20 @@ export default function EmgSiteMovements() {
               description: line.description.trim(), unit: line.unit || null,
               quantity: line.quantity ? Number(line.quantity) : null, unitPrice: line.unitPrice ? Number(line.unitPrice) : null,
               amount: line.amount ? Number(line.amount) : null, movementDate: header.movementDate,
-              reference: refCode || null, details: combinedDetails,
+              reference: refCode || null, details: movementDetails,
               expenseCategory: header.movementType === 'مصروفات' ? header.expenseCategory : null,
-              paidTo: header.paidTo || null, paymentMethod: header.paymentMethod || 'نقدي', isPaid: header.paymentMode !== 'credit'
+              paidTo: header.paidTo || null, paymentMethod: header.paymentMethod || 'نقدي', isPaid: false
             };
-          })
+          }),
+          initialSettlement: header.paymentMode === 'credit' ? null : {
+            amount: header.paymentMode === 'cash' ? grandTotal : requestedPartial,
+            paymentDate: header.movementDate,
+            paymentMethod: header.paymentMethod || 'نقدي',
+            paymentSource: header.paymentSource,
+            reference: header.invoiceNumber || null,
+            notes: movementDetails,
+            currency: header.currency
+          }
         });
         createdMovements.push(...created);
         attachmentEntityId = created[0]?.id ?? null;

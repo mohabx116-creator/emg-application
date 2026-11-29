@@ -1,6 +1,6 @@
 namespace EMG.Api.Modules.SiteMovements.Dtos;
 
-public sealed record SiteMovementSummary(
+public sealed partial record SiteMovementSummary(
     int Id,
     int ProjectId,
     string ProjectName,
@@ -29,3 +29,10 @@ public sealed record SiteMovementSummary(
     string PaymentMethod,
     bool IsPaid,
     int? InvoiceId);
+
+public partial record SiteMovementSummary
+{
+    public decimal PaidAmount { get; init; }
+    public decimal OutstandingAmount { get; init; }
+    public IReadOnlyList<SiteMovementSettlementSummary> Settlements { get; init; } = [];
+}

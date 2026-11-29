@@ -27,6 +27,7 @@ export type EmgProject = {
   totalPayments: number | null;
   cashBalance: number | null;
   cashBalanceStatus: string;
+  officeCashExpectation?: number | null;
 };
 
 export type EmgWorkbookSheetPreview = {
@@ -89,6 +90,10 @@ export type EmgFinalAccount = {
   totalPayments?: number | null;
   cashBalance?: number | null;
   cashBalanceStatus?: string;
+  officeCashExpectation?: number | null;
+  siteSettlementTotal?: number;
+  siteOfficeSettlementTotal?: number;
+  siteOwnerSettlementTotal?: number;
 };
 
 export type EmgProjectReport = {
@@ -129,6 +134,7 @@ export type EmgProjectReport = {
     invoiceNumber: string;
   }>;
   supplierPayments: Array<{ id: number; date: string; supplierName: string; amount: number; method: string; reference: string }>;
+  siteMovementSettlements: Array<{ id: number; siteMovementId: number | null; date: string; paymentSource: string; paymentMethod: string; amount: number; allocatedAmount: number; currency: string; reference: string; notes: string }>;
 };
 
 export type EmgHistoricalProjectReport = {
@@ -194,7 +200,9 @@ export type EmgConsolidatedStatementRow = {
     advanceAllocations: EmgStatementDimension;
     officePayments: EmgStatementDimension;
     unresolvedFinancialRecords: EmgStatementDimension;
+    siteSettlements?: EmgStatementDimension;
   };
+  officeCashExpectation?: number | null;
   officeAccrual: {
     diagnosticAmount: number | null;
     officeSharePercentage: number;
@@ -306,7 +314,25 @@ export type EmgSiteMovement = {
   paidTo: string;
   paymentMethod: string;
   isPaid: boolean;
+  paidAmount?: number;
+  outstandingAmount?: number;
+  settlements?: EmgSiteMovementSettlement[];
   invoiceId?: number | null;
+};
+export type EmgSiteMovementSettlement = {
+  id: number;
+  projectId: number;
+  siteMovementId: number;
+  amount: number;
+  allocatedAmount: number;
+  currency: string;
+  paymentDate: string;
+  paymentMethod: string;
+  paymentSource: string;
+  reference: string;
+  notes: string;
+  status: string;
+  createdAtUtc: string;
 };
 export type EmgEntrySuggestion = {
   suggestedMovementType: string;
@@ -771,6 +797,12 @@ export async function getEmgSiteMovements(projectId: number): Promise<EmgSiteMov
 export async function getEmgSiteMovement(id: number): Promise<EmgSiteMovement> {
   return (await axios.get<EmgSiteMovement>(`/api/site-movements/${id}`)).data;
 }
+export async function getEmgSiteMovementSettlements(id: number): Promise<EmgSiteMovementSettlement[]> {
+  return (await axios.get<EmgSiteMovementSettlement[]>(`/api/site-movements/${id}/settlements`)).data;
+}
+export async function createEmgSiteMovementSettlement(id: number, payload: Record<string, unknown>): Promise<EmgSiteMovementSettlement> {
+  return (await axios.post<EmgSiteMovementSettlement>(`/api/site-movements/${id}/settlements`, payload)).data;
+}
 export async function updateEmgSiteMovement(id: number, payload: Record<string, unknown>): Promise<EmgSiteMovement> {
   return (await axios.put<EmgSiteMovement>(`/api/site-movements/${id}`, payload)).data;
 }
@@ -822,7 +854,7 @@ export async function createEmgSiteMovement(payload: Record<string, unknown>): P
   const response = await axios.post<EmgSiteMovement>('/api/site-movements', payload);
   return response.data;
 }
-export async function createEmgSiteMovementBatch(payload: { movements: Record<string, unknown>[] }): Promise<EmgSiteMovement[]> {
+export async function createEmgSiteMovementBatch(payload: { movements: Record<string, unknown>[]; initialSettlement?: Record<string, unknown> | null }): Promise<EmgSiteMovement[]> {
   const response = await axios.post<EmgSiteMovement[]>('/api/site-movements/batch', payload);
   return response.data;
 }

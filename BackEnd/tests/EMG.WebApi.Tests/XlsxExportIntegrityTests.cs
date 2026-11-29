@@ -253,6 +253,25 @@ public sealed class XlsxExportIntegrityTests
     }
 
     [Fact]
+    public void SiteMovementSettlementsExportAsNumericReconciledRows()
+    {
+        var date = new DateTime(2026, 11, 29);
+        var report = CreateReport() with
+        {
+            SiteMovementSettlements = [new(1, date, 3000m, 3000m, "EGP", "تحويل", "مكتب", "SET-1", "QA", 91)]
+        };
+        using var archive = new ZipArchive(new MemoryStream(XlsxBuilder.Build(report, null)), ZipArchiveMode.Read);
+        XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        var workbook = XDocument.Load(archive.GetEntry("xl/workbook.xml")!.Open());
+        Assert.Contains(workbook.Descendants(ns + "sheet"), sheet => (string?)sheet.Attribute("name") == "تسويات حركة الموقع");
+        var sheet = XDocument.Load(archive.GetEntry("xl/worksheets/sheet14.xml")!.Open());
+        Assert.Equal(3000m, (decimal)sheet.Descendants(ns + "c").Single(cell => (string?)cell.Attribute("r") == "B2").Element(ns + "v")!);
+        Assert.Equal(3000m, (decimal)sheet.Descendants(ns + "c").Single(cell => (string?)cell.Attribute("r") == "C2").Element(ns + "v")!);
+        Assert.Equal("91", sheet.Descendants(ns + "c").Single(cell => (string?)cell.Attribute("r") == "I2").Element(ns + "v")!.Value);
+        AssertOpenXmlValid(XlsxBuilder.Build(report, null));
+    }
+
+    [Fact]
     public void TextFormulaCachesAreClearedWhileFormulasAndStringTypesRemain()
     {
         var movements = Enumerable.Range(1, 36).Select(index => Movement(index, $"supplier {index}")).ToList();

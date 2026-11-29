@@ -1,0 +1,119 @@
+using System.Text.Json;
+using EMG.Api.Modules.SiteMovements.Dtos;
+using EMG.Api.Modules.SiteMovements.Services;
+using EMG.Api.Modules.Transactions.Dtos;
+using EMG.Api.Modules.Transactions.Services;
+using EMG.Domain.Entities;
+using EMG.Domain.Security;
+using EMG.Infrastructure.Db;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+namespace EMG.WebApi.Tests;
+
+public sealed class SiteMovementSettlementTests
+{
+    [Fact]
+    public async Task PartialSubsequentAndDirectOwnerSettlementsReconcileExactly()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = CreateDb(connection);
+        await db.Database.EnsureCreatedAsync();
+        var project = new Project { Name = "Settlement QA", Code = "SETTLEMENT-QA" };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync();
+
+        var movement = await CreateMovement(db, project.Id, 10_000m);
+        var settlements = new SiteMovementSettlementsService(db);
+        await settlements.CreateAsync(movement!.Id, Request(3_000m, "مكتب", "SET-1"), null, true, CancellationToken.None);
+        await settlements.CreateAsync(movement.Id, Request(2_000m, "مالك مباشر", "SET-2"), null, true, CancellationToken.None);
+        await settlements.CreateAsync(movement.Id, Request(5_000m, "مكتب", "SET-3"), null, true, CancellationToken.None);
+
+        var facts = await settlements.GetFactsAsync([movement.Id], CancellationToken.None);
+        Assert.Equal(10_000m, facts[movement.Id].PaidAmount);
+        Assert.Equal(3, facts[movement.Id].Settlements.Count);
+        Assert.Equal(10_000m, await db.SiteMovementSettlementAllocations.SumAsync(item => item.Amount));
+        Assert.True(await db.SiteMovements.Where(item => item.Id == movement.Id).Select(item => item.IsPaid).SingleAsync());
+        Assert.Equal(8_000m, facts[movement.Id].Settlements.Where(item => item.PaymentSource == "مكتب").Sum(item => item.AllocatedAmount));
+        Assert.Equal(2_000m, facts[movement.Id].Settlements.Where(item => item.PaymentSource == "مالك مباشر").Sum(item => item.AllocatedAmount));
+
+        await Assert.ThrowsAsync<SiteMovementSettlementException>(() =>
+            settlements.CreateAsync(movement.Id, Request(1m, "مكتب", "SET-4"), null, true, CancellationToken.None));
+        await Assert.ThrowsAsync<SiteMovementSettlementException>(() =>
+            settlements.CreateAsync(movement.Id, Request(1m, "مكتب", "SET-1"), null, true, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task OneInitialSettlementAllocatesAcrossMultipleLinesWithoutDuplicatePayments()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = CreateDb(connection);
+        await db.Database.EnsureCreatedAsync();
+        var project = new Project { Name = "Batch settlement QA", Code = "BATCH-SETTLEMENT-QA" };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync();
+
+        var result = await new SiteMovementsService(db).CreateBatchAsync(new CreateSiteMovementBatchRequest([
+            MovementRequest(project.Id, 100m, "B-1"), MovementRequest(project.Id, 100m, "B-2")
+        ], Request(150m, "مكتب", "B-SET")), null, true, CancellationToken.None);
+
+        Assert.NotNull(result);
+        Assert.Equal(2, result!.Count);
+        Assert.Equal(1, await db.SiteMovementSettlements.CountAsync());
+        Assert.Equal(2, await db.SiteMovementSettlementAllocations.CountAsync());
+        Assert.Equal(150m, await db.SiteMovementSettlementAllocations.SumAsync(item => item.Amount));
+        Assert.Equal(100m, await db.SiteMovementSettlementAllocations.Where(item => item.SiteMovementId == result[0].Id).SumAsync(item => item.Amount));
+        Assert.Equal(50m, await db.SiteMovementSettlementAllocations.Where(item => item.SiteMovementId == result[1].Id).SumAsync(item => item.Amount));
+        Assert.Equal(1, await db.WorkflowActions.CountAsync(item => item.EntityType == "site-settlement"));
+    }
+
+    [Fact]
+    public async Task SettlementCorrectionCancellationAndScopePreserveBalances()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = CreateDb(connection);
+        await db.Database.EnsureCreatedAsync();
+        db.Users.Add(new AppUser { Id = 7, UserName = "settlement-owner", Email = "settlement-owner@example.test", DisplayName = "Settlement owner", PasswordHash = "hash" });
+        var project = new Project { Name = "Correction settlement QA", Code = "CORRECTION-SETTLEMENT-QA" };
+        var otherProject = new Project { Name = "Other settlement QA", Code = "OTHER-SETTLEMENT-QA" };
+        db.AddRange(project, otherProject);
+        await db.SaveChangesAsync();
+        db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = 7, ProjectId = project.Id, IsActive = true });
+        await db.SaveChangesAsync();
+
+        var movement = await CreateMovement(db, project.Id, 5_000m, 7);
+        var settlement = await new SiteMovementSettlementsService(db).CreateAsync(movement!.Id, Request(1_000m, "مكتب", "COR-1"), 7, false, CancellationToken.None);
+        Assert.NotNull(settlement);
+
+        using var document = JsonDocument.Parse("{\"Amount\":2000,\"Reference\":\"COR-2\"}");
+        var correction = await new TransactionCorrectionService(db).CorrectAsync("site-settlement", settlement!.Id,
+            new TransactionCorrectionRequest(document.RootElement.EnumerateObject().ToDictionary(item => item.Name, item => item.Value.Clone()), "تصحيح"),
+            7, false, false, CancellationToken.None);
+        Assert.NotNull(correction);
+        Assert.Equal(2_000m, await db.SiteMovementSettlementAllocations.Where(item => item.SettlementId == settlement.Id).SumAsync(item => item.Amount));
+
+        var otherMovement = await CreateMovement(db, otherProject.Id, 500m);
+        Assert.Null(await new SiteMovementSettlementsService(db).GetAsync(otherMovement!.Id, 7, false, CancellationToken.None));
+        Assert.NotNull(await new TransactionCorrectionService(db).DeleteAsync("site-settlement", settlement.Id, 7, false, false, CancellationToken.None));
+        Assert.Equal(0m, await db.SiteMovementSettlementAllocations.Where(item => item.SiteMovementId == movement.Id).SumAsync(item => item.Amount));
+    }
+
+    private static SiteMovementSettlementRequest Request(decimal amount, string source, string reference) =>
+        new(amount, DateTime.UtcNow.Date, "نقدي", source, reference, "QA", "EGP");
+
+    private static CreateSiteMovementRequest MovementRequest(int projectId, decimal amount, string reference) =>
+        new(projectId, null, null, "بدون طرف", "EGP", null, null, null, "مصروفات", "بند اختبار", "مقطوعية", null, null, amount,
+            DateTime.UtcNow.Date, reference, null, "تشغيل", null, "نقدي", false);
+
+    private static async Task<SiteMovement?> CreateMovement(EmgDbContext db, int projectId, decimal amount, int? userId = null)
+    {
+        var summary = await new SiteMovementsService(db).CreateAsync(MovementRequest(projectId, amount, $"MOV-{Guid.NewGuid():N}"), userId, true, CancellationToken.None);
+        return summary is null ? null : await db.SiteMovements.SingleAsync(item => item.Id == summary.Id);
+    }
+
+    private static EmgDbContext CreateDb(SqliteConnection connection) =>
+        new(new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options);
+}
