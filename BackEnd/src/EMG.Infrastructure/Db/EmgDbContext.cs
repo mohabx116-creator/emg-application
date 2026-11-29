@@ -278,6 +278,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Amount).HasPrecision(18, 2);
             entity.Property(item => item.Currency).HasMaxLength(10).IsRequired().HasDefaultValue("EGP");
+            entity.Property(item => item.Status).HasMaxLength(40).IsRequired().HasDefaultValue("مرحّل");
             entity.Property(item => item.PaymentMethod).HasMaxLength(100).IsRequired();
             entity.Property(item => item.PaymentSource).HasMaxLength(40).IsRequired().HasDefaultValue("مكتب");
             entity.Property(item => item.Reference).HasMaxLength(150);

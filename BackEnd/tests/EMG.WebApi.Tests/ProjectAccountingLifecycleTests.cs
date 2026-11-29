@@ -140,6 +140,7 @@ public sealed class ProjectAccountingLifecycleTests
         var statement = await contracts.CreateDraftAsync(new(project.Id, contractor.Id, contract.Id, day, day, "EGP", null,
             [new(part.Id, "site-movement", work.Id, 1, 100, "work")]), user.Id, false, default);
         Assert.NotNull(statement);
+        await db.ContractorStatements.Where(item => item.Id == statement!.Id).ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, "معتمد"));
         await State(255, 610, 200, 155, 155);
         var installment = new CreateContractorPaymentRequest(project.Id, statement.Id, 30, "EGP", day, null, "first", null, "مكتب");
         Assert.NotNull(await contracts.AddPaymentAsync(contractor.Id, installment, user.Id, false, default));

@@ -51,7 +51,7 @@ public sealed partial class AdvancesService
                 p.PaymentSource == "مالك مباشر" && (p.Status == "مرحّل" || p.Status == "معتمد"))
             .Select(p => new DirectFundingRow(p.Id,p.ProjectId!.Value,p.Project!.Name,"سداد المالك للمورد",p.Supplier.Name,p.PaymentDate,
                 p.Amount,"EGP",p.Reference ?? "")).ToListAsync(ct));
-        directFunding.AddRange(await db.ContractorPayments.AsNoTracking().Where(p => ids.Contains(p.ProjectId) && p.PaymentSource == "مالك مباشر")
+        directFunding.AddRange(await db.ContractorPayments.AsNoTracking().Where(p => ids.Contains(p.ProjectId) && p.Status != "ملغى" && p.PaymentSource == "مالك مباشر")
             .Select(p => new DirectFundingRow(p.Id,p.ProjectId,p.Project.Name,"سداد المالك للمقاول",p.Contractor.Name,p.PaymentDate,
                 p.Amount,p.Currency,p.Reference ?? "")).ToListAsync(ct));
         directFunding.AddRange(await db.SiteMovementSettlements.AsNoTracking().Where(p => ids.Contains(p.ProjectId) &&

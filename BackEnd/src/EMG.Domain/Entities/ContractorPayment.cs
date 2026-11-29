@@ -11,6 +11,7 @@ public sealed class ContractorPayment
     public ContractorStatement? ContractorStatement { get; set; }
     public decimal Amount { get; set; }
     public string Currency { get; set; } = "EGP";
+    public string Status { get; set; } = "مرحّل";
     public DateTime PaymentDate { get; set; } = DateTime.UtcNow.Date;
     public string PaymentMethod { get; set; } = "نقدي";
     public string PaymentSource { get; set; } = "مكتب";

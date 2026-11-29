@@ -10,6 +10,7 @@ namespace EMG.Api.Modules.Contractors.Services;
 public sealed class ContractorStatementService(EmgDbContext db) : IContractorStatementService
 {
     private static readonly string[] EligibleTypes = ["site-movement", "excavation", "concrete", "steel", "finishing"];
+    private static readonly string[] FinanciallyEffectiveStatuses = ["معتمد", "مرحّل"];
 
     public async Task<IReadOnlyList<ContractorSummary>> GetContractorsAsync(int? userId, bool globalAccess, CancellationToken cancellationToken)
     {
@@ -82,7 +83,7 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
         var contract = await db.ContractorContracts.AsNoTracking().SingleOrDefaultAsync(item => item.Id == contractId, cancellationToken);
         if (contract is null || !await CanAccessProjectAsync(contract.ProjectId, userId, globalAccess, cancellationToken)) return [];
         var items = await db.ContractorContractItems.AsNoTracking().Where(item => item.ContractId == contractId).OrderBy(item => item.Id).ToListAsync(cancellationToken);
-        var used = await db.ContractorStatementLines.AsNoTracking().Where(line => line.ContractItem.ContractId == contractId && line.Statement.Status != "مرفوض")
+        var used = await db.ContractorStatementLines.AsNoTracking().Where(line => line.ContractItem.ContractId == contractId && line.Statement.Status != "مرفوض" && line.Statement.Status != "ملغى")
             .GroupBy(line => line.ContractItemId).Select(group => new { group.Key, Quantity = group.Sum(line => line.Quantity) }).ToDictionaryAsync(item => item.Key, item => item.Quantity, cancellationToken);
         return items.Select(item => new ContractorContractItemSummary(item.Id, item.ContractId, item.Description, item.Unit, item.ApprovedQuantity, item.UnitRate, item.SourceReference ?? string.Empty, used.GetValueOrDefault(item.Id), item.ApprovedQuantity - used.GetValueOrDefault(item.Id))).ToList();
     }
@@ -126,24 +127,30 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
     {
         if (request.PeriodFrom.Date > request.PeriodTo.Date || request.Lines is null || request.Lines.Count == 0 || !IsCurrency(request.Currency) ||
             !await CanAccessProjectAsync(request.ProjectId, userId, globalAccess, cancellationToken)) return null;
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var contract = await db.ContractorContracts.AsNoTracking().SingleOrDefaultAsync(item => item.Id == request.ContractId && item.ProjectId == request.ProjectId && item.ContractorId == request.ContractorId, cancellationToken);
-        if (contract is null || !string.Equals(contract.Currency, request.Currency.Trim(), StringComparison.OrdinalIgnoreCase)) return null;
+        if (contract is null || !await db.Contractors.AnyAsync(item => item.Id == request.ContractorId && item.IsActive, cancellationToken) || !string.Equals(contract.Currency, request.Currency.Trim(), StringComparison.OrdinalIgnoreCase)) return null;
         var items = await db.ContractorContractItems.AsNoTracking().Where(item => item.ContractId == contract.Id && item.IsActive).ToDictionaryAsync(item => item.Id, cancellationToken);
         var usedQuantities = await db.ContractorStatementLines.AsNoTracking().Where(line => line.ContractItem.ContractId == contract.Id && line.Statement.Status != "مرفوض")
             .GroupBy(line => line.ContractItemId).Select(group => new { group.Key, Quantity = group.Sum(line => line.Quantity) }).ToDictionaryAsync(item => item.Key, item => item.Quantity, cancellationToken);
-        var existingSources = await db.ContractorStatementLines.AsNoTracking().Where(line => line.Statement.ContractId == contract.Id && line.Statement.Status != "مرفوض")
+        var existingSources = await db.ContractorStatementLines.AsNoTracking().Where(line => line.Statement.Status != "مرفوض" && line.Statement.Status != "ملغى")
             .Select(line => new { line.SourceEntityType, line.SourceEntityId }).ToListAsync(cancellationToken);
         var sourceKeys = existingSources.Select(item => $"{item.SourceEntityType}:{item.SourceEntityId}").ToHashSet(StringComparer.OrdinalIgnoreCase);
         var lines = new List<ContractorStatementLine>();
         foreach (var requestLine in request.Lines)
         {
-            if (!EligibleTypes.Contains(requestLine.SourceEntityType, StringComparer.OrdinalIgnoreCase) || requestLine.Quantity <= 0 || string.IsNullOrWhiteSpace(requestLine.SourceReference) || !items.TryGetValue(requestLine.ContractItemId, out var item)) return null;
+            var sourceType = requestLine.SourceEntityType.Trim().ToLowerInvariant();
+            if (!EligibleTypes.Contains(sourceType, StringComparer.OrdinalIgnoreCase) || requestLine.Quantity <= 0 || string.IsNullOrWhiteSpace(requestLine.SourceReference) || !items.TryGetValue(requestLine.ContractItemId, out var item)) return null;
             if (requestLine.Currency is not null && !string.Equals(contract.Currency, requestLine.Currency.Trim(), StringComparison.OrdinalIgnoreCase)) return null;
-            var source = await ReadSourceAsync(requestLine.SourceEntityType, requestLine.SourceEntityId, request.ProjectId, cancellationToken);
-            if (source is null || source.Quantity is null || source.Quantity <= 0 || source.Status is not ("معتمد" or "مرحّل") || requestLine.Quantity > source.Quantity || requestLine.UnitRate != item.UnitRate || requestLine.UnitRate < 0) return null;
-            if (sourceKeys.Contains($"{requestLine.SourceEntityType}:{requestLine.SourceEntityId}")) throw new InvalidOperationException("تم استخدام حركة العمل المعتمدة في كشف سابق ولا يمكن اعتمادها مرة أخرى.");
+            await LockContractorSourceAsync(sourceType, requestLine.SourceEntityId, cancellationToken);
+            var source = await ReadSourceAsync(sourceType, requestLine.SourceEntityId, request.ProjectId, cancellationToken);
+            if (source is null || source.Quantity is null || source.Quantity <= 0 || source.Status is not ("معتمد" or "مرحّل") || requestLine.Quantity > source.Quantity || !string.Equals(source.Unit, item.Unit, StringComparison.OrdinalIgnoreCase) || requestLine.UnitRate != item.UnitRate || requestLine.UnitRate < 0) return null;
+            if (source.ContractorId is not null && source.ContractorId != request.ContractorId) return null;
+            var sourceKey = $"{sourceType}:{requestLine.SourceEntityId}";
+            if (sourceKeys.Contains(sourceKey) || lines.Any(line => $"{line.SourceEntityType}:{line.SourceEntityId}".Equals(sourceKey, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("تم استخدام حركة العمل المعتمدة في كشف سابق ولا يمكن اعتمادها مرة أخرى.");
             if (usedQuantities.GetValueOrDefault(item.Id) + lines.Where(line => line.ContractItemId == item.Id).Sum(line => line.Quantity) + requestLine.Quantity > item.ApprovedQuantity) return null;
-            lines.Add(new ContractorStatementLine { ContractItemId = item.Id, SourceEntityType = requestLine.SourceEntityType.Trim().ToLowerInvariant(), SourceEntityId = requestLine.SourceEntityId, Quantity = requestLine.Quantity, UnitRate = requestLine.UnitRate, GrossAmount = decimal.Round(requestLine.Quantity * requestLine.UnitRate, 2), SourceReference = requestLine.SourceReference.Trim() });
+            lines.Add(new ContractorStatementLine { ContractItemId = item.Id, SourceEntityType = sourceType, SourceEntityId = requestLine.SourceEntityId, Quantity = requestLine.Quantity, UnitRate = requestLine.UnitRate, GrossAmount = decimal.Round(requestLine.Quantity * requestLine.UnitRate, 2), SourceReference = requestLine.SourceReference.Trim() });
+            sourceKeys.Add(sourceKey);
         }
         var gross = lines.Sum(item => item.GrossAmount);
         var statement = new ContractorStatement
@@ -157,30 +164,38 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
         await db.SaveChangesAsync(cancellationToken);
         db.WorkflowActions.Add(new WorkflowAction { EntityType = "contractor-statement", EntityId = statement.Id, Action = "إنشاء مسودة", FromStatus = "", ToStatus = "مسودة", UserId = userId, Notes = "مسودة للمعاينة فقط؛ لا أثر مالي ولا اعتماد متاح." });
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return await LoadSummaryAsync(statement.Id, cancellationToken);
     }
 
     public async Task<ContractorPaymentSummary?> AddPaymentAsync(int contractorId, CreateContractorPaymentRequest request, int? userId, bool globalAccess, CancellationToken cancellationToken)
     {
-        if (request.Amount <= 0 || !IsCurrency(request.Currency ?? "EGP") || !await CanAccessProjectAsync(request.ProjectId, userId, globalAccess, cancellationToken)) return null;
+        if (request.Amount <= 0 || request.Amount != decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero) || request.PaymentSource?.Trim() is not ("مكتب" or "مالك مباشر") || !IsCurrency(request.Currency ?? "EGP") || !await CanAccessProjectAsync(request.ProjectId, userId, globalAccess, cancellationToken)) return null;
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var contractor = await db.Contractors.SingleOrDefaultAsync(item => item.Id == contractorId && item.IsActive, cancellationToken);
-        var source = request.PaymentSource?.Trim() == "مالك مباشر" ? "مالك مباشر" : "مكتب";
+        var source = request.PaymentSource!.Trim();
         var statement = request.ContractorStatementId is int statementId
-            ? await db.ContractorStatements.SingleOrDefaultAsync(item => item.Id == statementId && item.ProjectId == request.ProjectId && item.ContractorId == contractorId && item.Status != "مرفوض", cancellationToken)
+            ? await db.ContractorStatements.SingleOrDefaultAsync(item => item.Id == statementId && item.ProjectId == request.ProjectId && item.ContractorId == contractorId && FinanciallyEffectiveStatuses.Contains(item.Status), cancellationToken)
             : null;
+        if (statement is not null) await LockContractorStatementAsync(statement.Id, cancellationToken);
         if (contractor is null || request.ContractorStatementId.HasValue && statement is null || source == "مالك مباشر" && statement is null)
             throw new InvalidOperationException("يجب ربط الدفع المباشر من المالك بكشف مقاول مثبت.");
         var currency = (request.Currency ?? statement?.Currency ?? "EGP").Trim().ToUpperInvariant();
         if (statement is not null && statement.Currency != currency) return null;
         if (!string.IsNullOrWhiteSpace(request.Reference) && await db.ContractorPayments.AnyAsync(item => item.ProjectId == request.ProjectId && item.Reference == request.Reference.Trim(), cancellationToken))
             throw new InvalidOperationException("مرجع دفعة المقاول مستخدم بالفعل داخل المشروع.");
+        if (statement is not null)
+        {
+            var paid = await db.ContractorPayments.Where(item => item.ContractorStatementId == statement.Id && item.Status != "ملغى").SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
+            statement.PreviousPaymentsAmount = paid;
+            statement.NetAmount = decimal.Round(statement.GrossAmount - statement.PreviousPaymentsAmount - statement.DeductionsAmount, 2);
+        }
         if (statement is not null && request.Amount > statement.NetAmount)
             throw new InvalidOperationException("قيمة الدفعة تتجاوز صافي التزام المقاول المتبقي.");
         var payment = new ContractorPayment
         {
             ProjectId = request.ProjectId, ContractorId = contractorId, ContractorStatementId = request.ContractorStatementId,
-            Amount = request.Amount, Currency = currency, PaymentDate = request.PaymentDate is null ? DateTime.UtcNow.Date : DateTime.SpecifyKind(request.PaymentDate.Value.Date, DateTimeKind.Utc),
+            Amount = request.Amount, Currency = currency, Status = "مرحّل", PaymentDate = request.PaymentDate is null ? DateTime.UtcNow.Date : DateTime.SpecifyKind(request.PaymentDate.Value.Date, DateTimeKind.Utc),
             PaymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod) ? "نقدي" : request.PaymentMethod.Trim(), PaymentSource = source,
             Reference = request.Reference?.Trim(), Notes = string.IsNullOrWhiteSpace(request.Notes) && source == "مالك مباشر" ? "تخليص حساب" : request.Notes?.Trim(), CreatedByUserId = userId
         };
@@ -190,6 +205,8 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
             statement.PreviousPaymentsAmount += payment.Amount;
             statement.NetAmount = statement.GrossAmount - statement.PreviousPaymentsAmount - statement.DeductionsAmount;
         }
+        await db.SaveChangesAsync(cancellationToken);
+        db.WorkflowActions.Add(new WorkflowAction { EntityType = "contractor-payment", EntityId = payment.Id, Action = "ترحيل مباشر", FromStatus = "", ToStatus = "مرحّل", UserId = userId, Notes = $"دفعة مقاول ممولة من {source}." });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new ContractorPaymentSummary(payment.Id, payment.ProjectId, payment.ContractorId, payment.ContractorStatementId, payment.Amount, payment.Currency, payment.PaymentDate, payment.PaymentMethod, payment.PaymentSource, payment.Reference ?? string.Empty, payment.Notes ?? string.Empty);
@@ -221,13 +238,26 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
 
     private async Task<SourceMeasurement?> ReadSourceAsync(string type, int id, int projectId, CancellationToken cancellationToken) => type.ToLowerInvariant() switch
     {
-        "site-movement" => await db.SiteMovements.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit ?? string.Empty, item.UnitPrice, item.Status)).SingleOrDefaultAsync(cancellationToken),
-        "excavation" => await db.ExcavationRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.CalculatedQuantity, item.Unit, item.UnitPrice, item.Status)).SingleOrDefaultAsync(cancellationToken),
-        "concrete" => await db.ConcreteRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit, item.UnitPrice, item.Status)).SingleOrDefaultAsync(cancellationToken),
-        "steel" => await db.SteelRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit, item.UnitPrice, item.Status)).SingleOrDefaultAsync(cancellationToken),
-        "finishing" => await db.FinishingRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit, item.UnitPrice, item.Status)).SingleOrDefaultAsync(cancellationToken),
+        "site-movement" => await db.SiteMovements.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit ?? string.Empty, item.UnitPrice, item.Status, item.ContractorId)).SingleOrDefaultAsync(cancellationToken),
+        "excavation" => await db.ExcavationRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.CalculatedQuantity, item.Unit, item.UnitPrice, item.Status, null)).SingleOrDefaultAsync(cancellationToken),
+        "concrete" => await db.ConcreteRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit, item.UnitPrice, item.Status, null)).SingleOrDefaultAsync(cancellationToken),
+        "steel" => await db.SteelRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit, item.UnitPrice, item.Status, null)).SingleOrDefaultAsync(cancellationToken),
+        "finishing" => await db.FinishingRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit, item.UnitPrice, item.Status, null)).SingleOrDefaultAsync(cancellationToken),
         _ => null
     };
+
+    private async Task LockContractorSourceAsync(string sourceType, int sourceId, CancellationToken cancellationToken)
+    {
+        if (!db.Database.IsNpgsql()) return;
+        var lockKey = $"{sourceType}:{sourceId}";
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext('emg.contractor-source'), hashtext({lockKey}))", cancellationToken);
+    }
+
+    private async Task LockContractorStatementAsync(int statementId, CancellationToken cancellationToken)
+    {
+        if (!db.Database.IsNpgsql()) return;
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext('emg.contractor-statement'), {statementId})", cancellationToken);
+    }
 
     private async Task<ContractorStatementSummary?> LoadSummaryAsync(int id, CancellationToken cancellationToken) => (await db.ContractorStatements.AsNoTracking().Include(item => item.Project).Include(item => item.Contractor).Include(item => item.Contract).Include(item => item.Lines).ThenInclude(line => line.ContractItem).SingleOrDefaultAsync(item => item.Id == id, cancellationToken)) is { } statement ? ToSummary(statement) : null;
     private Task<bool> CanAccessProjectAsync(int projectId, int? userId, bool globalAccess, CancellationToken cancellationToken) => Task.FromResult(globalAccess || userId is not null && HasProjectAccess(projectId, userId));
@@ -237,5 +267,5 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
     private static System.Linq.Expressions.Expression<Func<Contractor, ContractorSummary>> ToContractorSummary() => item => new ContractorSummary(item.Id, item.Name, item.Phone ?? string.Empty, item.TaxNumber ?? string.Empty, item.Notes ?? string.Empty, item.IsActive);
     private static System.Linq.Expressions.Expression<Func<ContractorContract, ContractorContractSummary>> ToContractSummary() => item => new ContractorContractSummary(item.Id, item.ProjectId, item.Project.Name, item.ContractorId, item.Contractor.Name, item.ContractNumber, item.Currency, item.Status, item.Items.Count);
     private static ContractorStatementSummary ToSummary(ContractorStatement item) => new(item.Id, item.ProjectId, item.Project.Name, item.ContractorId, item.Contractor.Name, item.ContractId, item.Contract.ContractNumber, item.PeriodFrom, item.PeriodTo, item.Currency, item.Status, item.GrossAmount, item.PreviousPaymentsAmount, item.DeductionsAmount, item.NetAmount, item.SourceReference ?? string.Empty, item.Lines.OrderBy(line => line.Id).Select(line => new ContractorStatementLineSummary(line.Id, line.ContractItemId, line.ContractItem.Description, line.SourceEntityType, line.SourceEntityId, line.Quantity, line.ContractItem.Unit, line.UnitRate, line.GrossAmount, line.SourceReference)).ToList());
-    private sealed record SourceMeasurement(decimal? Quantity, string Unit, decimal? UnitRate, string Status);
+    private sealed record SourceMeasurement(decimal? Quantity, string Unit, decimal? UnitRate, string Status, int? ContractorId);
 }

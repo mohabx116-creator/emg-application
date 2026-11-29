@@ -1,5 +1,8 @@
 using EMG.Api.Modules.Contractors.Dtos;
 using EMG.Api.Modules.Contractors.Services;
+using EMG.Api.Modules.Notifications.Services;
+using EMG.Api.Modules.Transactions.Services;
+using EMG.Api.Modules.Workflow.Services;
 using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
 using Microsoft.Data.Sqlite;
@@ -39,6 +42,7 @@ public sealed class ContractorStatementTests
         Assert.Null(await service.CreateDraftAsync(request with { Lines = [request.Lines[0] with { Currency = "EGP" }] }, fixture.UserId, false, default));
         var statement = await service.CreateDraftAsync(request, fixture.UserId, false, default);
         Assert.NotNull(statement);
+        await fixture.Db.ContractorStatements.Where(item => item.Id == statement!.Id).ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, "معتمد"));
         var payment = new CreateContractorPaymentRequest(fixture.ProjectId, statement.Id, 30, "EGP", null, null, null, null, "مكتب");
         Assert.Null(await service.AddPaymentAsync(contract.ContractorId, payment, fixture.UserId, false, default));
         Assert.Equal("EUR", (await service.AddPaymentAsync(contract.ContractorId, payment with { Currency = null }, fixture.UserId, false, default))!.Currency);
@@ -58,6 +62,7 @@ public sealed class ContractorStatementTests
         var request = fixture.Request(1m, 100m, 1);
         var statement = await service.CreateDraftAsync(request, fixture.UserId, false, default);
         Assert.NotNull(statement);
+        await fixture.Db.ContractorStatements.Where(item => item.Id == statement!.Id).ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, "معتمد"));
         var payment = new CreateContractorPaymentRequest(fixture.ProjectId, statement.Id, 30m, "EGP",
             DateTime.UtcNow.Date, null, "payment-1", null, source);
         Assert.NotNull(await service.AddPaymentAsync(request.ContractorId, payment, fixture.UserId, false, default));
@@ -96,6 +101,61 @@ public sealed class ContractorStatementTests
         await using var fixture = await Fixture.CreateAsync();
         var result = await new ContractorStatementService(fixture.Db).CreateDraftAsync(fixture.Request(1m, 100m, 1), null, false, CancellationToken.None);
         Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task LinkedPaymentRequiresEffectiveStatementAndExplicitSource()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var service = new ContractorStatementService(fixture.Db);
+        var statement = await service.CreateDraftAsync(fixture.Request(1m, 100m, 1), fixture.UserId, false, default);
+        Assert.NotNull(statement);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.AddPaymentAsync(
+            fixture.Db.Contractors.Select(item => item.Id).Single(),
+            new CreateContractorPaymentRequest(fixture.ProjectId, statement!.Id, 10m, "EGP", null, null, "draft-payment", null, "مكتب"), fixture.UserId, false, default));
+        Assert.Null(await service.AddPaymentAsync(fixture.Db.Contractors.Select(item => item.Id).Single(),
+            new CreateContractorPaymentRequest(fixture.ProjectId, statement.Id, 10m, "EGP", null, null, "invalid-source", null, "غير معروف"), fixture.UserId, false, default));
+        Assert.Empty(await fixture.Db.ContractorPayments.ToListAsync());
+    }
+
+    [Fact]
+    public async Task SourceCannotBeRecognizedAcrossContracts()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var service = new ContractorStatementService(fixture.Db);
+        var first = await service.CreateDraftAsync(fixture.Request(1m, 100m, 1), fixture.UserId, false, default);
+        Assert.NotNull(first);
+        var contractorId = await fixture.Db.Contractors.Select(item => item.Id).SingleAsync();
+        var secondContract = new ContractorContract { ProjectId = fixture.ProjectId, ContractorId = contractorId, ContractNumber = "C-QA-002", Currency = "EGP", CreatedByUserId = fixture.UserId };
+        fixture.Db.ContractorContracts.Add(secondContract);
+        await fixture.Db.SaveChangesAsync();
+        var secondItem = new ContractorContractItem { ContractId = secondContract.Id, Description = "Same source work", Unit = "م2", ApprovedQuantity = 10m, UnitRate = 100m };
+        fixture.Db.ContractorContractItems.Add(secondItem);
+        await fixture.Db.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateDraftAsync(
+            new CreateStatementRequest(fixture.ProjectId, contractorId, secondContract.Id, DateTime.UtcNow.Date, DateTime.UtcNow.Date, "EGP", "cross-contract", [new(secondItem.Id, "site-movement", fixture.MovementId, 1m, 100m, "QA:site-movement")]), fixture.UserId, false, default));
+    }
+
+    [Fact]
+    public async Task StatementLifecycleAndPaymentCancellationRestoreLiability()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var statementService = new ContractorStatementService(fixture.Db);
+        var statement = await statementService.CreateDraftAsync(fixture.Request(1m, 100m, 1), fixture.UserId, false, default);
+        Assert.NotNull(statement);
+        var workflow = new WorkflowService(fixture.Db, new NotificationService(fixture.Db));
+        await workflow.ExecuteAsync("contractor-statement", statement!.Id, "إرسال", null, fixture.UserId, true, default);
+        await workflow.ExecuteAsync("contractor-statement", statement.Id, "اعتماد", null, fixture.UserId, true, default);
+        await workflow.ExecuteAsync("contractor-statement", statement.Id, "ترحيل", null, fixture.UserId, true, default);
+        var payment = await statementService.AddPaymentAsync(await fixture.Db.Contractors.Select(item => item.Id).SingleAsync(), new(fixture.ProjectId, statement.Id, 40m, "EGP", null, null, "cancel-me", null, "مكتب"), fixture.UserId, false, default);
+        Assert.NotNull(payment);
+        Assert.Equal(60m, await fixture.Db.ContractorStatements.Select(item => item.NetAmount).SingleAsync());
+        var corrections = new TransactionCorrectionService(fixture.Db);
+        await corrections.DeleteAsync("contractor-payment", payment!.Id, fixture.UserId, true, true, default);
+        Assert.Equal("ملغى", await fixture.Db.ContractorPayments.Select(item => item.Status).SingleAsync());
+        Assert.Equal(100m, await fixture.Db.ContractorStatements.Select(item => item.NetAmount).SingleAsync());
     }
 
     private sealed class Fixture : IAsyncDisposable

@@ -469,6 +469,13 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
 
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("مرحّل");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ContractorId");

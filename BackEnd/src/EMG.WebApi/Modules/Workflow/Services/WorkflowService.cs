@@ -27,6 +27,9 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
             throw new WorkflowForbiddenException("لا تملك صلاحية الوصول إلى المشروع أو الحركة.");
         if (await HistoricalWorkReader.IsLinkedAsync(db, normalizedType, entityId, cancellationToken) ||
             !CanTransition(normalizedType, current.Status, normalizedAction)) return null;
+        if (normalizedType == "contractor-statement" && normalizedAction == "إلغاء" &&
+            await db.ContractorPayments.AnyAsync(item => item.ContractorStatementId == entityId && item.Status != "ملغى", cancellationToken))
+            throw new WorkflowValidationException(["لا يمكن إلغاء كشف مقاول له دفعات فعالة؛ ألغِ الدفعات التابعة أولاً."]);
         if (!CanPerformAction(access, current, normalizedType, normalizedAction))
             throw new WorkflowForbiddenException("لا تملك الصلاحية لتنفيذ هذا الإجراء.");
         if (normalizedType == "supplier-supply")
@@ -205,6 +208,13 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
             .ToListAsync(cancellationToken);
         rows.AddRange(payments.Select(item => (item.Type, item.Id, item.ProjectId, item.ProjectName, item.Description, item.Amount, item.Status, (DateTime?)item.Date)));
 
+        var contractorStatements = await db.ContractorStatements.AsNoTracking().Where(item => item.Status == "للمراجعة" || item.Status == "معتمد")
+            .Join(projects, item => item.ProjectId, project => project.Id, (item, project) => new { item, project })
+            .Where(row => includeUnassignedProjects || assignedProjectIds.Contains(row.item.ProjectId))
+            .Select(row => new { Type = "contractor-statement", row.item.Id, row.item.ProjectId, ProjectName = row.project.Name, Description = $"كشف المقاول {row.item.Contractor.Name}", Amount = row.item.NetAmount, row.item.Status, Date = row.item.PeriodTo })
+            .ToListAsync(cancellationToken);
+        rows.AddRange(contractorStatements.Select(item => (item.Type, item.Id, item.ProjectId, item.ProjectName, item.Description, item.Amount, item.Status, (DateTime?)item.Date)));
+
         await AddSpecializedRowsAsync(rows, assignedProjectIds, includeUnassignedProjects, cancellationToken);
 
         var result = new List<WorkflowReviewItem>();
@@ -275,6 +285,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
             ApproveFinancially => "supplies-approve-financial",
             "رفض" => "reject",
             "ترحيل" => "post",
+            "إلغاء" => "reject",
             _ => null
         };
         if (operation is null) return false;
@@ -434,6 +445,19 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
                 if (string.IsNullOrWhiteSpace(payment.PaymentMethod)) checks.Add("طريقة دفع المورد مطلوبة.");
             }
         }
+        else if (type == "contractor-statement")
+        {
+            var statement = await db.ContractorStatements.AsNoTracking().Include(item => item.Contract).Include(item => item.Lines)
+                .Where(item => item.Id == id).Select(item => new { item.ProjectId, item.ContractorId, item.ContractId, item.Currency, ContractCurrency = item.Contract.Currency, item.GrossAmount, item.DeductionsAmount, item.NetAmount, ContractorActive = item.Contractor.IsActive, LineCount = item.Lines.Count }).FirstOrDefaultAsync(cancellationToken);
+            if (statement is null) checks.Add("كشف المقاول غير موجود.");
+            else
+            {
+                if (!statement.ContractorActive || statement.ProjectId <= 0 || statement.ContractId <= 0) checks.Add("كشف المقاول غير مرتبط بمشروع ومقاول وعقد صحيحين.");
+                if (!string.Equals(statement.Currency, statement.ContractCurrency, StringComparison.OrdinalIgnoreCase)) checks.Add("عملة الكشف لا تطابق عملة العقد.");
+                if (statement.LineCount == 0) checks.Add("كشف المقاول يجب أن يحتوي على سطر عمل معتمد واحد على الأقل.");
+                if (statement.GrossAmount < 0 || statement.DeductionsAmount < 0 || statement.NetAmount < 0) checks.Add("قيم كشف المقاول لا يمكن أن تكون سالبة.");
+            }
+        }
         if (amount <= 0 && !isSignedAdjustment)
             checks.Add("قيمة الحركة يجب أن تكون أكبر من صفر قبل الاعتماد أو الترحيل.");
         return checks;
@@ -443,7 +467,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
     {
         "site-movement" => $"site-movements.{operation}",
         "advance-payment" => $"advances.{operation}",
-        "supplier-supply" or "supplier-payment" => $"suppliers.{operation}",
+        "supplier-supply" or "supplier-payment" or "contractor-statement" => $"suppliers.{operation}",
         "excavation" => $"excavation.{operation}",
         "concrete" => $"concrete.{operation}",
         "steel" => $"steel.{operation}",
@@ -474,6 +498,8 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
             .FirstOrDefaultAsync(cancellationToken),
         "supplier-payment" => db.SupplierPayments.Where(item => item.Id == id)
             .Select(item => new WorkflowRecord(item.ProjectId, item.CreatedByUserId, item.Status, item.Amount)).FirstOrDefaultAsync(cancellationToken),
+        "contractor-statement" => db.ContractorStatements.Where(item => item.Id == id)
+            .Select(item => new WorkflowRecord(item.ProjectId, item.CreatedByUserId, item.Status, item.NetAmount)).FirstOrDefaultAsync(cancellationToken),
         _ => Task.FromResult<WorkflowRecord?>(null)
     };
 
@@ -505,6 +531,9 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         "supplier-payment" => db.SupplierPayments.Where(item => item.Id == id && item.Status == current.Status
             && item.ProjectId == current.ProjectId && item.Amount == current.Amount && item.CreatedByUserId == current.OwnerUserId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, status), cancellationToken),
+        "contractor-statement" => db.ContractorStatements.Where(item => item.Id == id && item.Status == current.Status
+            && item.ProjectId == current.ProjectId && item.NetAmount == current.Amount && item.CreatedByUserId == current.OwnerUserId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, status), cancellationToken),
         _ => throw new InvalidOperationException("Unsupported workflow entity.")
     };
 
@@ -516,6 +545,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         ApproveFinancially => type == "supplier-supply" && current == TechnicallyAccepted,
         "رفض" => current == "للمراجعة" || (type == "supplier-supply" && current == TechnicallyAccepted),
         "ترحيل" => current == "معتمد",
+        "إلغاء" => type == "contractor-statement" && current is "مسودة" or "للمراجعة" or "معتمد" or "مرحّل",
         _ => false
     };
 
@@ -526,6 +556,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         "اعتماد" or ApproveFinancially => "معتمد",
         "رفض" => "مرفوض",
         "ترحيل" => "مرحّل",
+        "إلغاء" => "ملغى",
         _ => throw new InvalidOperationException("Unsupported workflow action.")
     };
 

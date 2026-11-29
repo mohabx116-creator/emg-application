@@ -63,7 +63,7 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
             .Select(item => new ProjectSupplierSupplyRow(item.Id, item.SupplyDate, item.Supplier.Name, item.SupplyType, item.ItemName, item.Unit, item.Quantity, item.UnitPrice, item.TotalAmount, item.InvoiceNumber ?? string.Empty)).ToListAsync(cancellationToken);
         var payments = await db.SupplierPayments.AsNoTracking().Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل")).OrderBy(item => item.Id)
             .Select(item => new ProjectSupplierPaymentRow(item.Id, item.PaymentDate, item.Supplier.Name, item.Amount, item.PaymentMethod, item.Reference ?? string.Empty, item.PaymentSource)).ToListAsync(cancellationToken);
-        var contractorPayments = await db.ContractorPayments.AsNoTracking().Where(item => item.ProjectId == projectId).OrderBy(item => item.Id)
+        var contractorPayments = await db.ContractorPayments.AsNoTracking().Where(item => item.ProjectId == projectId && item.Status != "ملغى").OrderBy(item => item.Id)
             .Select(item => new ProjectContractorPaymentRow(item.Id, item.PaymentDate, item.Contractor.Name, item.Amount, item.Currency, item.PaymentMethod, item.PaymentSource, item.Reference ?? string.Empty)).ToListAsync(cancellationToken);
         var siteSettlements = await db.SiteMovementSettlements.AsNoTracking()
             .Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل"))

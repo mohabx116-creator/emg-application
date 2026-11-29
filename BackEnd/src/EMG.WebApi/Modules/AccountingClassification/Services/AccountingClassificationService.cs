@@ -65,8 +65,8 @@ public sealed class AccountingClassificationService(EmgDbContext db) : IAccounti
             .Select(item => new RawLine("site-receipt",item.Id,item.TotalAmount,item.Status,item.Reference,null,item.Description,item.MovementDate,item.PaidTo)).ToListAsync(cancellationToken);
         var directSupplier = await db.SupplierPayments.Where(p => p.ProjectId == projectId && p.PaymentSource == "مالك مباشر")
             .Select(p => new RawLine("owner-supplier-payment",p.Id,p.Amount,p.Status,p.Notes,null,p.Notes,p.PaymentDate,p.Supplier.Name)).ToListAsync(cancellationToken);
-        var directContractor = await db.ContractorPayments.Where(p => p.ProjectId == projectId && p.Currency == "EGP" && p.PaymentSource == "مالك مباشر")
-            .Select(p => new RawLine("owner-contractor-payment",p.Id,p.Amount,"مرحّل",p.Reference,null,p.Reference,p.PaymentDate,p.Contractor.Name)).ToListAsync(cancellationToken);
+        var directContractor = await db.ContractorPayments.Where(p => p.ProjectId == projectId && p.Currency == "EGP" && p.Status != "ملغى" && p.PaymentSource == "مالك مباشر")
+            .Select(p => new RawLine("owner-contractor-payment",p.Id,p.Amount,p.Status,p.Reference,null,p.Reference,p.PaymentDate,p.Contractor.Name)).ToListAsync(cancellationToken);
         lines.AddRange(siteReceipts.Concat(directSupplier).Concat(directContractor)
             .Select(p => Resolve(p,AccountingClassificationCode.OwnerFunding,"دفعات مشروع مثبتة")));
 

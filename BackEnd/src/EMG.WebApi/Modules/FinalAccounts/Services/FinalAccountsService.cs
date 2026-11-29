@@ -24,7 +24,7 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var supplierPayments = await db.SupplierPayments.Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل"))
             .GroupBy(item => item.PaymentSource == "مالك مباشر").Select(group => new { Direct = group.Key, Amount = group.Sum(item => item.Amount) })
             .ToDictionaryAsync(row => row.Direct, row => row.Amount, cancellationToken);
-        var contractorPayments = await db.ContractorPayments.Where(item => item.ProjectId == projectId && item.Currency == "EGP")
+        var contractorPayments = await db.ContractorPayments.Where(item => item.ProjectId == projectId && item.Currency == "EGP" && item.Status != "ملغى")
             .GroupBy(item => item.PaymentSource == "مالك مباشر").Select(group => new { Direct = group.Key, Amount = group.Sum(item => item.Amount) })
             .ToDictionaryAsync(row => row.Direct, row => row.Amount, cancellationToken);
         var siteSettlements = await db.SiteMovementSettlements.AsNoTracking()
@@ -138,7 +138,7 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             office.Fee, officePaid, office.Outstanding, transfers.GetValueOrDefault("EGP")) };
         var foreignReceipts = db.AdvancePayments.Where(p => p.ProjectId == projectId && p.Currency != "EGP" && (p.Status == "معتمد" || p.Status == "مرحّل"));
         var receipts = await foreignReceipts.Select(p => new { p.Currency, p.Amount })
-            .Concat(db.ContractorPayments.Where(p => p.ProjectId == projectId && p.Currency != "EGP" && p.PaymentSource == "مالك مباشر").Select(p => new { p.Currency,p.Amount }))
+            .Concat(db.ContractorPayments.Where(p => p.ProjectId == projectId && p.Status != "ملغى" && p.Currency != "EGP" && p.PaymentSource == "مالك مباشر").Select(p => new { p.Currency,p.Amount }))
             .Concat(db.SiteMovementSettlements.Where(p => p.ProjectId == projectId && p.Currency != "EGP" && p.PaymentSource == "مالك مباشر" && (p.Status == "معتمد" || p.Status == "مرحّل")).Select(p => new { p.Currency, p.Amount }))
             .ToListAsync(cancellationToken);
         var site = await db.SiteMovements.Where(p => p.ProjectId == projectId && p.Currency != "EGP" && (p.Status == "معتمد" || p.Status == "مرحّل"))

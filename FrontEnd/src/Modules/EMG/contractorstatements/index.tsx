@@ -55,6 +55,7 @@ import {
   createEmgContractorDraft,
   createEmgContractorPayment,
   downloadEmgContractorDraft,
+  executeEmgWorkflow,
   getEmgContractItems,
   getEmgContractorContracts,
   getEmgContractorStatements,
@@ -92,6 +93,8 @@ function createEmptyDraftLine(): DraftLineInput {
     sourceReference: ''
   };
 }
+
+const isFinanciallyEffectiveStatement = (status: string) => status === 'معتمد' || status === 'مرحّل';
 
 import HistoricalAccountDetails from '../HistoricalAccountDetails';
 
@@ -153,6 +156,7 @@ export default function ContractorStatements() {
   const [paymentProjectId, setPaymentProjectId] = useState<number | ''>('');
   const [paymentStatementId, setPaymentStatementId] = useState<number | ''>('');
   const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentSource, setPaymentSource] = useState<'مكتب' | 'مالك مباشر'>('مكتب');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -213,9 +217,10 @@ export default function ContractorStatements() {
         const projectNames = Array.from(
           new Set([...historical.map(b => b.projectName), ...cContracts.map((c) => c.projectName), ...cStatements.map((s) => s.projectName)].filter(Boolean))
         );
-        const totalEntitlement = historicalWorks + cStatements.filter(s => s.currency === 'EGP').reduce((sum, s) => sum + (s.grossAmount || 0), 0);
-        const totalPaid = historicalPaid + cStatements.filter(s => s.currency === 'EGP').reduce((sum, s) => sum + (s.previousPaymentsAmount || 0), 0);
-        const outstandingBalance = historicalWorks - historicalPaid + cStatements.filter(s => s.currency === 'EGP').reduce((sum, s) => sum + (s.netAmount || 0), 0);
+        const effectiveStatements = cStatements.filter(s => s.currency === 'EGP' && isFinanciallyEffectiveStatement(s.status));
+        const totalEntitlement = historicalWorks + effectiveStatements.reduce((sum, s) => sum + (s.grossAmount || 0), 0);
+        const totalPaid = historicalPaid + effectiveStatements.reduce((sum, s) => sum + (s.previousPaymentsAmount || 0), 0);
+        const outstandingBalance = historicalWorks - historicalPaid + effectiveStatements.reduce((sum, s) => sum + (s.netAmount || 0), 0);
         return {
           contractor,
           contracts: cContracts,
@@ -269,13 +274,15 @@ export default function ContractorStatements() {
   };
 
   const contractCurrency = selectedAccount?.contracts.find(c => c.id === selectedContractId)?.currency;
-  const paymentStatement = selectedAccount?.statements.find(s => s.id === paymentStatementId && s.projectId === paymentProjectId);
+  const paymentStatement = selectedAccount?.statements.find(s => s.id === paymentStatementId && s.projectId === paymentProjectId && isFinanciallyEffectiveStatement(s.status));
 
   const openPayment = () => {
-    const firstProject = selectedAccount?.statements[0]?.projectId ?? selectedAccount?.contracts[0]?.projectId ?? '';
+    const firstStatement = selectedAccount?.statements.find(s => isFinanciallyEffectiveStatement(s.status) && s.netAmount > 0);
+    const firstProject = firstStatement?.projectId ?? selectedAccount?.contracts[0]?.projectId ?? '';
     setPaymentProjectId(firstProject);
-    setPaymentStatementId(selectedAccount?.statements[0]?.id ?? '');
+    setPaymentStatementId(firstStatement?.id ?? '');
     setPaymentAmount('');
+    setPaymentSource('مكتب');
     setError('');
     setPaymentOpen(true);
   };
@@ -294,8 +301,8 @@ export default function ContractorStatements() {
         contractorStatementId: paymentStatement.id,
         amount: Number(paymentAmount),
         currency: paymentStatement.currency,
-        paymentSource: 'مالك مباشر',
-        notes: 'تخليص حساب'
+         paymentSource,
+         notes: paymentSource === 'مالك مباشر' ? 'تخليص حساب' : 'دفعة مكتب للمقاول'
       });
       setPaymentOpen(false);
       setMessage('تم تسجيل دفع فاتورة مباشرة من المالك وربطها بحساب المقاول.');
@@ -438,6 +445,17 @@ export default function ContractorStatements() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const changeStatementStatus = async (statement: EmgContractorStatement, action: string) => {
+    if (!canManage) return;
+    try {
+      await executeEmgWorkflow('contractor-statement', statement.id, action);
+      setMessage(`تم تنفيذ «${action}» على كشف المقاول #${statement.id}.`);
+      await load();
+    } catch {
+      setError('تعذر تحديث حالة كشف المقاول. تحقق من الصلاحية أو وجود دفعات تابعة.');
+    }
+  };
+
   // ======================== DETAIL VIEW ========================
   if (selectedAccount) {
     const { contractor, contracts: cContracts, statements: cStatements, totalEntitlement, totalPaid, outstandingBalance } = selectedAccount;
@@ -484,8 +502,8 @@ export default function ContractorStatements() {
             >
               إنشاء كشف جديد
             </Button>
-            <Button variant="outlined" color="success" onClick={openPayment} disabled={!canPay || cStatements.length === 0} sx={{ borderRadius: 2, fontWeight: 700 }}>
-              دفع مباشر من المالك
+           <Button variant="outlined" color="success" onClick={openPayment} disabled={!canPay || !cStatements.some(s => isFinanciallyEffectiveStatement(s.status) && s.netAmount > 0)} sx={{ borderRadius: 2, fontWeight: 700 }}>
+              تسجيل دفعة
             </Button>
           </Stack>
         </Stack>
@@ -623,15 +641,22 @@ export default function ContractorStatements() {
                               </Typography>
                               <Chip size="small" label={`عقد ${stmt.contractNumber}`} variant="outlined" sx={{ fontWeight: 700 }} />
                               <Chip size="small" label={`${stmt.lines.length} بنود`} color="primary" variant="outlined" />
+                              <Chip size="small" label={stmt.status} color={isFinanciallyEffectiveStatement(stmt.status) ? 'success' : stmt.status === 'مرفوض' || stmt.status === 'ملغى' ? 'default' : 'warning'} variant="outlined" />
                             </Stack>
                             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
                               الإجمالي: <b>{formatEmgMoney(stmt.grossAmount, stmt.currency)}</b> · مدفوع سابق: <b>{formatEmgMoney(stmt.previousPaymentsAmount, stmt.currency)}</b> · صافي:{' '}
                               <b>{formatEmgMoney(stmt.netAmount, stmt.currency)}</b>
                             </Typography>
                           </Box>
-                          <Button size="small" variant="outlined" startIcon={<IconDownload size={16} />} disabled={!canExport} onClick={() => void downloadStatement(stmt.id).catch(() => setError('تعذر تصدير الكشف.'))} sx={{ borderRadius: 2, fontWeight: 700 }}>
-                            تصدير Excel
-                          </Button>
+                          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                            {stmt.status === 'مسودة' && <Button size="small" variant="outlined" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'إرسال')} sx={{ borderRadius: 2, fontWeight: 700 }}>إرسال للمراجعة</Button>}
+                            {stmt.status === 'للمراجعة' && <Button size="small" variant="outlined" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'اعتماد')} sx={{ borderRadius: 2, fontWeight: 700 }}>اعتماد</Button>}
+                            {stmt.status === 'معتمد' && <Button size="small" variant="outlined" color="success" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'ترحيل')} sx={{ borderRadius: 2, fontWeight: 700 }}>ترحيل</Button>}
+                            {['مسودة', 'للمراجعة', 'معتمد'].includes(stmt.status) && <Button size="small" variant="text" color="error" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'إلغاء')} sx={{ borderRadius: 2, fontWeight: 700 }}>إلغاء</Button>}
+                            <Button size="small" variant="outlined" startIcon={<IconDownload size={16} />} disabled={!canExport} onClick={() => void downloadStatement(stmt.id).catch(() => setError('تعذر تصدير الكشف.'))} sx={{ borderRadius: 2, fontWeight: 700 }}>
+                              تصدير Excel
+                            </Button>
+                          </Stack>
                         </Stack>
                       </CardContent>
                     </Card>
@@ -794,7 +819,7 @@ export default function ContractorStatements() {
         </MainCard>
 
       <Dialog open={paymentOpen} onClose={() => !paymentLock.current && setPaymentOpen(false)} fullWidth maxWidth="xs" fullScreen={downSM}>
-        <DialogTitle>دفع فاتورة مباشرة من المالك</DialogTitle>
+        <DialogTitle>تسجيل دفعة مقاول</DialogTitle>
         <DialogContent dividers>
           {error && <Alert severity="error">{error}</Alert>}
           <Stack spacing={2} sx={{ pt: 1 }}>
@@ -808,11 +833,18 @@ export default function ContractorStatements() {
               <InputLabel>كشف المقاول</InputLabel>
               <Select value={paymentStatementId} label="كشف المقاول" onChange={(e) => { setPaymentStatementId(e.target.value ? Number(e.target.value) : ''); setPaymentAmount(''); }}>
                 <MenuItem value="">اختر كشف المقاول</MenuItem>
-                {statements.filter((statement) => statement.contractorId === selectedContractorId && (!paymentProjectId || statement.projectId === paymentProjectId)).map((statement) => <MenuItem key={statement.id} value={statement.id}>كشف #{statement.id} — {statement.projectName}</MenuItem>)}
+                {statements.filter((statement) => statement.contractorId === selectedContractorId && isFinanciallyEffectiveStatement(statement.status) && statement.netAmount > 0 && (!paymentProjectId || statement.projectId === paymentProjectId)).map((statement) => <MenuItem key={statement.id} value={statement.id}>كشف #{statement.id} — {statement.projectName}</MenuItem>)}
+              </Select>
+            </FormControl>
+            <FormControl fullWidth size="small">
+              <InputLabel>مصدر الدفع</InputLabel>
+              <Select value={paymentSource} label="مصدر الدفع" onChange={(e) => setPaymentSource(e.target.value as 'مكتب' | 'مالك مباشر')}>
+                <MenuItem value="مكتب">المكتب</MenuItem>
+                <MenuItem value="مالك مباشر">المالك مباشرة</MenuItem>
               </Select>
             </FormControl>
             <TextField fullWidth required size="small" type="number" label={paymentStatement ? `المبلغ (${paymentStatement.currency})` : 'المبلغ'} value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} />
-            <Alert severity="info">سيظهر الدفع كـ«تخليص حساب»، ويزيد دفعات العميل دون إضافة رصيد إلى عهدة المهندس أو المكتب.</Alert>
+            <Alert severity="info">{paymentSource === 'مالك مباشر' ? 'الدفع المباشر يزيد تمويل المشروع ولا يخصم من النقدية المكتبية.' : 'الدفع من المكتب يخصم من النقدية المكتبية ولا يزيد تمويل المالك.'}</Alert>
           </Stack>
         </DialogContent>
         <DialogActions>
