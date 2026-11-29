@@ -77,6 +77,13 @@ public sealed class AuthSecurityRegressionTests
         Assert.IsType<ForbidResult>((await controller.UpdateUser(admin.Id, new(admin.Email, "Renamed", "delegated", true), default)).Result);
         Assert.IsType<ForbidResult>(await controller.ResetPassword(admin.Id, new("Test-password-2026!"), default));
         Assert.IsType<OkObjectResult>((await controller.CreateUser(create with { Role = "delegated" }, default)).Result);
+        var roles = new RolesController(db) { ControllerContext = controller.ControllerContext };
+        Task<IActionResult> SetGrant(string scope, decimal? limit) => roles.Update(delegatedRole.Id,
+            new([], [new(permission.Id, scope, limit)]), default);
+        Assert.IsType<ForbidResult>(await SetGrant("assigned", null));
+        Assert.IsType<ForbidResult>(await SetGrant("assigned", 101m));
+        Assert.IsType<ForbidResult>(await SetGrant("all", 50m));
+        Assert.IsType<BadRequestObjectResult>(await SetGrant("assigned", -1m));
     }
 
     [Fact]
