@@ -316,6 +316,7 @@ export type EmgSiteMovement = {
   isPaid: boolean;
   paidAmount?: number;
   outstandingAmount?: number;
+  paymentState?: string;
   settlements?: EmgSiteMovementSettlement[];
   invoiceId?: number | null;
 };

@@ -212,16 +212,30 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
     private async Task<IReadOnlyList<SiteMovementSummary>> EnrichAsync(IReadOnlyList<SiteMovementSummary> rows, CancellationToken cancellationToken)
     {
         var facts = await Settlements.GetFactsAsync(rows.Select(item => item.Id).ToArray(), cancellationToken);
+        var invoiceIds = rows.Where(item => item.InvoiceId.HasValue).Select(item => item.InvoiceId!.Value).Distinct().ToArray();
+        var invoicePaid = invoiceIds.Length == 0
+            ? new Dictionary<int, decimal>()
+            : await db.SupplierPayments.Where(item => item.InvoiceId.HasValue && invoiceIds.Contains(item.InvoiceId.Value) && (item.Status == "معتمد" || item.Status == "مرحّل"))
+                .GroupBy(item => item.InvoiceId!.Value).Select(group => new { InvoiceId = group.Key, Paid = group.Sum(item => item.Amount) })
+                .ToDictionaryAsync(item => item.InvoiceId, item => decimal.Round(item.Paid, 2), cancellationToken);
         return rows.Select(row =>
         {
-            var fact = facts.GetValueOrDefault(row.Id) ?? new SiteMovementSettlementFacts(0m, []);
-            var outstanding = Math.Max(0m, decimal.Round(row.TotalAmount - fact.PaidAmount, 2));
+            var hasInvoice = row.InvoiceId is int;
+            var fact = facts.GetValueOrDefault(row.Id);
+            var paid = hasInvoice
+                ? invoicePaid.GetValueOrDefault(row.InvoiceId!.Value)
+                : fact?.PaidAmount ?? (row.IsPaid ? row.TotalAmount : 0m);
+            var outstanding = Math.Max(0m, decimal.Round(row.TotalAmount - paid, 2));
+            var paymentState = hasInvoice || fact is not null
+                ? outstanding == 0m && row.TotalAmount > 0m ? "مسدد بالكامل" : paid > 0m ? "مسدد جزئيًا" : "غير مسدد"
+                : row.IsPaid ? "مسدد بالكامل" : row.SupplierId.HasValue || row.ContractorId.HasValue ? "غير معلوم" : "غير مسدد";
             return row with
             {
-                PaidAmount = fact.PaidAmount,
+                PaidAmount = paid,
                 OutstandingAmount = outstanding,
+                PaymentState = paymentState,
                 IsPaid = row.TotalAmount > 0 && outstanding == 0m,
-                Settlements = fact.Settlements
+                Settlements = fact?.Settlements ?? []
             };
         }).ToList();
     }

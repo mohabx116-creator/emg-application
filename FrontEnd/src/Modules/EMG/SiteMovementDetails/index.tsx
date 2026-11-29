@@ -15,6 +15,10 @@ import {
   DialogTitle,
   Divider,
   Grid,
+  FormControl,
+  InputLabel,
+  MenuItem,
+  Select,
   Stack,
   TextField,
   Typography
@@ -61,7 +65,8 @@ export default function EmgSiteMovementDetails() {
   const id = Number(movementId);
   const navigate = useNavigate();
   const { user } = useAuth();
-  const canUpdate = hasAnyPermission(user, ['site-movements.edit', 'site-movements.manage', 'transactions.correct']);
+  const canUpdate = hasAnyPermission(user, ['site-movements.update', 'site-movements.manage', 'transactions.correct']);
+  const canCreateSettlement = hasAnyPermission(user, ['site-movements.create', 'site-movements.manage']);
   const canDelete = hasAnyPermission(user, ['site-movements.delete', 'site-movements.manage', 'transactions.cancel']);
   const [movement, setMovement] = useState<EmgSiteMovement | null>(null);
   const [attachments, setAttachments] = useState<EmgAttachment[]>([]);
@@ -279,7 +284,8 @@ export default function EmgSiteMovementDetails() {
   };
 
   const saveSettlement = async () => {
-    if (!movement || !canUpdate) return;
+    const settlementAllowed = Boolean(movement && !movement.invoiceId && !movement.contractorId);
+    if (!movement || (settlementEditId ? !canUpdate : !canCreateSettlement || !settlementAllowed)) return;
     const amount = Number(settlementForm.amount);
     if (!Number.isFinite(amount) || amount <= 0) {
       setMessage({ severity: 'error', text: 'يجب إدخال مبلغ تسوية موجب.' });
@@ -390,7 +396,7 @@ export default function EmgSiteMovementDetails() {
             ['الإجمالي', formatMoney(movement.totalAmount, movement.currency)],
             ['المدفوع', formatMoney(movement.paidAmount ?? settlements.reduce((sum, item) => sum + item.allocatedAmount, 0), movement.currency)],
             ['المتبقي', formatMoney(movement.outstandingAmount ?? Math.max(0, movement.totalAmount - (movement.paidAmount ?? settlements.reduce((sum, item) => sum + item.allocatedAmount, 0))), movement.currency)],
-            ['حالة الدفع', (movement.outstandingAmount ?? 0) <= 0 ? 'مسدد بالكامل' : (movement.paidAmount ?? 0) > 0 ? 'مسدد جزئيًا' : 'غير مسدد'],
+             ['حالة الدفع', movement.paymentState || ((movement.outstandingAmount ?? 0) <= 0 ? 'مسدد بالكامل' : (movement.paidAmount ?? 0) > 0 ? 'مسدد جزئيًا' : 'غير مسدد')],
             ['دُفع إلى', movement.paidTo || '—'],
             ['المرجع', movement.reference || '—']
           ].map(([label, value]) => (
@@ -412,10 +418,12 @@ export default function EmgSiteMovementDetails() {
         <Stack spacing={1.25}>
           <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', sm: 'center' }} spacing={1}>
             <Typography variant="subtitle1" fontWeight={800}>تسويات حركة الموقع</Typography>
-            {canUpdate && (movement.outstandingAmount ?? 0) > 0 && movement.status !== 'محذوف' && (
+            {canCreateSettlement && !movement.invoiceId && !movement.contractorId && (movement.outstandingAmount ?? 0) > 0 && movement.status !== 'محذوف' && (
               <Button size="small" variant="contained" onClick={() => openSettlement()} disabled={busy}>تسجيل تسوية</Button>
             )}
           </Stack>
+          {movement.invoiceId && <Alert severity="info">هذه الحركة مرتبطة بفاتورة مورد؛ استخدم دفعات المورد لتسوية الالتزام دون إنشاء تسوية عامة مكررة.</Alert>}
+          {movement.contractorId && <Alert severity="info">هذه الحركة مرتبطة بمسار المقاول؛ استخدم كشف المقاول ودفعاته. لا تُسجل تسوية عامة لهذه الحركة.</Alert>}
           {settlements.map((settlement) => (
             <Card key={settlement.id} variant="outlined">
               <CardContent sx={{ '&:last-child': { pb: 1.5 } }}>
@@ -426,6 +434,7 @@ export default function EmgSiteMovementDetails() {
                       {new Date(settlement.paymentDate).toLocaleDateString('ar-EG-u-nu-latn')} · {settlement.paymentMethod || '—'} · {settlement.reference || 'بدون مرجع'}
                     </Typography>
                     {settlement.notes && <Typography variant="body2" sx={{ mt: 0.5 }}>{settlement.notes}</Typography>}
+                    {settlement.allocatedAmount !== settlement.amount && <Typography variant="caption" color="warning.main">تسوية موزعة على أكثر من حركة؛ غيّر التوزيع صراحة أو ألغِها وأنشئ بديلًا.</Typography>}
                   </Box>
                   <Stack direction="row" spacing={1} alignSelf={{ xs: 'stretch', sm: 'center' }}>
                     {canUpdate && <Button size="small" onClick={() => openSettlement(settlement)} disabled={busy}>تصحيح</Button>}
@@ -601,7 +610,13 @@ export default function EmgSiteMovementDetails() {
           <Stack spacing={2} sx={{ pt: 1 }}>
             <TextField required type="number" inputProps={{ step: 'any', min: 0 }} label="المبلغ" value={settlementForm.amount} onChange={(event) => setSettlementForm({ ...settlementForm, amount: event.target.value })} />
             <TextField required type="date" label="تاريخ الدفع" value={settlementForm.paymentDate} onChange={(event) => setSettlementForm({ ...settlementForm, paymentDate: event.target.value })} InputLabelProps={{ shrink: true }} />
-            <TextField label="مصدر الدفع (مكتب أو مالك مباشر)" value={settlementForm.paymentSource} onChange={(event) => setSettlementForm({ ...settlementForm, paymentSource: event.target.value })} />
+            <FormControl fullWidth required>
+              <InputLabel id="site-settlement-source-label">مصدر الدفع</InputLabel>
+              <Select labelId="site-settlement-source-label" label="مصدر الدفع" value={settlementForm.paymentSource} onChange={(event) => setSettlementForm({ ...settlementForm, paymentSource: event.target.value })}>
+                <MenuItem value="مكتب">مكتب</MenuItem>
+                <MenuItem value="مالك مباشر">مالك مباشر</MenuItem>
+              </Select>
+            </FormControl>
             <TextField label="طريقة الدفع" value={settlementForm.paymentMethod} onChange={(event) => setSettlementForm({ ...settlementForm, paymentMethod: event.target.value })} />
             <TextField label="المرجع" value={settlementForm.reference} onChange={(event) => setSettlementForm({ ...settlementForm, reference: event.target.value })} />
             <TextField label="ملاحظات" multiline minRows={2} value={settlementForm.notes} onChange={(event) => setSettlementForm({ ...settlementForm, notes: event.target.value })} />

@@ -42,6 +42,8 @@ public sealed class SiteMovementSettlementTests
             settlements.CreateAsync(movement.Id, Request(1m, "مكتب", "SET-4"), null, true, CancellationToken.None));
         await Assert.ThrowsAsync<SiteMovementSettlementException>(() =>
             settlements.CreateAsync(movement.Id, Request(1m, "مكتب", "SET-1"), null, true, CancellationToken.None));
+        await Assert.ThrowsAsync<SiteMovementSettlementException>(() =>
+            settlements.CreateAsync(movement.Id, Request(0.001m, "مكتب", "SET-5"), null, true, CancellationToken.None));
     }
 
     [Fact]
@@ -85,20 +87,39 @@ public sealed class SiteMovementSettlementTests
         await db.SaveChangesAsync();
 
         var movement = await CreateMovement(db, project.Id, 5_000m, 7);
-        var settlement = await new SiteMovementSettlementsService(db).CreateAsync(movement!.Id, Request(1_000m, "مكتب", "COR-1"), 7, false, CancellationToken.None);
+        var settlement = await new SiteMovementSettlementsService(db).CreateAsync(movement!.Id, Request(3_000m, "مكتب", "COR-1"), 7, false, CancellationToken.None);
         Assert.NotNull(settlement);
 
-        using var document = JsonDocument.Parse("{\"Amount\":2000,\"Reference\":\"COR-2\"}");
+        using var document = JsonDocument.Parse("{\"Amount\":2000,\"PaymentSource\":\"مالك مباشر\",\"Reference\":\"COR-2\"}");
         var correction = await new TransactionCorrectionService(db).CorrectAsync("site-settlement", settlement!.Id,
             new TransactionCorrectionRequest(document.RootElement.EnumerateObject().ToDictionary(item => item.Name, item => item.Value.Clone()), "تصحيح"),
             7, false, false, CancellationToken.None);
         Assert.NotNull(correction);
         Assert.Equal(2_000m, await db.SiteMovementSettlementAllocations.Where(item => item.SettlementId == settlement.Id).SumAsync(item => item.Amount));
+        Assert.Equal("مالك مباشر", await db.SiteMovementSettlements.Where(item => item.Id == settlement.Id).Select(item => item.PaymentSource).SingleAsync());
+
+        using var increase = JsonDocument.Parse("{\"Amount\":3000,\"PaymentSource\":\"مكتب\",\"Reference\":\"COR-3\"}");
+        Assert.NotNull(await new TransactionCorrectionService(db).CorrectAsync("site-settlement", settlement.Id,
+            new TransactionCorrectionRequest(increase.RootElement.EnumerateObject().ToDictionary(item => item.Name, item => item.Value.Clone()), "تصحيح زيادة"),
+            7, false, false, CancellationToken.None));
+        var duplicateMovement = await CreateMovement(db, project.Id, 500m, 7);
+        await new SiteMovementSettlementsService(db).CreateAsync(duplicateMovement!.Id, Request(100m, "مكتب", "COR-DUP"), 7, false, CancellationToken.None);
+        await Assert.ThrowsAsync<TransactionValidationException>(() =>
+            new TransactionCorrectionService(db).CorrectAsync("site-settlement", settlement.Id,
+                new TransactionCorrectionRequest(JsonDocument.Parse("{\"Reference\":\"COR-DUP\"}").RootElement.EnumerateObject().ToDictionary(item => item.Name, item => item.Value.Clone()), "مرجع مكرر"),
+                7, false, false, CancellationToken.None));
+
+        await Assert.ThrowsAsync<TransactionValidationException>(() =>
+            new TransactionCorrectionService(db).CorrectAsync("site-settlement", settlement.Id,
+                new TransactionCorrectionRequest(JsonDocument.Parse("{\"Amount\":5001,\"Reference\":\"COR-4\"}").RootElement.EnumerateObject().ToDictionary(item => item.Name, item => item.Value.Clone()), "تجاوز"),
+                7, false, false, CancellationToken.None));
 
         var otherMovement = await CreateMovement(db, otherProject.Id, 500m);
         Assert.Null(await new SiteMovementSettlementsService(db).GetAsync(otherMovement!.Id, 7, false, CancellationToken.None));
         Assert.NotNull(await new TransactionCorrectionService(db).DeleteAsync("site-settlement", settlement.Id, 7, false, false, CancellationToken.None));
-        Assert.Equal(0m, await db.SiteMovementSettlementAllocations.Where(item => item.SiteMovementId == movement.Id).SumAsync(item => item.Amount));
+        Assert.Equal(0m, await db.SiteMovementSettlementAllocations.Where(item => item.SiteMovementId == movement.Id && item.Settlement.Status != "ملغى").SumAsync(item => item.Amount));
+        Assert.Equal("ملغى", await db.SiteMovementSettlements.Where(item => item.Id == settlement.Id).Select(item => item.Status).SingleAsync());
+        Assert.False(await db.SiteMovements.Where(item => item.Id == movement.Id).Select(item => item.IsPaid).SingleAsync());
     }
 
     private static SiteMovementSettlementRequest Request(decimal amount, string source, string reference) =>

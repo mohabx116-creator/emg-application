@@ -31,6 +31,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         var type = Normalize(entityType);
         if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        if (type == "site-settlement") await LockSettlementAsync(entityId, cancellationToken);
         var record = await FindAsync(type, entityId, cancellationToken);
         if (record is null || !await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken) || IsCancelled(record)) return null;
         if (!ValidateValues(type, request.Values, out var validation)) throw new TransactionValidationException(validation!);
@@ -40,6 +41,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         Apply(record, request.Values, EditableProperties[type]);
         Recalculate(record, type);
         await SynchronizeSettlementAllocationAsync(type, record, entityId, cancellationToken);
+        if (type == "site-settlement") await SynchronizeSettlementMovementFlagsAsync(entityId, cancellationToken);
         if (!await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken, originalAmount))
         {
             foreach (var (name, value) in before)
@@ -68,16 +70,32 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
         var record = await FindAsync(type, entityId, cancellationToken);
         if (record is null || !await CanAccessAsync(type, record, userId.Value, globalAccess, hasDeletePermission, permissionCode, cancellationToken) || await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken)) return null;
+        IReadOnlyList<int> affectedMovementIds = type == "site-settlement"
+            ? await db.SiteMovementSettlementAllocations.Where(item => item.SettlementId == entityId).Select(item => item.SiteMovementId).ToListAsync(cancellationToken)
+            : [];
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        await db.WorkflowActions.Where(x => x.EntityType == type && x.EntityId == entityId).ExecuteDeleteAsync(cancellationToken);
+        if (type == "site-settlement") await LockSettlementAsync(entityId, cancellationToken);
+        if (type != "site-settlement") await db.WorkflowActions.Where(x => x.EntityType == type && x.EntityId == entityId).ExecuteDeleteAsync(cancellationToken);
         await db.Attachments.Where(x => x.EntityType == type && x.EntityId == entityId).ExecuteDeleteAsync(cancellationToken);
         db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
         {
             UserId = userId, Action = "transaction.deleted", EntityType = type, EntityId = entityId,
             Details = "حذف دائم للمعاملة بعد التحقق من الملكية ونطاق المشروع والاعتماديات."
         });
-        db.Remove(record);
+        if (type == "site-settlement")
+        {
+            var settlement = (SiteMovementSettlement)record;
+            var previousStatus = settlement.Status;
+            settlement.Status = "ملغى";
+            db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = entityId, Action = "إلغاء", FromStatus = previousStatus, ToStatus = "ملغى", UserId = userId, Notes = "إلغاء تسوية مع الاحتفاظ بسجل التخصيص والتدقيق." });
+        }
+        else db.Remove(record);
         await db.SaveChangesAsync(cancellationToken);
+        if (type == "site-settlement")
+        {
+            await SynchronizeSettlementMovementFlagsAsync(affectedMovementIds, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+        }
         await transaction.CommitAsync(cancellationToken);
         return new TransactionOperationResult(type, entityId, "محذوف", "حذف", DateTime.UtcNow);
     }
@@ -198,15 +216,17 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         {
             var settlement = (SiteMovementSettlement)record;
             if (settlement.PaymentSource is not ("مكتب" or "مالك مباشر")) return "مصدر التسوية غير صحيح.";
-            var allocated = await db.SiteMovementSettlementAllocations.Where(x => x.SettlementId == id &&
-                (x.Settlement.Status == "معتمد" || x.Settlement.Status == "مرحّل")).SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
-            if (settlement.Amount < allocated) return "قيمة التسوية لا يمكن أن تقل عن التوزيع المرتبط بها.";
-            var movementIds = await db.SiteMovementSettlementAllocations.Where(x => x.SettlementId == id)
-                .Select(x => x.SiteMovementId).ToListAsync(cancellationToken);
+            if (settlement.Amount <= 0m || settlement.Amount != decimal.Round(settlement.Amount, 2, MidpointRounding.AwayFromZero)) return "مبلغ التسوية يجب أن يكون موجبًا وبحد أقصى منزلتين عشريتين.";
+            var allocations = await db.SiteMovementSettlementAllocations.Where(x => x.SettlementId == id).ToListAsync(cancellationToken);
+            if (allocations.Count == 0) return "التسوية لا تحتوي على تخصيص صالح.";
+            if (allocations.Count > 1 && settlement.Amount != allocations.Sum(item => item.Amount)) return "لا يمكن تغيير إجمالي تسوية موزعة دون إعادة توزيع صريحة.";
+            var movementIds = allocations.Select(x => x.SiteMovementId).ToList();
             var remaining = await db.SiteMovements.Where(x => movementIds.Contains(x.Id)).SumAsync(x => (decimal?)x.TotalAmount, cancellationToken) ?? 0m;
             var other = await db.SiteMovementSettlementAllocations.Where(x => movementIds.Contains(x.SiteMovementId) && x.SettlementId != id &&
                 (x.Settlement.Status == "معتمد" || x.Settlement.Status == "مرحّل")).SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
             if (settlement.Amount > remaining - other) return "قيمة التسوية تتجاوز المتبقي على حركة الموقع.";
+            var reference = settlement.Reference?.Trim();
+            if (!string.IsNullOrWhiteSpace(reference) && await db.SiteMovementSettlements.AnyAsync(x => x.Id != id && x.ProjectId == settlement.ProjectId && x.Reference == reference && x.Status != "ملغى", cancellationToken)) return "يوجد تسوية أخرى بنفس المرجع في هذا المشروع.";
         }
         return null;
     }
@@ -223,6 +243,36 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         }
         if (allocations.Count > 1 && allocations.Sum(item => item.Amount) != settlement.Amount)
             throw new TransactionValidationException(["لا يمكن تغيير إجمالي تسوية موزعة على أكثر من حركة دون إعادة توزيعها صراحة."]);
+    }
+
+    private async Task LockSettlementAsync(int settlementId, CancellationToken cancellationToken)
+    {
+        var movementIds = await db.SiteMovementSettlementAllocations.Where(item => item.SettlementId == settlementId)
+            .Select(item => item.SiteMovementId).ToListAsync(cancellationToken);
+        await LockSettlementMovementsAsync(movementIds, cancellationToken);
+    }
+
+    private async Task SynchronizeSettlementMovementFlagsAsync(int settlementId, CancellationToken cancellationToken) =>
+        await SynchronizeSettlementMovementFlagsAsync(
+            await db.SiteMovementSettlementAllocations.Where(item => item.SettlementId == settlementId).Select(item => item.SiteMovementId).ToListAsync(cancellationToken), cancellationToken);
+
+    private async Task SynchronizeSettlementMovementFlagsAsync(IReadOnlyCollection<int> movementIds, CancellationToken cancellationToken)
+    {
+        if (movementIds.Count == 0) return;
+        var movements = await db.SiteMovements.Where(item => movementIds.Contains(item.Id)).ToListAsync(cancellationToken);
+        foreach (var movement in movements)
+        {
+            var paid = await db.SiteMovementSettlementAllocations.Where(item => item.SiteMovementId == movement.Id &&
+                (item.Settlement.Status == "معتمد" || item.Settlement.Status == "مرحّل")).SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
+            movement.IsPaid = movement.TotalAmount > 0m && paid >= movement.TotalAmount;
+        }
+    }
+
+    private async Task LockSettlementMovementsAsync(IEnumerable<int> movementIds, CancellationToken cancellationToken)
+    {
+        if (!db.Database.IsNpgsql()) return;
+        foreach (var movementId in movementIds.Distinct())
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext('emg.site-settlement'), {movementId})", cancellationToken);
     }
 
     private static bool ValidateValues(string type, IReadOnlyDictionary<string, JsonElement> values, out IReadOnlyList<string>? errors)

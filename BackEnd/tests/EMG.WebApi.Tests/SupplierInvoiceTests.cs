@@ -3,6 +3,8 @@ using EMG.Api.Modules.Suppliers.Services;
 using EMG.Api.Modules.FinalAccounts.Services;
 using EMG.Api.Modules.AccountingClassification.Services;
 using EMG.Api.Modules.ConsolidatedStatements.Services;
+using EMG.Api.Modules.SiteMovements.Dtos;
+using EMG.Api.Modules.SiteMovements.Services;
 using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
 using Microsoft.Data.Sqlite;
@@ -157,6 +159,53 @@ public sealed class SupplierInvoiceTests
         Assert.Equal(20000m, refreshed!.PaidAmount);
         Assert.Equal(19223m, refreshed.OutstandingAmount);
         Assert.Equal(invoice.Id, await db.SupplierPayments.Where(item => item.Reference == "FOLLOW-UP-1").Select(item => item.InvoiceId).SingleAsync());
+    }
+
+    [Fact]
+    public async Task LinkedInvoiceUsesSupplierPaymentsAndRejectsCompetingGeneralSettlement()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var project = new Project { Name = "Competing settlement QA", Code = "COMPETING-SETTLEMENT-QA" };
+        var supplier = new Supplier { Name = "Competing settlement supplier" };
+        db.AddRange(project, supplier);
+        await db.SaveChangesAsync();
+
+        var invoice = await new SupplierInvoiceService(db, TestEnvironment()).CreateAsync(new CreateSupplierInvoiceRequest(
+            supplier.Id, project.Id, null, null, [new SupplierInvoiceLineRequest("خامات", "مقطوعية", 1m, 10_000m, null)], 0, "آجل", null, null), 7, true, CancellationToken.None);
+        Assert.NotNull(invoice);
+        var supplyId = invoice!.Lines.Single().SupplyId;
+        Assert.NotNull(await new SuppliersService(db).AddPaymentAsync(supplier.Id,
+            new CreateSupplierPaymentRequest(project.Id, supplyId, 3_000m, null, "تحويل", "SUP-3000", null, "مكتب"), 7, true, CancellationToken.None));
+
+        var movement = await new SiteMovementsService(db).GetByIdAsync(invoice.SiteMovementId!.Value, 7, true, CancellationToken.None);
+        Assert.NotNull(movement);
+        Assert.Equal(3_000m, movement!.PaidAmount);
+        Assert.Equal(7_000m, movement.OutstandingAmount);
+        Assert.Equal("مسدد جزئيًا", movement.PaymentState);
+
+        await Assert.ThrowsAsync<SiteMovementSettlementException>(() => new SiteMovementSettlementsService(db).CreateAsync(
+            invoice.SiteMovementId.Value, new SiteMovementSettlementRequest(1_000m, DateTime.UtcNow.Date, "تحويل", "مكتب", "GENERAL-1", "ممنوع", "EGP"), 7, true, CancellationToken.None));
+        Assert.Equal(0, await db.SiteMovementSettlementAllocations.CountAsync());
+        Assert.Equal(1, await db.SupplierPayments.CountAsync(item => item.InvoiceId == invoice.Id));
+
+        var settledMovement = new SiteMovement
+        {
+            ProjectId = project.Id, SupplierId = supplier.Id, Description = "Movement already settled",
+            MovementType = "مصروفات", TotalAmount = 5_000m, Status = "مرحّل"
+        };
+        db.SiteMovements.Add(settledMovement);
+        await db.SaveChangesAsync();
+        await new SiteMovementSettlementsService(db).CreateAsync(settledMovement.Id,
+            new SiteMovementSettlementRequest(1_000m, DateTime.UtcNow.Date, "تحويل", "مكتب", "GENERAL-2", "ممنوع", "EGP"),
+            7, true, CancellationToken.None);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new SupplierInvoiceService(db, TestEnvironment()).CreateAsync(
+            new CreateSupplierInvoiceRequest(supplier.Id, project.Id, settledMovement.Id, null,
+                [new SupplierInvoiceLineRequest("خامات", "مقطوعية", 1m, 5_000m, null)], 0, "آجل", null, null),
+            7, true, CancellationToken.None));
+        Assert.Equal(1, await db.SupplierInvoices.CountAsync(item => item.ProjectId == project.Id));
     }
 
     [Fact]

@@ -29,6 +29,9 @@ public sealed class SupplierInvoiceService(EmgDbContext db, IWebHostEnvironment 
         if (request.SiteMovementId is int linkedId)
         {
             var target = await db.SiteMovements.SingleAsync(m => m.Id == linkedId, cancellationToken);
+            if (await db.SiteMovementSettlementAllocations.AnyAsync(item => item.SiteMovementId == linkedId &&
+                    (item.Settlement.Status == "معتمد" || item.Settlement.Status == "مرحّل"), cancellationToken))
+                throw new InvalidOperationException("حركة الموقع عليها تسوية عامة؛ ألغِ التسوية أولاً أو استخدم مسار المورد فقط.");
             if (target.Currency != "EGP" || target.MovementType == "وارد" || target.SupplierId.HasValue && target.SupplierId != supplier.Id ||
                 target.TotalAmount != total || target.Status is not ("مرحّل" or "معتمد") ||
                 await EMG.Api.Modules.Projects.Services.HistoricalWorkReader.IsLinkedAsync(db, "site-movement", linkedId, cancellationToken))

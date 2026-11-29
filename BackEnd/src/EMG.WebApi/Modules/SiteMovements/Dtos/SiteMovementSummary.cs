@@ -34,5 +34,6 @@ public partial record SiteMovementSummary
 {
     public decimal PaidAmount { get; init; }
     public decimal OutstandingAmount { get; init; }
+    public string PaymentState { get; init; } = "غير معلوم";
     public IReadOnlyList<SiteMovementSettlementSummary> Settlements { get; init; } = [];
 }

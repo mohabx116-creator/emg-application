@@ -82,13 +82,20 @@ public sealed class SiteMovementSettlementsService(EmgDbContext db) : ISiteMovem
             throw new SiteMovementSettlementException("لا يمكن تسوية حركة غير معتمدة أو غير مرحّلة.");
 
         var movementIds = movements.Select(item => item.Id).ToArray();
+        if (await db.SupplierInvoices.AnyAsync(item => item.SiteMovementId.HasValue && movementIds.Contains(item.SiteMovementId.Value), cancellationToken))
+            throw new SiteMovementSettlementException("هذه الحركة مرتبطة بفاتورة مورد؛ استخدم دفعات المورد ولا تسجل تسوية عامة.");
+        if (movements.Any(item => item.ContractorId.HasValue) || await db.ContractorStatementLines.AnyAsync(item => movementIds.Contains(item.SourceEntityId) && item.SourceEntityType == "site-movement", cancellationToken))
+            throw new SiteMovementSettlementException("هذه الحركة مرتبطة بمسار المقاول؛ استخدم كشف المقاول ودفعاته.");
+        var normalizedAmount = decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero);
+        if (request.Amount != normalizedAmount || normalizedAmount <= 0m)
+            throw new SiteMovementSettlementException("مبلغ التسوية يجب أن يكون موجبًا وبحد أقصى منزلتين عشريتين.");
         var paid = await db.SiteMovementSettlementAllocations
             .Where(item => movementIds.Contains(item.SiteMovementId) && ValidStatuses.Contains(item.Settlement.Status))
             .GroupBy(item => item.SiteMovementId)
             .Select(group => new { Id = group.Key, Amount = group.Sum(item => item.Amount) })
             .ToDictionaryAsync(item => item.Id, item => item.Amount, cancellationToken);
         var available = movements.Sum(item => item.TotalAmount - paid.GetValueOrDefault(item.Id));
-        if (request.Amount > available) throw new SiteMovementSettlementException("قيمة التسوية تتجاوز المتبقي على الحركة.");
+        if (normalizedAmount > available) throw new SiteMovementSettlementException("قيمة التسوية تتجاوز المتبقي على الحركة.");
 
         var reference = NormalizeOptional(request.Reference);
         if (reference is not null && await db.SiteMovementSettlements.AnyAsync(item =>
@@ -99,7 +106,7 @@ public sealed class SiteMovementSettlementsService(EmgDbContext db) : ISiteMovem
         {
             ProjectId = projectId,
             Currency = currency,
-            Amount = decimal.Round(request.Amount, 2),
+            Amount = normalizedAmount,
             PaymentDate = NormalizeDate(request.PaymentDate),
             PaymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod) ? "نقدي" : request.PaymentMethod.Trim(),
             PaymentSource = request.PaymentSource,
