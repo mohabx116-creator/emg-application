@@ -661,6 +661,7 @@ export default function HeaderSection() {
                 <Box sx={{ direction: 'ltr', textAlign: { xs: 'center', sm: 'left' } }}>
                   <Typography
                     variant="h1"
+                    component="h1"
                     sx={{
                       fontSize: { xs: '3rem', sm: '3.6rem', lg: '4.1rem' },
                       lineHeight: 0.95,
@@ -675,7 +676,7 @@ export default function HeaderSection() {
                       animation: `${shimmerText} 7s ease-in-out infinite`
                     }}
                   >
-                    EMG
+                    EMG &amp; JUZOR
                   </Typography>
                   <Typography
                     sx={{

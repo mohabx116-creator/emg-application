@@ -12,6 +12,7 @@ import HeaderSection from './HeaderSection';
 import Customization from 'layout/Customization';
 import AppBar from 'ui-component/extended/AppBar';
 import useConfig from 'hooks/useConfig';
+import HomepageSeo from 'seo/HomepageSeo';
 
 const prefetchRoutes = () => {
   import('views/pages/authentication/authentication2/Login2');
@@ -27,7 +28,7 @@ export default function Landing() {
   const isAr = i18n === 'ar';
 
   useEffect(() => {
-    document.title = 'EMG & JUZOR APPLICATION';
+    document.title = 'EMG & JUZOR ERP | نظام إدارة شركات المقاولات';
     prefetchRoutes();
   }, []);
 
@@ -46,6 +47,7 @@ export default function Landing() {
         })
       }}
     >
+      <HomepageSeo />
       <AppBar />
 
       <Box sx={{ flexGrow: 1, display: 'flex', alignItems: 'center' }}>

@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /profile-images/
+
+Sitemap: https://emg-juzor.online/sitemap.xml

@@ -2,11 +2,17 @@ emg-juzor.online {
     encode gzip
 
     @api path /api /api/*
+    @profile-images path /profile-images /profile-images/*
+    @private path /login /register /forgot-password /reset-password /check-mail /code-verification /account/* /emg /emg/*
+
+    header @api X-Robots-Tag "noindex, nofollow, noarchive"
+    header @profile-images X-Robots-Tag "noindex, nofollow, noarchive"
+    header @private X-Robots-Tag "noindex, nofollow, noarchive"
+
     handle @api {
         reverse_proxy 127.0.0.1:5121
     }
 
-    @profile-images path /profile-images /profile-images/*
     handle @profile-images {
         reverse_proxy 127.0.0.1:5121
     }

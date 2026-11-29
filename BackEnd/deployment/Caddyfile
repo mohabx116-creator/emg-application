@@ -1,6 +1,10 @@
 {$EMG_DOMAIN} {
     encode gzip
 
+    @api path /api /api/*
+    @profile-images path /profile-images /profile-images/*
+    @private path /login /register /forgot-password /reset-password /check-mail /code-verification /account/* /emg /emg/*
+
     header {
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
         X-Content-Type-Options "nosniff"
@@ -9,7 +13,10 @@
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
     }
 
-    @api path /api/*
+    header @api X-Robots-Tag "noindex, nofollow, noarchive"
+    header @profile-images X-Robots-Tag "noindex, nofollow, noarchive"
+    header @private X-Robots-Tag "noindex, nofollow, noarchive"
+
     reverse_proxy @api api:8080
     reverse_proxy frontend:80
 }
