@@ -103,6 +103,10 @@ function computeLineTotal(line: InvoiceLine): number {
   return Number.isFinite(direct) && direct > 0 ? direct : 0;
 }
 
+function paymentStateLabel(movement: EmgSiteMovement): string {
+  return movement.paymentState || (movement.isPaid ? 'مسدد بالكامل' : 'غير مسدد');
+}
+
 export default function EmgSiteMovements() {
   const { projectId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -616,7 +620,7 @@ export default function EmgSiteMovements() {
                         <Stack direction="row" justifyContent="space-between" alignItems="center">
                           <Typography variant="caption" color="text.secondary">
                             {new Date(movement.movementDate).toLocaleDateString('ar-EG-u-nu-latn')} · {movement.supplierName || 'بدون مورد'} ·{' '}
-                            {movement.isPaid ? movement.paymentMethod || 'نقدي' : 'آجل'}
+                            {paymentStateLabel(movement)}
                           </Typography>
                           <WorkStatusChip status={movement.status} />
                         </Stack>
@@ -710,7 +714,7 @@ export default function EmgSiteMovements() {
                       <TableCell>
                         <Typography variant="body2">{movement.supplierName || 'بدون مورد'}</Typography>
                         <Typography variant="caption" color="text.secondary">
-                          {movement.isPaid ? `مدفوع · ${movement.paymentMethod || 'نقدي'}` : 'آجل'}
+                          {paymentStateLabel(movement)}
                         </Typography>
                       </TableCell>
                       <TableCell align="right" sx={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
@@ -780,7 +784,7 @@ export default function EmgSiteMovements() {
               <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
                 <WorkStatusChip status={drawerMovement.status} />
                 <Chip size="small" variant="outlined" label={drawerMovement.movementType} />
-                <Chip size="small" variant="outlined" label={drawerMovement.isPaid ? drawerMovement.paymentMethod || 'نقدي' : 'آجل'} />
+                <Chip size="small" variant="outlined" label={paymentStateLabel(drawerMovement)} />
               </Stack>
             </Box>
 

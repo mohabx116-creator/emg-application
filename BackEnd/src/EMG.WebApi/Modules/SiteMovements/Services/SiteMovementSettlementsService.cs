@@ -94,6 +94,8 @@ public sealed class SiteMovementSettlementsService(EmgDbContext db) : ISiteMovem
             .GroupBy(item => item.SiteMovementId)
             .Select(group => new { Id = group.Key, Amount = group.Sum(item => item.Amount) })
             .ToDictionaryAsync(item => item.Id, item => item.Amount, cancellationToken);
+        if (movements.Any(item => item.IsPaid && !paid.ContainsKey(item.Id)))
+            throw new SiteMovementSettlementException("هذه الحركة مسددة بالفعل وفق السجل التاريخي ولا يمكن تسجيل تسوية إضافية دون إثبات تسوية منظمة.");
         var available = movements.Sum(item => item.TotalAmount - paid.GetValueOrDefault(item.Id));
         if (normalizedAmount > available) throw new SiteMovementSettlementException("قيمة التسوية تتجاوز المتبقي على الحركة.");
 

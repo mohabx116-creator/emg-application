@@ -59,6 +59,11 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             Details = "تم تصحيح المعاملة مباشرة وفق صلاحية المنشئ أو الصلاحية الممنوحة."
         });
         await db.SaveChangesAsync(cancellationToken);
+        if (type == "site-settlement")
+        {
+            await SynchronizeSettlementMovementFlagsAsync(entityId, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+        }
         await transaction.CommitAsync(cancellationToken);
         return new TransactionOperationResult(type, entityId, StatusOf(record), "تصحيح", DateTime.UtcNow);
     }
