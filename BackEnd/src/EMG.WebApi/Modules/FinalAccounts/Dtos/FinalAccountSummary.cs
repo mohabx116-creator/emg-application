@@ -35,6 +35,8 @@ public sealed record FinalAccountSummary(
     public decimal TotalWorks { get; init; }
     public decimal? TotalPayments { get; init; }
     public decimal? CashBalance { get; init; }
+    public decimal? ClientBalance => CashBalance;
+    public decimal? RecognizedOwnerFunding => TotalPayments;
     public string CashBalanceStatus { get; init; } = "متزن";
     public bool HasUnresolvedImportRecords { get; init; }
     public IReadOnlyDictionary<string, decimal> OutgoingByCategory { get; init; } = new Dictionary<string, decimal>();
