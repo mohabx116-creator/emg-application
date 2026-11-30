@@ -24,13 +24,13 @@ internal static class CustodyPositionReader
         var paid = await site.Concat(suppliers).Concat(contractors).Concat(officeFees).GroupBy(p => p.Currency)
             .Select(g => new { Currency = g.Key, Amount = g.Sum(p => p.Amount) }).ToDictionaryAsync(p => p.Currency, p => p.Amount, ct);
         var engineerPaid = await db.SiteMovementSettlements.Where(p => p.ProjectId == projectId && p.PaymentSource == "مهندس" &&
-            (p.Status == "معتمد" || p.Status == "مرحّل")).GroupBy(p => p.Currency).Select(g => new { Currency = g.Key, Amount = g.Sum(p => p.Amount) })
+            (p.Status == "معتمد" || p.Status == "مرحّل")).GroupBy(p => p.Currency).Select(g => new { Currency = g.Key, Amount = g.Sum(p => p.Amount - p.FinancedAmount), PersonallyFinanced = g.Sum(p => p.FinancedAmount) })
             .Concat(db.ContractorPayments.Where(p => p.ProjectId == projectId && p.PaymentSource == "مهندس" &&
-                (p.Status == "معتمد" || p.Status == "مرحّل")).GroupBy(p => p.Currency).Select(g => new { g.Key, Amount = g.Sum(p => p.Amount) }).Select(x => new { Currency = x.Key, x.Amount }))
+                (p.Status == "معتمد" || p.Status == "مرحّل")).GroupBy(p => p.Currency).Select(g => new { g.Key, Amount = g.Sum(p => p.Amount - p.FinancedAmount), PersonallyFinanced = g.Sum(p => p.FinancedAmount) }).Select(x => new { Currency = x.Key, x.Amount, x.PersonallyFinanced }))
             .Concat(db.SupplierPayments.Where(p => p.ProjectId == projectId && p.PaymentSource == "مهندس" &&
-                (p.Status == "معتمد" || p.Status == "مرحّل")).GroupBy(p => 1).Select(g => new { Currency = "EGP", Amount = g.Sum(p => p.Amount) }))
-            .GroupBy(p => p.Currency).Select(g => new { Currency = g.Key, Amount = g.Sum(p => p.Amount) })
-            .ToDictionaryAsync(p => p.Currency, p => p.Amount, ct);
+                (p.Status == "معتمد" || p.Status == "مرحّل")).GroupBy(p => 1).Select(g => new { Currency = "EGP", Amount = g.Sum(p => p.Amount - p.FinancedAmount), PersonallyFinanced = g.Sum(p => p.FinancedAmount) }))
+            .GroupBy(p => p.Currency).Select(g => new { Currency = g.Key, Amount = g.Sum(p => p.Amount), PersonallyFinanced = g.Sum(p => p.PersonallyFinanced) })
+            .ToDictionaryAsync(p => p.Currency, p => (p.Amount, p.PersonallyFinanced), ct);
         var transfers = await db.CustodyTransfers.AsNoTracking().Where(t => t.ProjectId == projectId &&
             (t.Status == "معتمد" || t.Status == "مرحّل"))
             .GroupBy(t => t.Currency).Select(g => new { Currency = g.Key,
@@ -44,7 +44,7 @@ internal static class CustodyPositionReader
             result.Add(new ConfirmedCashMovements(currency, rows.Where(r => r.ReceivingCustody == "office").Sum(r => r.Amount),
                 rows.Where(r => r.ReceivingCustody == "engineer").Sum(r => r.Amount),
                 rows.Where(r => r.ReceivingCustody == null).Sum(r => r.Amount), paid.GetValueOrDefault(currency),
-                transfers.GetValueOrDefault(currency), engineerPaid.GetValueOrDefault(currency),
+                transfers.GetValueOrDefault(currency), engineerPaid.GetValueOrDefault(currency).Amount, engineerPaid.GetValueOrDefault(currency).PersonallyFinanced,
                 await EMG.Api.Modules.Advances.Services.CustodyTransferReader.EngineerPositionsAsync(db, projectId, currency, ct)));
         }
         return result;

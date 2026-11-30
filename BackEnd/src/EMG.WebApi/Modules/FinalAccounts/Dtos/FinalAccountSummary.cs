@@ -65,9 +65,12 @@ public sealed record CurrencyFinancialSummary(string Currency, decimal Works, de
 public sealed record ConfirmedCashMovements(string Currency, decimal OfficeReceipts,
     decimal EngineerReceipts, decimal UnattributedReceipts, decimal RecordedExternalPayments, decimal NetTransfersIntoOffice,
     decimal EngineerPayments = 0,
+    decimal PersonallyFinancedExpenditure = 0,
     IReadOnlyDictionary<int, decimal>? EngineerCustodyPositions = null)
 {
     public decimal ConfirmedOfficePosition => OfficeReceipts + NetTransfersIntoOffice - RecordedExternalPayments;
     public decimal ConfirmedEngineerPosition => EngineerReceipts - EngineerPayments - NetTransfersIntoOffice;
     public decimal AttributedReceiptsLessExternalPayments => OfficeReceipts + EngineerReceipts - RecordedExternalPayments - EngineerPayments;
+    public decimal OutstandingEngineerReimbursement => PersonallyFinancedExpenditure;
+    public decimal SignedFinancingPosition => AttributedReceiptsLessExternalPayments - PersonallyFinancedExpenditure;
 }
