@@ -5,6 +5,7 @@ const { execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 
 const { target, project, cookies, expected } = JSON.parse(readFileSync(0, 'utf8'));
+const csrf = cookies.find((cookie) => cookie.name === 'emg_csrf')?.value;
 const output = process.env.EMG_QA_ARTIFACTS || join(process.cwd(), 'qa-artifacts');
 mkdirSync(output, { recursive: true });
 
@@ -32,7 +33,7 @@ async function main() {
 
       const request = async (currency, body = {}) => page.evaluate(async ({ currency, body }) => {
         const response = await fetch('/api/reports/builder/preview', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
           body: JSON.stringify({ projectIds: [body.project], detailLevel: 'both', snapshot: 'current',
             groupBy: ['currency'], columns: ['project', 'currency', 'currentAmount'], includeUnresolved: true,
             ...(currency === undefined ? {} : { currency }) })
@@ -56,7 +57,7 @@ async function main() {
 
         const workbook = await page.evaluate(async ({ currency, project }) => {
           const response = await fetch('/api/reports/builder/export.xlsx', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
             body: JSON.stringify({ presentation: 'custom', query: { projectIds: [project], currency,
               detailLevel: 'both', snapshot: 'current', groupBy: ['currency'],
               columns: ['project', 'currency', 'currentAmount'], includeUnresolved: true } })
