@@ -8,8 +8,14 @@ internal static class CustodyAssignmentGuard
     internal static async Task LockProjectAsync(EmgDbContext db, int projectId, CancellationToken ct)
     {
         if (db.Database.IsNpgsql())
+        {
             await db.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT pg_advisory_xact_lock(hashtext('emg.custody'), {projectId})", ct);
+            // An advisory lock orders writers but cannot refresh a serializable snapshot.
+            // A shared row version makes stale writers abort before checking custody.
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE projects SET \"Name\" = \"Name\" WHERE \"Id\" = {projectId}", ct);
+        }
     }
 
     internal static async Task<bool> HasOpenPositionAsync(EmgDbContext db, int projectId, int custodianId, CancellationToken ct)

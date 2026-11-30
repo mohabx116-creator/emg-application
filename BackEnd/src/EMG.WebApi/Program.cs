@@ -176,6 +176,16 @@ app.Use(async (context, next) =>
 });
 app.UseAuthentication();
 app.UseMiddleware<CsrfProtectionMiddleware>();
+app.Use(async (context, next) =>
+{
+    try { await next(); }
+    catch (Exception ex) when (!context.Response.HasStarted &&
+        ex.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" or "40P01" })
+    {
+        context.Response.StatusCode = StatusCodes.Status409Conflict;
+        await context.Response.WriteAsJsonAsync(new { message = "حدث تعارض متزامن. حدّث الرصيد وأعد المحاولة." });
+    }
+});
 app.UseMiddleware<MustChangePasswordMiddleware>();
 app.UseAuthorization();
 

@@ -43,6 +43,23 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         var before = Capture(record, EditableProperties[type]);
         var originalAmount = FinancialAmount(record);
         Apply(record, request.Values, EditableProperties[type]);
+        var custodyPayment = record switch
+        {
+            SupplierPayment p => (p.ProjectId, p.PayingCustodianId, "EGP", p.PaymentSource),
+            ContractorPayment p => ((int?)p.ProjectId, p.PayingCustodianId, p.Currency, p.PaymentSource),
+            SiteMovementSettlement p => ((int?)p.ProjectId, p.PayingCustodianId, p.Currency, p.PaymentSource),
+            _ => (null, null, "", "")
+        };
+        var (project, custodian, currency, source) = custodyPayment;
+        if ((source == "مهندس") != custodian.HasValue)
+            throw new TransactionValidationException(["يجب الحفاظ على هوية العهدة الدافعة عند التصحيح."]);
+        if (project is int custodyProject && custodian is int engineer)
+        {
+            await Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, custodyProject, cancellationToken);
+            var increase = FinancialAmount(record) - originalAmount;
+            if (increase > 0 && increase > await Advances.Services.CustodyTransferReader.PositionAsync(db, custodyProject, currency, engineer, cancellationToken))
+                throw new TransactionValidationException(["رصيد العهدة لا يغطي زيادة الدفعة."]);
+        }
         Recalculate(record, type);
         await SynchronizeSettlementAllocationAsync(type, record, entityId, cancellationToken);
         if (type == "site-settlement") await SynchronizeSettlementMovementFlagsAsync(entityId, cancellationToken);
@@ -247,7 +264,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             var payment = (ContractorPayment)record;
             if (payment.Status == "ملغى") return "لا يمكن تصحيح دفعة ملغاة.";
             if (payment.Amount <= 0m || payment.Amount != decimal.Round(payment.Amount, 2, MidpointRounding.AwayFromZero)) return "مبلغ دفعة المقاول يجب أن يكون موجباً وبحد أقصى منزلتين عشريتين.";
-            if (payment.PaymentSource is not ("مكتب" or "مالك مباشر")) return "مصدر دفعة المقاول غير صحيح.";
+            if (payment.PaymentSource is not ("مكتب" or "مالك مباشر" or "مهندس")) return "مصدر دفعة المقاول غير صحيح.";
             if (payment.PaymentSource == "مالك مباشر" && payment.ContractorStatementId is null) return "الدفع المباشر من المالك يجب أن يرتبط بكشف مقاول مثبت.";
             if (payment.ContractorStatementId is int statementId)
             {
@@ -262,7 +279,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         if (type == "site-settlement")
         {
             var settlement = (SiteMovementSettlement)record;
-            if (settlement.PaymentSource is not ("مكتب" or "مالك مباشر")) return "مصدر التسوية غير صحيح.";
+            if (settlement.PaymentSource is not ("مكتب" or "مالك مباشر" or "مهندس")) return "مصدر التسوية غير صحيح.";
             if (settlement.Amount <= 0m || settlement.Amount != decimal.Round(settlement.Amount, 2, MidpointRounding.AwayFromZero)) return "مبلغ التسوية يجب أن يكون موجبًا وبحد أقصى منزلتين عشريتين.";
             var allocations = await db.SiteMovementSettlementAllocations.Where(x => x.SettlementId == id).ToListAsync(cancellationToken);
             if (allocations.Count == 0) return "التسوية لا تحتوي على تخصيص صالح.";

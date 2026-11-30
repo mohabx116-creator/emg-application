@@ -204,6 +204,206 @@ def verify(api, container, database, browser):
     fee_check(0)
 
 
+    project = post("/projects", name="Engineer custody oracle", code="ORACLE-B", officeSharePercentage=5)["id"]
+    post(f"/users/{engineer}/projects/{project}")
+    with session.open(request.Request(api + f"/users/{engineer}/projects/{project}/custodian", b"true",
+                      {"Content-Type": "application/json", "X-CSRF-TOKEN": csrf}, method="PUT")): pass
+
+    def get(path):
+        with session.open(api + path, timeout=20) as response:
+            return json.load(response, parse_float=Decimal)
+
+    def balances(works, funding, office, held):
+        account = get(f"/final-accounts/projects/{project}")
+        cash, = account["confirmedCashMovements"]
+        actual = (account["totalWorks"], account["recognizedOwnerFunding"], account["clientBalance"],
+                  account["officeCashBalance"], cash["confirmedEngineerPosition"], cash["engineerCustodyPositions"][str(engineer)],
+                  account["totalConfirmedProjectCash"], account["officeShareAmount"])
+        expected = (works, funding, funding-works, office, held, held, office+held, Decimal(".05")*works)
+        assert actual == expected, (actual, expected)
+        print("Oracle B", actual)
+
+    def transfer(sender, recipient, amount, reference):
+        row = post(f"/projects/{project}/custody/transfers", fromCustodianId=sender, toCustodianId=recipient,
+                   amount=amount, currency="EGP", transferDate="2026-11-30", reference=reference)
+        reviewer_post(f"/workflow/custody-transfer/{row['id']}/اعتماد")
+
+    receipt(80000, "B-office")
+    post("/advances", projectId=project, receivingCustody="engineer", receivingCustodianId=engineer,
+         amount=20000, currency="EGP", reference="B-engineer")
+    transfer(None, engineer, 10000, "B-transfer")
+    balances(0, 100000, 70000, 30000)
+    custody = dict(payingCustodianId=engineer, financedAmount=0)
+    def engineer_payment(module, entity, endpoint, **fields):
+        if not browser:
+            post(endpoint, amount=5000, paymentSource="مهندس", reference="B-" + module, custody=custody, **fields)
+            return
+        config = dict(context, project=project, engineer=engineer, payment=dict(module=module, id=entity, endpoint=endpoint))
+        subprocess.run(["node","tests/signed-cash-live.cjs"], cwd=frontend, input=json.dumps(config),
+                       text=True, check=True, timeout=120)
+    supplier = post("/suppliers", name="Oracle B supplier")["id"]
+    supply = post(f"/suppliers/{supplier}/supplies", projectId=project, itemName="Materials", supplyType="خامات",
+                  unit="m", quantity=1, unitPrice=30000, invoiceNumber="B-material")["id"]
+    supplier_path = f"/suppliers/{supplier}/payments"
+    post(supplier_path, projectId=project, supplyId=supply, amount=25000, paymentSource="مكتب", reference="B-S-office")
+    engineer_payment("supplier", supplier, supplier_path, projectId=project, supplyId=supply)
+    assert get(f"/final-accounts/projects/{project}")["supplierOutstanding"] == 0
+    balances(30000, 100000, 45000, 25000)
+    contractor = post("/contractors", name="Oracle B contractor")["id"]
+    contract = post(f"/contractors/{contractor}/contracts", projectId=project, contractNumber="B-1", currency="EGP")["id"]
+    item = post(f"/contractors/contracts/{contract}/items", description="Installation", unit="m", approvedQuantity=1, unitRate=5000)["id"]
+    work = post("/site-movements", projectId=project, contractorId=contractor, currency="EGP", movementType="مصروفات",
+                description="Installation", expenseCategory="تشغيل", unit="m", quantity=1, unitPrice=5000, isPaid=False)["id"]
+    assert any(r["sourceEntityId"] == work and r["sourceEntityType"] == "site-movement" and not r["alreadyUsed"]
+               for r in get(f"/contractors/contracts/{contract}/eligible-work"))
+    line = dict(contractItemId=item, sourceEntityType="site-movement", sourceEntityId=work, quantity=1, unitRate=5000, sourceReference="B-install")
+    statement = post("/contractors/statements/draft", projectId=project, contractorId=contractor, contractId=contract,
+                     periodFrom="2026-11-01", periodTo="2026-11-30", currency="EGP", lines=[line])
+    sid = statement["id"]
+    for actor, action in [(post,"إرسال"), (reviewer_post,"اعتماد"), (reviewer_post,"ترحيل")]:
+        actor(f"/workflow/contractor-statement/{sid}/{action}", notes="Oracle B")
+    assert statement["grossAmount"] == statement["netAmount"] == 5000
+    balances(35000, 100000, 45000, 25000)
+    engineer_payment("contractor", contractor, f"/contractors/{contractor}/payments", projectId=project,
+                     contractorStatementId=sid, currency="EGP")
+    assert get(f"/contractors/statements?projectId={project}")[0]["netAmount"] == 0
+    movement = post("/site-movements", projectId=project, amount=35000, currency="EGP", movementType="مصروفات",
+                    description="General", expenseCategory="تشغيل", reference="B-general", isPaid=False)["id"]
+    engineer_payment("site", movement, f"/site-movements/{movement}/settlements")
+    post(f"/site-movements/{movement}/settlements", amount=30000, paymentSource="مالك مباشر", reference="B-owner")
+    assert get(f"/site-movements/{movement}")["outstandingAmount"] == 0
+    balances(70000, 130000, 45000, 15000)
+    transfer(engineer, None, 5000, "B-return")
+    balances(70000, 130000, 50000, 10000)
+    def numeric_cells(path, sheet):
+        with session.open(api + path, timeout=20) as response, ZipFile(BytesIO(response.read())) as book:
+            rows = ElementTree.fromstring(book.read(f"xl/worksheets/sheet{sheet}.xml"))
+            return {c.get("r"): Decimal(c.findtext("{*}v")) for c in rows.findall(".//{*}c")
+                    if c.get("t") in (None, "n") and c.findtext("{*}v") is not None}
+
+    financials = numeric_cells(f"/reports/projects/{project}.xlsx", 6)
+    assert tuple(financials[k] for k in ("K9","K10","K15","I13")) == (70000,130000,60000,3500)
+    statement_cells = numeric_cells(f"/contractors/statements/{sid}.xlsx", 1)
+    assert tuple(statement_cells[k] for k in ("D9","F9","G9","B11","B12")) == (1,5000,5000,5000,0)
+    for table in ("supplier_payments", "contractor_payments", "site_movement_settlements"):
+        sql = f'''SELECT count(*), sum("Amount") FROM {table} WHERE "ProjectId"={project}
+                  AND "PayingCustodianId"={engineer} AND "PaymentSource"='مهندس' AND "Status"='مرحّل' '''
+        count, value = docker("exec", container, "psql", "-U", "postgres", "-d", database, "-Atc", sql).split("|")
+        assert (int(count), Decimal(value)) == (2 if browser else 1, 5000)
+
+    def engineer_receipt(amount, ref):
+        post("/advances", projectId=project, receivingCustody="engineer", receivingCustodianId=engineer,
+             amount=amount, currency="EGP", reference=ref)
+
+    def new_project(code):
+        pid = post("/projects", name=code, code=code, officeSharePercentage=5)["id"]
+        post(f"/users/{engineer}/projects/{pid}")
+        with session.open(request.Request(api + f"/users/{engineer}/projects/{pid}/custodian", b"true",
+                          {"Content-Type":"application/json","X-CSRF-TOKEN":csrf}, method="PUT")): pass
+        return pid
+
+    for alternative in ("receipt","transfer"):
+        project = new_project("short-" + alternative)
+        engineer_receipt(10000, "initial")
+        movement = post("/site-movements", projectId=project, amount=15000, currency="EGP", movementType="مصروفات",
+                        description="Credit", expenseCategory="تشغيل", isPaid=False)["id"]
+        path = f"/site-movements/{movement}/settlements"
+        post(path, amount=10000, paymentSource="مهندس", custody=custody, reference="partial")
+        balances(15000,10000,0,0)
+        try:
+            post(path, amount=5000, paymentSource="مهندس", custody=custody, reference="excess")
+        except error.HTTPError as exc:
+            assert exc.code in (400,409)
+        else:
+            raise AssertionError("Empty custody accepted")
+        assert get(f"/site-movements/{movement}")["outstandingAmount"] == 5000
+        if alternative == "receipt":
+            engineer_receipt(5000,"additional")
+        else:
+            receipt(5000,"office")
+            transfer(None, engineer, 5000,"additional")
+        post(path, amount=5000, paymentSource="مهندس", custody=custody, reference="finish")
+        balances(15000,15000,0,0)
+
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    project = new_project("race")
+    engineer_receipt(5000,"race-funding")
+    supply = post(f"/suppliers/{supplier}/supplies", projectId=project, itemName="Race", supplyType="خامات",
+                  unit="m", quantity=1, unitPrice=4000, invoiceNumber="race")["id"]
+    movement = post("/site-movements", projectId=project, amount=4000, currency="EGP", movementType="مصروفات",
+                    description="Race", expenseCategory="تشغيل", isPaid=False)["id"]
+    barrier = Barrier(2)
+    def spend(pair):
+        path, extra = pair
+        barrier.wait(timeout=10)
+        try:
+            post(path, amount=4000, paymentSource="مهندس", custody=custody, reference="race-" + path.split("/")[-2], **extra)
+            return 200
+        except error.HTTPError as exc:
+            return exc.code
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(spend, [(f"/suppliers/{supplier}/payments", dict(projectId=project,supplyId=supply)),
+                                       (f"/site-movements/{movement}/settlements", {})]))
+    print("Concurrent supplier/site HTTP statuses", results)
+    balances(8000,5000,0,1000)
+    assert sorted(results) in ([200,400],[200,409]), results
+    engineer_receipt(4000,"race-top-up")
+    pending = post(f"/projects/{project}/custody/transfers", fromCustodianId=engineer, toCustodianId=None,
+                   amount=4000, currency="EGP", transferDate="2026-11-30", reference="race-return")
+    another = post("/site-movements", projectId=project, amount=4000, currency="EGP", movementType="مصروفات",
+                   description="Transfer race", expenseCategory="تشغيل", isPaid=False)["id"]
+    def approve():
+        barrier.wait(timeout=10)
+        try:
+            reviewer_post(f"/workflow/custody-transfer/{pending['id']}/اعتماد")
+            return 200
+        except error.HTTPError as exc:
+            return exc.code
+    with ThreadPoolExecutor(2) as pool:
+        approval = pool.submit(approve)
+        payment = pool.submit(spend, (f"/site-movements/{another}/settlements", {}))
+        codes = approval.result(), payment.result()
+    print("Concurrent approval/site HTTP statuses", codes)
+    if codes[0] == 200:
+        balances(12000,9000,4000,1000)
+    else:
+        balances(12000,9000,0,1000)
+    assert sorted(codes) in ([200,400],[200,409],[200,422]), codes
+    project = new_project("corrections")
+    engineer_receipt(5000,"correction-funds")
+    def reject(action):
+        try:
+            action()
+        except error.HTTPError as exc:
+            assert exc.code in (400,403,404,409,422), exc.code
+        else:
+            raise AssertionError("Invalid payment accepted")
+    for module in ("site-settlement","contractor-payment","supplier-payment"):
+        if module == "site-settlement":
+            mid = post("/site-movements", projectId=project, amount=6000, currency="EGP", movementType="مصروفات",
+                       description="Correction QA", expenseCategory="تشغيل", isPaid=False)["id"]
+            path, fields = f"/site-movements/{mid}/settlements", {}
+        elif module == "contractor-payment":
+            path, fields = f"/contractors/{contractor}/payments", dict(projectId=project, currency="EGP")
+        else:
+            path, fields = supplier_path, dict(projectId=project)
+        for invalid in [dict(payingCustodianId=reviewer), dict(custody, financedAmount=1)]:
+            reject(lambda: post(path, amount=2000,paymentSource="مهندس",custody=invalid, **fields))
+        pid = post(path, amount=2000, paymentSource="مهندس", custody=custody, **fields)["id"]
+        correction = f"/transactions/{module}/{pid}"
+        def correct(amount):
+            try:
+                post(correction, method="PUT", values=dict(Amount=amount), reason="Custody QA")
+            except error.HTTPError:
+                raise
+        correct(1000)
+        balances(6000,5000,0,4000)
+        reject(lambda: correct(6000))
+        post(correction, method="DELETE")
+        balances(6000,5000,0,5000)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--configuration", choices=("Debug", "Release"), default="Debug")

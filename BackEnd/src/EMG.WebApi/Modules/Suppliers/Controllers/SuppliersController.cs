@@ -143,6 +143,7 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
         if (request.Amount <= 0) return BadRequest(new { message = "قيمة الدفع يجب أن تكون أكبر من صفر." });
         PaymentSummary? payment;
         try { payment = await suppliersService.AddPaymentAsync(supplierId, request, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken); }
+        catch (Advances.Services.PaymentCustodyException exception) { return Conflict(new { message = exception.Message }); }
         catch (DuplicateSupplierTransactionException exception) { return Conflict(new { message = exception.Message }); }
         return payment is null
             ? BadRequest(new { message = "بيانات الدفع غير صحيحة." })

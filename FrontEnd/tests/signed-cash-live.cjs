@@ -3,7 +3,7 @@ const { readFileSync } = require('node:fs');
 const assert = require('node:assert/strict');
 
 async function main() {
-  const { target, project, engineer, cookies } = JSON.parse(readFileSync(0, 'utf8'));
+  const { target, project, engineer, cookies, payment } = JSON.parse(readFileSync(0, 'utf8'));
   assert.match(target, /^http:\/\/127\.0\.0\.1:\d+$/);
   const { preview } = await import('vite');
   const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false, proxy: { '/api': target } } });
@@ -15,6 +15,41 @@ async function main() {
         const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
         await context.addCookies(cookies.map(cookie => ({ ...cookie, url: origin })));
         const page = await context.newPage();
+        if (payment) {
+          const { module, id, endpoint } = payment;
+          const route = {supplier:'suppliers/' + id, site:'site-movements/' + id, contractor:'contractor-statements'}[module];
+          await page.goto(origin + '/emg/' + route);
+          let form;
+          async function select(combo, option) {
+            await combo.click();
+            await page.getByRole('option', {name:option}).click();
+          }
+          if (module === 'supplier') {
+            await page.getByRole('tab', {name:'إضافة حركة'}).click();
+            form = page.locator('form').filter({has:page.getByRole('button',{name:'حفظ الدفعة'})});
+            await select(form.getByRole('combobox').nth(1), /Materials/);
+          } else {
+            if (module === 'contractor') {
+              if (width === 390) await page.getByRole('button',{name:'فتح حساب المقاول'}).click();
+              else await page.getByText('Oracle B contractor',{exact:true}).first().click();
+            }
+            await page.getByRole('button',{name:module === 'contractor' ? 'تسجيل دفعة' : 'تسجيل تسوية',exact:true}).click();
+            form = page.getByRole('dialog');
+          }
+          await select(form.getByRole('combobox').nth(module === 'site' ? 0 : 2), 'عهدة مهندس');
+          await select(form.getByLabel('أمين العهدة الدافع'), 'Transfer Engineer');
+          await form.getByRole('spinbutton').fill('2500');
+          await form.getByLabel('المرجع',{exact:true}).fill('UI-' + module + '-' + width);
+          const [response] = await Promise.all([
+            page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api' + endpoint),
+            form.getByRole('button',{name:{supplier:'حفظ الدفعة',contractor:'حفظ الدفع',site:'حفظ التسوية'}[module]}).click()
+          ]);
+          assert.ok(response.ok(), String(response.status()));
+          assert.equal(response.request().postDataJSON().custody.payingCustodianId, engineer);
+          console.log(module, width, response.status(), 'EGP 2500');
+          await context.close();
+          continue;
+        }
         await page.goto(origin + '/emg/reports/' + project);
         await page.getByText('المقبوضات المنسوبة للعهدة ناقص المدفوعات (EGP)', { exact: true }).waitFor();
         assert.match(await page.getByText('المقبوضات المنسوبة للعهدة ناقص المدفوعات (EGP)', { exact: true }).locator('..').innerText(), /-10,000/);
