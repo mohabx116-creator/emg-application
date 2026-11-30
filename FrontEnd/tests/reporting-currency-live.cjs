@@ -31,7 +31,9 @@ async function main() {
       await page.screenshot({ path: join(output, `report-builder-${width}.png`), fullPage: true });
 
       const selectCurrency = async (currency) => {
-        const select = page.getByRole('combobox', { name: 'العملة' });
+        // The report builder's MUI selects expose a generated accessible label;
+        // currency is the third select after preset and scope.
+        const select = page.getByRole('combobox').nth(2);
         await select.click();
         await page.getByRole('option', { name: new RegExp(currency) }).click();
       };
