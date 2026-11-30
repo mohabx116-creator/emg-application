@@ -42,13 +42,13 @@ async function main() {
       }, { currency, body, csrf });
 
       const defaultResult = await request(undefined, { project });
-      assert.equal(defaultResult.status, 200);
+      assert.equal(defaultResult.status, 200, JSON.stringify(defaultResult.body));
       assert.equal(defaultResult.body.query.currency, 'EGP');
       assert.ok(defaultResult.body.transactions.every((row) => row.currency === 'EGP'));
 
       for (const currency of ['USD', 'EUR']) {
         const result = await request(currency, { project });
-        assert.equal(result.status, 200);
+        assert.equal(result.status, 200, JSON.stringify(result.body));
         assert.equal(result.body.query.currency, currency);
         assert.ok(result.body.transactions.length > 0, `${currency} report should contain the synthetic receipt`);
         assert.ok(result.body.transactions.every((row) => row.currency === currency));
@@ -64,7 +64,7 @@ async function main() {
           });
           return { status: response.status, type: response.headers.get('content-type'), bytes: [...new Uint8Array(await response.arrayBuffer())] };
         }, { currency, project, csrf });
-        assert.equal(workbook.status, 200);
+         assert.equal(workbook.status, 200, `XLSX ${currency}: ${workbook.type}`);
         assert.match(workbook.type || '', /spreadsheetml/);
         const workbookPath = join(output, `report-${currency}-${width}.xlsx`);
         writeFileSync(workbookPath, Buffer.from(workbook.bytes));
@@ -73,7 +73,7 @@ async function main() {
       }
 
       const invalid = await request('GBP', { project });
-      assert.equal(invalid.status, 400);
+       assert.equal(invalid.status, 400, JSON.stringify(invalid.body));
       assert.equal(invalid.body.code, 'REPORT_CURRENCY_UNSUPPORTED');
       console.log(`Reporting browser acceptance ${width}px: EGP default, USD/EUR isolation, XLSX parity, GBP=400`);
       await context.close();
