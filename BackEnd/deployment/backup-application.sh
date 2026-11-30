@@ -70,7 +70,10 @@ for payload in "$partial"/payload/*; do
 done
 
 rm -rf "$partial/payload"
-sha256sum "$partial"/*.age > "$partial/SHA256SUMS"
+(
+  cd "$partial"
+  sha256sum ./*.age > SHA256SUMS
+)
 printf 'EMG_BACKUP_COMPLETE\n' > "$partial/COMPLETE"
 
 mv "$partial" "$final"
