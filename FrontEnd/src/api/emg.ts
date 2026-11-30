@@ -60,6 +60,15 @@ export type EmgWorkbookMigrationPlan = {
 };
 
 export type EmgFinalAccount = {
+  clientBalance?: number | null;
+  confirmedCashMovements?: Array<{
+    currency: string;
+    officeReceipts: number;
+    engineerReceipts: number;
+    unattributedReceipts: number;
+    recordedExternalPayments: number;
+    attributedReceiptsLessExternalPayments: number;
+  }>;
   currencies?: Array<{ currency: string; works: number; payments: number | null; cashBalance: number | null; officeFee: number; officePayments: number; officeOutstanding: number; referenceTransfers: number }>;
   sections?: Array<{ sectionKey?: string; fundingUnknown?: boolean; category: string; currency: string; works: number; allocatedFunding: number; fundingLessWorks: number }>;
   financialWarnings?: string[];

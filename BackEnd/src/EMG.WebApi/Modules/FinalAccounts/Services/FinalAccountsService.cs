@@ -113,6 +113,14 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var ownerDirectOutflows = siteOwnerSettlementTotal + supplierPayments.GetValueOrDefault(true) + contractorPayments.GetValueOrDefault(true);
         decimal? officeCashExpectation = unknownFunding ? null : decimal.Round(totalIncoming - ownerDirectOutflows - officeCashOutflows, 2);
         var warnings = new List<string>();
+        var cashMovements = await CustodyPositionReader.ReadAsync(db, projectId, cancellationToken);
+        foreach (var cash in cashMovements)
+        {
+            if (cash.UnattributedReceipts != 0)
+                warnings.Add($"دفعات بقيمة {cash.UnattributedReceipts:N2} {cash.Currency} لم يثبت مستلمها. راجع إيصالات القبض قبل اعتماد رصيد العهدة.");
+            if (cash.AttributedReceiptsLessExternalPayments < 0)
+                warnings.Add($"تزيد المدفوعات الخارجية المسجلة عن المقبوضات المنسوبة للعهدة بمبلغ {-cash.AttributedReceiptsLessExternalPayments:N2} {cash.Currency}. راجع مستندات التمويل لتحديد مصدر الفرق.");
+        }
         if (ownershipConflict)
             warnings.Add($"ورد توزيع بمبلغ {sourceControl?.Amount:N2} ج.م في كشف مطابق لدفعات عميل آخر. لم تتأكد ملكية الدفعة لهذا المشروع.");
         else if (unknownFunding) warnings.Add("لم تثبت قيمة الدفعات التاريخية. تظهر التوزيعات المثبتة لكل بند.");
@@ -185,6 +193,7 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             OfficePaid = officePaid,
             OfficeNetDue = office.Outstanding,
             OfficeCashExpectation = officeCashExpectation,
+            ConfirmedCashMovements = cashMovements,
             SiteSettlementTotal = siteSettlementTotal,
             SiteOfficeSettlementTotal = siteOfficeSettlementTotal,
             SiteOwnerSettlementTotal = siteOwnerSettlementTotal,

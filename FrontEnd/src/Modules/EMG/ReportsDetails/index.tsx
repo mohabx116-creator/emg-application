@@ -359,7 +359,14 @@ export default function EmgReportsDetails() {
     { label: 'الرصيد قبل نصيب المكتب', value: verifiedBalance(account.netBeforeOfficeShare) },
     { label: `نصيب المكتب (${account.officeSharePercentage}%)`, value: verifiedBalance(account.officeShareAmount) },
     { label: 'دفعات المكتب المسددة', value: formatMoney(account.officePaid) },
-    { label: 'النقدية الفعلية المتوقعة', value: verifiedBalance(account.officeCashExpectation) },
+    { label: 'تقدير النقدية وفق التمويل الإجمالي', value: verifiedBalance(account.officeCashExpectation) },
+    ...(account.confirmedCashMovements ?? []).flatMap(cash => [
+      { label: `مقبوضات المكتب المثبتة (${cash.currency})`, value: formatMoney(cash.officeReceipts, cash.currency) },
+      { label: `مقبوضات المهندسين المثبتة (${cash.currency})`, value: formatMoney(cash.engineerReceipts, cash.currency) },
+      { label: `دفعات غير محددة المستلم (${cash.currency})`, value: formatMoney(cash.unattributedReceipts, cash.currency) },
+      { label: `مدفوعات خارجية من حساب المشروع (${cash.currency})`, value: formatMoney(cash.recordedExternalPayments, cash.currency) },
+      { label: `المقبوضات المنسوبة للعهدة ناقص المدفوعات (${cash.currency})`, value: formatMoney(cash.attributedReceiptsLessExternalPayments, cash.currency) }
+    ]),
     {
       label: 'صافي المستحق للمكتب',
       value: verifiedBalance(account.officeNetDue),
@@ -460,8 +467,8 @@ export default function EmgReportsDetails() {
         </Grid>
         <Grid size={{ xs: 12, sm: 6, lg: 3 }}>
           <GradientKpiCard
-            title="الرصيد النقدي"
-            value={verifiedBalance(account.historicalFundingUnknown ? null : account.cashBalance)}
+            title="رصيد العميل"
+            value={verifiedBalance(account.historicalFundingUnknown ? null : account.clientBalance ?? account.cashBalance)}
             subtitle="الدفعات ناقص الأعمال"
             icon={<IconCash size={20} />}
             variant="purple"

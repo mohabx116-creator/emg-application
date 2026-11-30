@@ -34,6 +34,10 @@ public sealed class SiteMovementSettlementTests
         {
             var account = (await accounts.GetAsync(project.Id, null, true, default))!;
             Assert.Equal((50_000m, funding, clientBalance), (account.TotalWorks, account.RecognizedOwnerFunding, account.ClientBalance));
+            var cash = Assert.Single(account.ConfirmedCashMovements);
+            Assert.Equal("EGP", cash.Currency);
+            Assert.Equal(funding, cash.OfficeReceipts);
+            Assert.Equal(funding - (50_000m - outstanding), cash.AttributedReceiptsLessExternalPayments);
             var detail = (await new SiteMovementsService(db).GetByIdAsync(movement.Id, null, true, default))!;
             Assert.Equal(outstanding, detail.OutstandingAmount);
         }

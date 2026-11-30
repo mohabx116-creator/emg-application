@@ -29,6 +29,7 @@ public sealed record FinalAccountSummary(
     public decimal OfficePaid { get; init; }
     public decimal OfficeNetDue { get; init; }
     public decimal? OfficeCashExpectation { get; init; }
+    public IReadOnlyList<ConfirmedCashMovements> ConfirmedCashMovements { get; init; } = [];
     public decimal SiteSettlementTotal { get; init; }
     public decimal SiteOfficeSettlementTotal { get; init; }
     public decimal SiteOwnerSettlementTotal { get; init; }
@@ -52,3 +53,9 @@ public sealed record SectionFinancialSummary(string Category, string Currency, d
 
 public sealed record CurrencyFinancialSummary(string Currency, decimal Works, decimal? Payments, decimal? CashBalance,
     decimal OfficeFee, decimal OfficePayments, decimal OfficeOutstanding, decimal ReferenceTransfers);
+
+public sealed record ConfirmedCashMovements(string Currency, decimal OfficeReceipts,
+    decimal EngineerReceipts, decimal UnattributedReceipts, decimal RecordedExternalPayments)
+{
+    public decimal AttributedReceiptsLessExternalPayments => OfficeReceipts + EngineerReceipts - RecordedExternalPayments;
+}
