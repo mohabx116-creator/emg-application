@@ -5,7 +5,6 @@ const { execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 
 const { target, project, cookies, expected } = JSON.parse(readFileSync(0, 'utf8'));
-const csrf = cookies.find((cookie) => cookie.name === 'emg_csrf')?.value;
 const output = process.env.EMG_QA_ARTIFACTS || join(process.cwd(), 'qa-artifacts');
 mkdirSync(output, { recursive: true });
 
@@ -31,7 +30,9 @@ async function main() {
       await page.getByText('مركز التقارير المالي', { exact: true }).waitFor({ timeout: 30000 });
       await page.screenshot({ path: join(output, `report-builder-${width}.png`), fullPage: true });
 
-      const request = async (currency, body = {}) => page.evaluate(async ({ currency, body, csrf }) => {
+      const request = async (currency, body = {}) => page.evaluate(async ({ currency, body }) => {
+        await fetch('/api/account/csrf');
+        const csrf = decodeURIComponent(document.cookie.split('; ').find((item) => item.startsWith('emg_csrf='))?.split('=')[1] || '');
         const response = await fetch('/api/reports/builder/preview', {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
           body: JSON.stringify({ projectIds: [body.project], detailLevel: 'both', snapshot: 'current',
@@ -39,7 +40,7 @@ async function main() {
             ...(currency === undefined ? {} : { currency }) })
         });
         return { status: response.status, body: await response.json() };
-      }, { currency, body, csrf });
+      }, { currency, body });
 
       const defaultResult = await request(undefined, { project });
       assert.equal(defaultResult.status, 200, JSON.stringify(defaultResult.body));
@@ -55,7 +56,9 @@ async function main() {
         const total = result.body.transactions.reduce((sum, row) => sum + Number(row.currentAmount || 0), 0);
         assert.equal(total, expected[currency]);
 
-        const workbook = await page.evaluate(async ({ currency, project, csrf }) => {
+         const workbook = await page.evaluate(async ({ currency, project }) => {
+           await fetch('/api/account/csrf');
+           const csrf = decodeURIComponent(document.cookie.split('; ').find((item) => item.startsWith('emg_csrf='))?.split('=')[1] || '');
           const response = await fetch('/api/reports/builder/export.xlsx', {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
             body: JSON.stringify({ presentation: 'custom', query: { projectIds: [project], currency,
@@ -63,7 +66,7 @@ async function main() {
               columns: ['project', 'currency', 'currentAmount'], includeUnresolved: true } })
           });
           return { status: response.status, type: response.headers.get('content-type'), bytes: [...new Uint8Array(await response.arrayBuffer())] };
-        }, { currency, project, csrf });
+         }, { currency, project });
          assert.equal(workbook.status, 200, `XLSX ${currency}: ${workbook.type}`);
         assert.match(workbook.type || '', /spreadsheetml/);
         const workbookPath = join(output, `report-${currency}-${width}.xlsx`);
