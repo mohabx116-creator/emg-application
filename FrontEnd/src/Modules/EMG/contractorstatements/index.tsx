@@ -164,7 +164,8 @@ export default function ContractorStatements() {
   const [paymentProjectId, setPaymentProjectId] = useState<number | ''>('');
   const [paymentStatementId, setPaymentStatementId] = useState<number | ''>('');
   const [paymentAmount, setPaymentAmount] = useState('');
-  const [paymentSource, setPaymentSource] = useState<'مكتب' | 'مالك مباشر'>('مكتب');
+  const [payingId, setPayingId] = useState<number | null>(null);
+  const [paymentSource, setPaymentSource] = useState<'مكتب' | 'مالك مباشر' | 'مهندس'>('مكتب');
   const [paymentDate, setPaymentDate] = useState(getLocalIsoDate());
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('نقدي');
@@ -325,6 +326,7 @@ export default function ContractorStatements() {
         paymentMethod,
         reference: paymentReference.trim() || null,
          paymentSource,
+        ...(paymentSource === 'مهندس' ? { custody: { payingCustodianId: payingId, financedAmount: 0 } } : {}),
         notes: paymentSource === 'مالك مباشر' ? 'تخليص حساب' : 'دفعة مكتب للمقاول'
       });
       setPaymentOpen(false);
@@ -900,8 +902,10 @@ export default function ContractorStatements() {
               <Select value={paymentSource} label="مصدر الدفع" onChange={(e) => setPaymentSource(e.target.value as 'مكتب' | 'مالك مباشر')}>
                 <MenuItem value="مكتب">المكتب</MenuItem>
                 <MenuItem value="مالك مباشر">المالك مباشرة</MenuItem>
+                <MenuItem value="مهندس">عهدة مهندس</MenuItem>
               </Select>
             </FormControl>
+            {paymentSource === 'مهندس' && <PayingCustodian projectId={Number(paymentProjectId)} value={payingId} change={setPayingId} />}
             <TextField fullWidth required size="small" type="number" label={paymentStatement ? `المبلغ (${paymentStatement.currency})` : 'المبلغ'} value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} />
             <TextField fullWidth size="small" type="date" label="تاريخ الدفع" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} InputLabelProps={{ shrink: true }} />
             <TextField fullWidth size="small" label="المرجع" value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} />
@@ -1284,3 +1288,4 @@ export default function ContractorStatements() {
     </Box>
   );
 }
+import PayingCustodian from '../PayingCustodian';

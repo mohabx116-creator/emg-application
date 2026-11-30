@@ -99,6 +99,7 @@ export type EmgFinalAccount = {
   officeNetDue?: number;
   officeAllocatedFunding?: number;
   officeActualPayments?: number;
+  ownerPaymentsIncludingFees?: number | null;
   officeOutstandingAfterActual?: number;
   hasUnresolvedImportRecords?: boolean;
   outgoingByCategory?: Record<string, number>;

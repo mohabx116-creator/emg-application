@@ -89,6 +89,7 @@ export default function SupplierDetails() {
     invoiceNumber: '',
     notes: ''
   });
+  const [payingId, setPayingId] = useState<number | null>(null);
   const [payment, setPayment] = useState({
     projectId: '',
     supplyId: '',
@@ -196,6 +197,7 @@ export default function SupplierDetails() {
         supplyId: payment.supplyId ? Number(payment.supplyId) : null,
         amount: Number(payment.amount),
         paymentSource: payment.paymentSource,
+        ...(payment.paymentSource === 'مهندس' ? { custody: { payingCustodianId: payingId, financedAmount: 0 } } : {}),
         paymentDate: payment.paymentDate,
         paymentMethod: payment.paymentMethod,
         reference: payment.reference,
@@ -570,8 +572,10 @@ export default function SupplierDetails() {
                     >
                       <MenuItem value="مكتب">دفع من المكتب</MenuItem>
                       <MenuItem value="مالك مباشر">دفع مباشر من المالك</MenuItem>
+                      <MenuItem value="مهندس">عهدة مهندس</MenuItem>
                     </Select>
                   </FormControl>
+                  {payment.paymentSource === 'مهندس' && <PayingCustodian projectId={Number(payment.projectId)} value={payingId} change={setPayingId} />}
                   <TextField
                     label="طريقة الدفع"
                     value={payment.paymentMethod}
@@ -680,3 +684,4 @@ export default function SupplierDetails() {
     </Box>
   );
 }
+import PayingCustodian from '../PayingCustodian';

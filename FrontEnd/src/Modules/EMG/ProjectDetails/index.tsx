@@ -56,6 +56,7 @@ import { formatEmgMoney } from 'utils/emgFormatting';
 import { hasPermission } from '../roleAccess';
 import CustodyDesignations from './CustodyDesignations';
 import OfficeFeePayments from './OfficeFeePayments';
+import CustodyTransfers from './CustodyTransfers';
 import FinancialSummary from '../FinancialSummary';
 import { extractSectionFinancialSummary, WorkSectionKey } from '../sectionFinancials';
 
@@ -288,6 +289,7 @@ function ProjectDetails({ id }: { id: number }) {
 
       {hasPermission(user, 'final-accounts.view') && <OfficeFeePayments projectId={id} arabic={isArabic} onChange={() => refreshFinancials(v => v + 1)} />}
       <FinancialPanels key={financialRevision} project={project} canViewReports={canViewReports} isArabic={isArabic} allowedSections={allowedSections} />
+      {hasPermission(user, 'custody.view') && <CustodyTransfers projectId={id} arabic={isArabic} changed={() => refreshFinancials(v => v + 1)} />}
     </Box>
   );
 }
@@ -442,6 +444,8 @@ function FinancialPanels({
                   { label: 'نسبة المكتب', value: `${account.officeSharePercentage}%` },
                   { label: 'أتعاب المكتب', value: verifiedBalance(account.officeShareAmount) },
                   { label: 'تمويل المكتب المخصص', value: verifiedBalance(account.officeAllocatedFunding) },
+                  { label: isArabic ? 'دفعات تمويل الأعمال' : 'Owner work funding', value: verifiedBalance(account.totalPayments) },
+                  { label: isArabic ? 'إجمالي ما دفعه المالك شامل الأتعاب' : 'Owner payments including fees', value: verifiedBalance(account.ownerPaymentsIncludingFees) },
                   { label: 'أتعاب المكتب المسددة فعليًا', value: verifiedBalance(account.officeActualPayments) },
                   { label: 'المتبقي من أتعاب المكتب', value: verifiedBalance(account.officeOutstandingAfterActual) },
                   { label: 'تقدير النقدية وفق التمويل الإجمالي', value: verifiedBalance(account.officeCashExpectation) },

@@ -96,8 +96,11 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var totalOutgoing = outgoingByCategory.Values.Sum();
         var officePaid = incomingByCategory.GetValueOrDefault("المكتب");
         var office = OfficeFeeCalculation.Calculate(totalOutgoing, project.OfficeSharePercentage, officePaid);
-        var officeActualPayments = await db.OfficeFeePayments.Where(p => p.ProjectId == projectId && p.Currency == "EGP" &&
-            (p.Status == "معتمد" || p.Status == "مرحّل")).SumAsync(p => p.Amount, cancellationToken);
+        var feePaymentsBySource = await db.OfficeFeePayments.Where(p => p.ProjectId == projectId && p.Currency == "EGP" &&
+            (p.Status == "معتمد" || p.Status == "مرحّل")).GroupBy(p => p.FundingSource)
+            .Select(g => new { Source = g.Key, Amount = g.Sum(p => p.Amount) })
+            .ToDictionaryAsync(p => p.Source, p => p.Amount, cancellationToken);
+        var officeActualPayments = feePaymentsBySource.Values.Sum();
         // Keep a negative value visible as an office-fee credit/overpayment;
         // never hide an actual payment by clamping the balance to zero.
         var officeOutstandingAfterActual = office.Fee - officeActualPayments;
@@ -199,6 +202,7 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             OfficeNetDue = office.Outstanding,
             OfficeAllocatedFunding = officePaid,
             OfficeActualPayments = officeActualPayments,
+            DirectOwnerOfficeFeePayments = feePaymentsBySource.GetValueOrDefault("مالك مباشر"),
             OfficeOutstandingAfterActual = officeOutstandingAfterActual,
             OfficeCashExpectation = officeCashExpectation,
             ConfirmedCashMovements = cashMovements,

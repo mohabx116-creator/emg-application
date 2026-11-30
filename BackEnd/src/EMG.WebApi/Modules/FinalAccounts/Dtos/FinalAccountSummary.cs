@@ -30,6 +30,8 @@ public sealed record FinalAccountSummary(
     public decimal OfficeNetDue { get; init; }
     public decimal OfficeAllocatedFunding { get; init; }
     public decimal OfficeActualPayments { get; init; }
+    public decimal DirectOwnerOfficeFeePayments { get; init; }
+    public decimal? OwnerPaymentsIncludingFees => RecognizedOwnerFunding + DirectOwnerOfficeFeePayments;
     public decimal OfficeOutstandingAfterActual { get; init; }
     public decimal? OfficeCashExpectation { get; init; }
     public IReadOnlyList<ConfirmedCashMovements> ConfirmedCashMovements { get; init; } = [];

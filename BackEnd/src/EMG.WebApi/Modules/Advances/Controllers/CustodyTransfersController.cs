@@ -17,6 +17,25 @@ public sealed record CustodyTransferSummary(int Id, int ProjectId, int? FromCust
 [ApiController, Authorize, Route("api/projects/{projectId:int}/custody/transfers")]
 public sealed class CustodyTransfersController(EmgDbContext db) : ControllerBase
 {
+    [HttpGet("custodians")]
+    public async Task<IActionResult> Custodians(int projectId, CancellationToken ct)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return Forbid();
+        if (!User.IsInRole("admin") && !await HasGrantAsync(actor, projectId, "custody.view", ct)) return Forbid();
+        return Ok(await db.UserProjectAssignments.Where(a => a.ProjectId == projectId && a.IsActive && a.IsCustodian && a.User.IsActive)
+            .OrderBy(a => a.User.DisplayName).Select(a => new { Id = a.UserId, a.User.DisplayName }).ToListAsync(ct));
+    }
+
+    [HttpGet("paying-custodians")]
+    public async Task<IActionResult> PayingCustodians(int projectId, CancellationToken ct)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return Forbid();
+        if (!User.IsInRole("admin") && !await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == projectId &&
+            a.UserId == actor && a.IsActive && a.User.IsActive && a.User.UserRoles.Any(r => r.Role.RolePermissions.Any(g =>
+                g.Permission.Code == "suppliers.payments-create" || g.Permission.Code == "site-movements.create")), ct)) return Forbid();
+        return Ok(await db.UserProjectAssignments.Where(a => a.ProjectId == projectId && a.IsActive && a.IsCustodian && a.User.IsActive)
+            .OrderBy(a => a.User.DisplayName).Select(a => new { Id = a.UserId, a.User.DisplayName }).ToListAsync(ct));
+    }
     [HttpGet]
     public async Task<IActionResult> List(int projectId, CancellationToken ct)
     {

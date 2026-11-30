@@ -50,6 +50,23 @@ async function main() {
           await row.getByRole('button', { name: 'إلغاء السداد' }).click();
           await row.getByText(/ملغى/).waitFor();
           console.log(`Authenticated fee entry, correction and cancellation passed at ${width}px`);
+          await member.getByRole('button', { name: 'تعيين أمين عهدة', exact: true }).click();
+          await member.getByRole('button', { name: 'إلغاء تعيين أمين العهدة' }).waitFor();
+          await page.getByRole('button', { name: 'تحويلات العهدة' }).click();
+          const transfer = page.locator('form').filter({has: page.getByLabel('مرجع التحويل')});
+          await transfer.getByLabel('إلى عهدة').click();
+          await page.getByRole('option', {name:'Custody QA'}).click();
+          await transfer.getByLabel('مبلغ التحويل').fill('150');
+          await transfer.getByLabel('تاريخ التحويل').fill('2026-11-30');
+          await transfer.getByLabel('مرجع التحويل').fill('UI-TRANSFER-' + width);
+          await transfer.getByLabel('مستند تمويل العجز').fill('Synthetic QA evidence');
+          await transfer.getByRole('button', {name:'إرسال للمراجعة'}).click();
+          const transferRow = page.getByText(new RegExp('UI-TRANSFER-' + width)).locator('..');
+          await transferRow.getByRole('button', {name:'إلغاء', exact:true}).click();
+          await transferRow.getByText(/ملغى/).waitFor();
+          await member.getByRole('button', { name: 'إلغاء تعيين أمين العهدة' }).click();
+          await member.getByRole('button', { name: 'تعيين أمين عهدة', exact: true }).waitFor();
+          console.log(`Authenticated transfer submission and cancellation passed at ${width}px`);
         }
         await context.close();
       }

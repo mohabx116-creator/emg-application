@@ -118,19 +118,20 @@ def verify(api, container, database, browser):
     summary_path = f"/final-accounts/projects/{project}"
     fees_path = summary_path + "/office-fee-payments"
 
-    def fee_check(paid):
+    def fee_check(paid, direct=0):
         with session.open(api + summary_path, timeout=10) as response:
             account = json.load(response)
         fields = ("totalWorks", "recognizedOwnerFunding", "officeAllocatedFunding", "officeActualPayments",
-                  "officeOutstandingAfterActual", "officeCashBalance")
+                  "officeOutstandingAfterActual", "officeCashBalance", "ownerPaymentsIncludingFees")
         actual = tuple(account[k] for k in fields)
-        expected = (70000, 130000, 2000, paid, 3500-paid, 60000-paid)
+        expected = (70000, 130000, 2000, paid, 3500-paid, 60000-paid+direct, 130000+direct)
         assert actual == expected, (actual, expected)
         with session.open(f"{api}/reports/projects/{project}.xlsx", timeout=20) as response, ZipFile(BytesIO(response.read())) as book:
             sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet6.xml"))
             numeric = {c.get("r"): Decimal(c.findtext("{*}v")) for c in sheet.findall(".//{*}c")
                        if c.get("t") in (None, "n") and c.findtext("{*}v") is not None}
             assert tuple(numeric[k] for k in ("K9", "K10", "K15", "N12", "N13")) == (70000, 130000, 60000, paid, 3500-paid)
+            assert numeric["N14"] == 130000 + direct
         print("Office fee oracle", actual)
 
     fee_check(0)
@@ -141,6 +142,13 @@ def verify(api, container, database, browser):
     for amount in (1000, 4000):
         post(item, method="PUT", **(fee | {"amount": amount}))
         fee_check(amount)
+    post(item, method="DELETE")
+    fee_check(0)
+    direct_fee = fee | {"fundingSource": "مالك مباشر", "reference": "QA-FEE-DIRECT"}
+    item = fees_path + "/" + str(post(fees_path, **direct_fee)["id"])
+    fee_check(1500, 1500)
+    post(item, method="PUT", **(direct_fee | {"amount": 1000}))
+    fee_check(1000, 1000)
     post(item, method="DELETE")
     fee_check(0)
 

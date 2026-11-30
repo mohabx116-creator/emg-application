@@ -437,6 +437,8 @@ internal static partial class XlsxBuilder
         SetNumber(worksheet, "N12", account.OfficeActualPayments, ns);
         SetText(worksheet, "M13", "الأتعاب بعد السداد التشغيلي (EGP)", ns);
         SetNumber(worksheet, "N13", account.OfficeOutstandingAfterActual, ns);
+        SetText(worksheet, "M14", "إجمالي ما دفعه المالك شامل الأتعاب (EGP)", ns);
+        if (account.OwnerPaymentsIncludingFees is decimal inclusive) SetNumber(worksheet, "N14", inclusive, ns);
     }
 
     private static void PopulateSiteTemplate(XElement worksheet, ProjectReportSummary report, XNamespace ns)
