@@ -1,0 +1,86 @@
+const { chromium } = require('playwright');
+const { readFileSync, mkdirSync, writeFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { execFileSync } = require('node:child_process');
+const assert = require('node:assert/strict');
+
+const { target, project, cookies, expected } = JSON.parse(readFileSync(0, 'utf8'));
+const output = process.env.EMG_QA_ARTIFACTS || join(process.cwd(), 'qa-artifacts');
+mkdirSync(output, { recursive: true });
+
+function numericValues(workbook) {
+  const xml = execFileSync('unzip', ['-p', workbook, 'xl/worksheets/sheet1.xml'], { encoding: 'utf8' });
+  return [...xml.matchAll(/<c[^>]*r="([A-Z]+\d+)"[^>]*>(?:<f[^>]*>.*?<\/f>)?<v>(-?\d+(?:\.\d+)?)<\/v>/g)]
+    .map((match) => [match[1], Number(match[2])]);
+}
+
+async function main() {
+  const { preview, port } = await import('vite').then(async ({ preview }) => {
+    const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false, proxy: { '/api': target } } });
+    return { preview: server, port: server.httpServer.address().port };
+  });
+  const origin = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ channel: process.env.EMG_BROWSER_CHANNEL || undefined });
+  try {
+    for (const width of [1440, 390]) {
+      const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
+      await context.addCookies(cookies.map((cookie) => ({ ...cookie, url: origin })));
+      const page = await context.newPage();
+      await page.goto(`${origin}/emg/reports/builder`);
+      await page.getByText('مركز التقارير المالي', { exact: true }).waitFor({ timeout: 30000 });
+      await page.screenshot({ path: join(output, `report-builder-${width}.png`), fullPage: true });
+
+      const request = async (currency, body = {}) => page.evaluate(async ({ currency, body }) => {
+        const response = await fetch('/api/reports/builder/preview', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ projectIds: [body.project], detailLevel: 'both', snapshot: 'current',
+            groupBy: ['currency'], columns: ['project', 'currency', 'currentAmount'], includeUnresolved: true,
+            ...(currency === undefined ? {} : { currency }) })
+        });
+        return { status: response.status, body: await response.json() };
+      }, { currency, body });
+
+      const defaultResult = await request(undefined, { project });
+      assert.equal(defaultResult.status, 200);
+      assert.equal(defaultResult.body.query.currency, 'EGP');
+      assert.ok(defaultResult.body.transactions.every((row) => row.currency === 'EGP'));
+
+      for (const currency of ['USD', 'EUR']) {
+        const result = await request(currency, { project });
+        assert.equal(result.status, 200);
+        assert.equal(result.body.query.currency, currency);
+        assert.ok(result.body.transactions.length > 0, `${currency} report should contain the synthetic receipt`);
+        assert.ok(result.body.transactions.every((row) => row.currency === currency));
+        const total = result.body.transactions.reduce((sum, row) => sum + Number(row.currentAmount || 0), 0);
+        assert.equal(total, expected[currency]);
+
+        const workbook = await page.evaluate(async ({ currency, project }) => {
+          const response = await fetch('/api/reports/builder/export.xlsx', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ presentation: 'custom', query: { projectIds: [project], currency,
+              detailLevel: 'both', snapshot: 'current', groupBy: ['currency'],
+              columns: ['project', 'currency', 'currentAmount'], includeUnresolved: true } })
+          });
+          return { status: response.status, type: response.headers.get('content-type'), bytes: [...new Uint8Array(await response.arrayBuffer())] };
+        }, { currency, project });
+        assert.equal(workbook.status, 200);
+        assert.match(workbook.type || '', /spreadsheetml/);
+        const workbookPath = join(output, `report-${currency}-${width}.xlsx`);
+        writeFileSync(workbookPath, Buffer.from(workbook.bytes));
+        const values = numericValues(workbookPath).map(([, value]) => value);
+        assert.ok(values.some((value) => value === expected[currency]), `${currency} XLSX must contain ${expected[currency]}`);
+      }
+
+      const invalid = await request('GBP', { project });
+      assert.equal(invalid.status, 400);
+      assert.equal(invalid.body.code, 'REPORT_CURRENCY_UNSUPPORTED');
+      console.log(`Reporting browser acceptance ${width}px: EGP default, USD/EUR isolation, XLSX parity, GBP=400`);
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+    await preview.close();
+  }
+}
+
+main().catch((error) => { console.error(error.stack || error.message); process.exitCode = 1; });

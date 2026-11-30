@@ -1,0 +1,77 @@
+name: EMG Reporting Acceptance
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emg-reporting-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reporting-browser:
+    name: Authenticated reporting API/browser/XLSX acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16.16
+        env:
+          POSTGRES_DB: emg_reporting_qa
+          POSTGRES_USER: emg_reporting
+          POSTGRES_PASSWORD: emg_reporting_password
+        ports:
+          - 55433:5432
+        options: >-
+          --health-cmd "pg_isready -U emg_reporting -d emg_reporting_qa"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.13.0
+          cache: npm
+          cache-dependency-path: FrontEnd/package-lock.json
+
+      - name: Build backend and frontend
+        env:
+          ConnectionStrings__EmgDb: Host=127.0.0.1;Port=55433;Database=emg_reporting_qa;Username=emg_reporting;Password=emg_reporting_password
+        run: |
+          dotnet restore BackEnd/EMG.slnx
+          dotnet build BackEnd/EMG.slnx --configuration Release --no-restore
+          npm ci --prefix FrontEnd
+          npm run build --prefix FrontEnd
+
+      - name: Install Playwright browser and Linux dependencies
+        working-directory: FrontEnd
+        run: npx playwright install --with-deps chromium
+
+      - name: Execute authenticated reporting acceptance
+        working-directory: BackEnd
+        env:
+          EMG_BROWSER_CHANNEL: ''
+          EMG_QA_ARTIFACTS: ${{ github.workspace }}/qa-artifacts
+        run: |
+          mkdir -p "$EMG_QA_ARTIFACTS"
+          python3 tests/acceptance/signed_cash.py --configuration Release --browser
+
+      - name: Upload sanitized reporting evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: reporting-acceptance-${{ github.sha }}
+          path: qa-artifacts
+          if-no-files-found: warn
+          retention-days: 7

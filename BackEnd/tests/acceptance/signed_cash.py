@@ -291,6 +291,23 @@ def verify(api, container, database, browser):
         count, value = docker("exec", container, "psql", "-U", "postgres", "-d", database, "-Atc", sql).split("|")
         assert (int(count), Decimal(value)) == (2 if browser else 1, 5000)
 
+    if browser:
+        # Isolated foreign-currency receipts exercise reporting filters only;
+        # accepted EGP Oracle B balances remain unchanged.
+        post("/advances", projectId=project, receivingCustody="office", amount=1200,
+             currency="USD", reference="B-report-USD")
+        post("/advances", projectId=project, receivingCustody="office", amount=900,
+             currency="EUR", reference="B-report-EUR")
+        frontend = Path(__file__).resolve().parents[3] / "FrontEnd"
+        artifact_dir = os.environ.get("EMG_QA_ARTIFACTS")
+        if artifact_dir:
+            Path(artifact_dir).mkdir(parents=True, exist_ok=True)
+        context = dict(target=api.removesuffix("/api"), project=project,
+                       cookies=[dict(name=c.name, value=c.value) for c in cookies],
+                       expected={"USD": 1200, "EUR": 900})
+        subprocess.run(["node", "tests/reporting-currency-live.cjs"], cwd=frontend,
+                       input=json.dumps(context), text=True, check=True, timeout=180)
+
     def engineer_receipt(amount, ref):
         post("/advances", projectId=project, receivingCustody="engineer", receivingCustodianId=engineer,
              amount=amount, currency="EGP", reference=ref)
