@@ -438,8 +438,9 @@ function FinancialPanels({
                 {[
                   { label: 'نسبة المكتب', value: `${account.officeSharePercentage}%` },
                   { label: 'أتعاب المكتب', value: verifiedBalance(account.officeShareAmount) },
-                  { label: 'المدفوع للمكتب', value: verifiedBalance(account.officePaid) },
-                  { label: 'المستحق للمكتب', value: verifiedBalance(account.officeNetDue) },
+                  { label: 'تمويل المكتب المخصص', value: verifiedBalance(account.officeAllocatedFunding) },
+                  { label: 'أتعاب المكتب المسددة فعليًا', value: verifiedBalance(account.officeActualPayments) },
+                  { label: 'المتبقي من أتعاب المكتب', value: verifiedBalance(account.officeOutstandingAfterActual) },
                   { label: 'تقدير النقدية وفق التمويل الإجمالي', value: verifiedBalance(account.officeCashExpectation) },
                   { label: 'النقدية المثبتة لدى المكتب', value: verifiedBalance(account.officeCashBalance) },
                   { label: 'إجمالي النقدية المثبتة للمشروع', value: verifiedBalance(account.totalConfirmedProjectCash) }
