@@ -120,11 +120,11 @@ exact SHA before deployment. Do not substitute mutable tags or invent digests.
 The release manifest must contain:
 
 ```text
-source_sha=0564f4772528e9164197537b2355a2b8b8ced062
+source_sha=fa7970e13b7cce5f5f8e9e934c9dbecf4cbfb213
 backend_image=ghcr.io/mohabx116-creator/emg-application/backend@sha256:<owner-approved-digest>
 frontend_image=ghcr.io/mohabx116-creator/emg-application/frontend@sha256:<owner-approved-digest>
-backend_oci_revision=0564f4772528e9164197537b2355a2b8b8ced062
-frontend_oci_revision=0564f4772528e9164197537b2355a2b8b8ced062
+backend_oci_revision=fa7970e13b7cce5f5f8e9e934c9dbecf4cbfb213
+frontend_oci_revision=fa7970e13b7cce5f5f8e9e934c9dbecf4cbfb213
 ```
 
 The deployment script must verify both digests, both OCI revisions, Linux/amd64
