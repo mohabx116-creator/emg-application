@@ -11,7 +11,7 @@ export function portfolioFunding(projects: EmgProject[]) {
     amount: known.length || !projects.length ? known.reduce((sum, amount) => sum + amount, 0) : null,
     caption: partial
       ? `الدفعات المثبتة فقط بالجنيه المصري · التمويل مكتمل في ${complete} من ${projects.length} مشروع`
-      : 'إجمالي الدفعات المثبتة بالجنيه المصري'
+      : 'إجمالي دفعات تمويل الأعمال المثبتة بالجنيه المصري'
   };
 }
 

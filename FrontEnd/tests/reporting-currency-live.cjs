@@ -30,6 +30,24 @@ async function main() {
       await page.getByText('مركز التقارير المالي', { exact: true }).waitFor({ timeout: 30000 });
       await page.screenshot({ path: join(output, `report-builder-${width}.png`), fullPage: true });
 
+      const selectCurrency = async (currency) => {
+        const select = page.getByRole('combobox', { name: 'العملة' });
+        await select.click();
+        await page.getByRole('option', { name: new RegExp(currency) }).click();
+      };
+      const runFromUi = async (currency) => {
+        await selectCurrency(currency);
+        const [response] = await Promise.all([
+          page.waitForResponse((item) => item.request().method() === 'POST' && new URL(item.url()).pathname === '/api/reports/builder/preview'),
+          page.getByRole('button', { name: 'تشغيل المعاينة' }).click()
+        ]);
+        assert.equal(response.status(), 200, `${currency} UI preview returned ${response.status()}`);
+        const body = await response.json();
+        assert.equal(body.query.currency, currency);
+        await page.getByText(/المعاينة مكتملة|المعاينة تحتوي/).waitFor({ timeout: 30000 });
+        return body;
+      };
+
       const request = async (currency, body = {}) => page.evaluate(async ({ currency, body }) => {
         await fetch('/api/account/csrf');
         const csrf = decodeURIComponent(document.cookie.split('; ').find((item) => item.startsWith('emg_csrf='))?.split('=')[1] || '');
@@ -46,8 +64,13 @@ async function main() {
       assert.equal(defaultResult.status, 200, JSON.stringify(defaultResult.body));
       assert.equal(defaultResult.body.query.currency, 'EGP');
       assert.ok(defaultResult.body.transactions.every((row) => row.currency === 'EGP'));
+      await runFromUi('EGP');
 
       for (const currency of ['USD', 'EUR']) {
+        const uiResult = await runFromUi(currency);
+        assert.ok(uiResult.transactions.length > 0, `${currency} UI report should contain the synthetic receipt`);
+        const uiTotal = uiResult.transactions.reduce((sum, row) => sum + Number(row.currentAmount || 0), 0);
+        assert.equal(uiTotal, expected[currency]);
         const result = await request(currency, { project });
         assert.equal(result.status, 200, JSON.stringify(result.body));
         assert.equal(result.body.query.currency, currency);
@@ -73,6 +96,16 @@ async function main() {
         writeFileSync(workbookPath, Buffer.from(workbook.bytes));
         const values = numericValues(workbookPath).map(([, value]) => value);
         assert.ok(values.some((value) => value === expected[currency]), `${currency} XLSX must contain ${expected[currency]}`);
+
+         await selectCurrency(currency);
+         const [download] = await Promise.all([
+           page.waitForEvent('download'),
+           page.getByRole('button', { name: 'تصدير Excel' }).click()
+         ]);
+         const uiWorkbookPath = join(output, `report-ui-${currency}-${width}.xlsx`);
+         await download.saveAs(uiWorkbookPath);
+         const uiValues = numericValues(uiWorkbookPath).map(([, value]) => value);
+         assert.ok(uiValues.some((value) => value === expected[currency]), `${currency} UI XLSX must contain ${expected[currency]}`);
       }
 
       const invalid = await request('GBP', { project });

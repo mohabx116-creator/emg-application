@@ -354,11 +354,11 @@ export default function EmgReportsDetails() {
   const statementRows: Array<{ label: string; value: string; tone?: 'error' | 'success' | 'primary' }> = [
     { label: 'العميل', value: account.clientName || '—' },
     { label: 'الدافع', value: account.payerName || '—' },
-    { label: 'إجمالي الوارد', value: verifiedBalance(account.historicalFundingUnknown && !account.totalIncoming ? null : account.totalIncoming), tone: 'success' },
+    { label: 'إجمالي دفعات تمويل الأعمال', value: verifiedBalance(account.historicalFundingUnknown && !account.totalIncoming ? null : account.totalIncoming), tone: 'success' },
     { label: 'إجمالي الصادر', value: formatMoney(account.totalOutgoing ?? account.totalExpenses) },
     { label: 'الرصيد قبل نصيب المكتب', value: verifiedBalance(account.netBeforeOfficeShare) },
     { label: `نصيب المكتب (${account.officeSharePercentage}%)`, value: verifiedBalance(account.officeShareAmount) },
-    { label: 'دفعات المكتب المسددة', value: formatMoney(account.officePaid) },
+    { label: 'أتعاب المكتب المسددة فعليًا', value: verifiedBalance(account.officeActualPayments) },
     { label: 'تقدير النقدية وفق التمويل الإجمالي', value: verifiedBalance(account.officeCashExpectation) },
     ...(account.confirmedCashMovements ?? []).flatMap(cash => [
       { label: `مقبوضات المكتب المثبتة (${cash.currency})`, value: formatMoney(cash.officeReceipts, cash.currency) },
@@ -368,9 +368,9 @@ export default function EmgReportsDetails() {
       { label: `المقبوضات المنسوبة للعهدة ناقص المدفوعات (${cash.currency})`, value: formatMoney(cash.attributedReceiptsLessExternalPayments, cash.currency) }
     ]),
     {
-      label: 'صافي المستحق للمكتب',
-      value: verifiedBalance(account.officeNetDue),
-      tone: (account.officeNetDue ?? 0) > 0 ? 'error' : 'success'
+      label: (account.officeOutstandingAfterActual ?? 0) < 0 ? 'زيادة مسددة من أتعاب المكتب' : 'المتبقي من أتعاب المكتب',
+      value: verifiedBalance(account.officeOutstandingAfterActual),
+      tone: (account.officeOutstandingAfterActual ?? 0) > 0 ? 'error' : 'success'
     },
     { label: 'المتبقي للموردين', value: formatMoney(account.supplierOutstanding), tone: account.supplierOutstanding > 0 ? 'error' : 'success' },
     {
@@ -458,7 +458,7 @@ export default function EmgReportsDetails() {
       <Grid container spacing={2} sx={{ mb: 2.5 }}>
         <Grid size={{ xs: 12, sm: 6, lg: 3 }}>
           <GradientKpiCard
-            title="إجمالي الدفعات"
+            title="إجمالي دفعات تمويل الأعمال"
             value={verifiedBalance(account.historicalFundingUnknown && !account.totalIncoming ? null : account.totalIncoming)}
             subtitle={`${report.advances.length} دفعة تحت الحساب`}
             icon={<IconTrendingUp size={20} />}
@@ -487,7 +487,7 @@ export default function EmgReportsDetails() {
           <SolidIconKpiCard
             title={`نصيب المكتب (${account.officeSharePercentage}%)`}
             value={verifiedBalance(account.officeShareAmount)}
-            subtitle={`المستحق: ${verifiedBalance(account.officeNetDue)}`}
+            subtitle={`${(account.officeOutstandingAfterActual ?? 0) < 0 ? 'زيادة مسددة' : 'المتبقي فعليًا'}: ${verifiedBalance(account.officeOutstandingAfterActual)}`}
             icon={<IconChartDonut size={20} />}
             tone="warning"
           />

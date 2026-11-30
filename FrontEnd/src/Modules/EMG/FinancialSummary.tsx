@@ -12,9 +12,15 @@ export function formatFinancialAmount(value: number | null | undefined): string 
 }
 
 export function resolveCashBalanceStatus(cashBalance: number, provided?: string | null): string {
-  if (provided && provided.trim()) return provided.trim();
-  if (cashBalance > 0) return 'العميل له فلوس';
-  if (cashBalance < 0) return 'لنا مستحقات لدى العميل';
+  if (provided && provided.trim()) {
+    const normalized = provided.trim();
+    if (normalized === 'العميل له فلوس') return 'رصيد لصالح العميل';
+    if (normalized === 'لنا مستحقات لدى العميل') return 'مستحقات لنا لدى العميل';
+    if (normalized === 'الرصيد غير محدد') return 'رصيد العميل غير محدد';
+    return normalized;
+  }
+  if (cashBalance > 0) return 'رصيد لصالح العميل';
+  if (cashBalance < 0) return 'مستحقات لنا لدى العميل';
   return 'الحساب متوازن';
 }
 
@@ -46,7 +52,7 @@ export default function FinancialSummary({
 
   const hasMissing = cashBalance == null || !Number.isFinite(cashBalance);
   const safeBalance = cashBalance ?? 0;
-  const statusLabel = hasMissing ? 'الرصيد غير محدد' : resolveCashBalanceStatus(safeBalance, cashBalanceStatus);
+  const statusLabel = hasMissing ? 'رصيد العميل غير محدد' : resolveCashBalanceStatus(safeBalance, cashBalanceStatus);
 
   const balanceColors = hasMissing
     ? {
@@ -91,12 +97,12 @@ export default function FinancialSummary({
         color: isDark ? '#f8fafc' : '#0f172a'
       },
       {
-        label: 'إجمالي الدفعات',
+        label: 'إجمالي دفعات تمويل الأعمال',
         value: formatFinancialAmount(totalPayments),
         color: isDark ? '#f8fafc' : '#0f172a'
       },
       {
-        label: 'الرصيد النقدي',
+        label: 'رصيد العميل',
         value: formatFinancialAmount(cashBalance),
         color: balanceColors.text
       }
@@ -149,7 +155,7 @@ export default function FinancialSummary({
     },
     {
       key: 'payments',
-      label: 'إجمالي الدفعات',
+      label: 'إجمالي دفعات تمويل الأعمال',
       value: formatFinancialAmount(totalPayments),
       showCurrency: totalPayments != null,
       subtitle: undefined as string | undefined,
@@ -160,7 +166,7 @@ export default function FinancialSummary({
     },
     {
       key: 'balance',
-      label: 'الرصيد النقدي',
+      label: 'رصيد العميل',
       value: formatFinancialAmount(cashBalance),
       showCurrency: !hasMissing,
       subtitle: statusLabel,
