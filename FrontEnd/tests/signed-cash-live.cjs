@@ -62,7 +62,10 @@ async function main() {
           await transfer.getByLabel('مستند تمويل العجز').fill('Synthetic QA evidence');
           await transfer.getByRole('button', {name:'إرسال للمراجعة'}).click();
           const transferRow = page.getByText(new RegExp('UI-TRANSFER-' + width)).locator('..');
+          const cancelResponse = page.waitForResponse(response =>
+            response.request().method() === 'POST' && /\/api\/workflow\/custody-transfer\/\d+\/%D8%A5%D9%84%D8%BA%D8%A7%D8%A1$/.test(response.url()));
           await transferRow.getByRole('button', {name:'إلغاء', exact:true}).click();
+          assert.ok((await cancelResponse).ok(), 'custody-transfer cancellation request must succeed');
           await transferRow.getByText(/ملغى/).waitFor();
           await member.getByRole('button', { name: 'إلغاء تعيين أمين العهدة' }).click();
           await member.getByRole('button', { name: 'تعيين أمين عهدة', exact: true }).waitFor();
