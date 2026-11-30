@@ -21,7 +21,7 @@ def docker(*args):
     return subprocess.check_output(["docker", *args], text=True).strip()
 
 
-def verify(api, container, database):
+def verify(api, container, database, browser):
     cookies = CookieJar()
     session = request.build_opener(request.ProxyHandler({}), request.HTTPCookieProcessor(cookies))
     session.open(api + "/account/csrf", timeout=10).close()
@@ -74,6 +74,12 @@ def verify(api, container, database):
     settlement = f"/site-movements/{movement}/settlements"
     post(settlement, amount=30000, currency="EGP", paymentSource="مكتب", reference="P1")
     check(20000, 30000)
+    if browser:
+        frontend = Path(__file__).resolve().parents[3] / "FrontEnd"
+        context = dict(target=api.removesuffix("/api"), project=project,
+                       cookies=[dict(name=c.name, value=c.value) for c in cookies])
+        subprocess.run(["node", "tests/signed-cash-live.cjs"], cwd=frontend, input=json.dumps(context),
+                       text=True, check=True, timeout=120)
     receipt(30000, "R2")
     check(50000, 30000)
     post(settlement, amount=20000, currency="EGP", paymentSource="مكتب", reference="P2")
@@ -110,7 +116,9 @@ def verify(api, container, database):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--configuration", choices=("Debug", "Release"), default="Debug")
-    config = parser.parse_args().configuration
+    parser.add_argument("--browser", action="store_true")
+    options = parser.parse_args()
+    config = options.configuration
     dll = Path(__file__).resolve().parents[2] / f"src/EMG.WebApi/bin/{config}/net10.0/EMG.WebApi.dll"
     if not dll.is_file():
         raise SystemExit(f"Build EMG.WebApi in {config} before running this test")
@@ -154,7 +162,7 @@ def main():
                     time.sleep(0.3)
                 else:
                     raise RuntimeError("QA health check timed out")
-                verify(origin + "/api", container, database)
+                verify(origin + "/api", container, database, options.browser)
             finally:
                 server.terminate()
                 server.wait(timeout=20)
