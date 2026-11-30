@@ -265,6 +265,7 @@ export type EmgReportBuilderQuery = {
   snapshot: 'imported' | 'current' | 'both';
   sortBy: 'project' | 'category' | 'party' | 'date' | 'amount';
   includeUnresolved: boolean;
+  currency?: string;
 };
 
 export type EmgReportBuilderPresentation = 'detailed' | 'consolidated' | 'custom';
@@ -302,6 +303,7 @@ export type EmgReportBuilderPreview = {
     sourceRow: number | null;
     isUnresolved: boolean;
     diagnostic: string;
+    currency: string;
   }>;
   warnings: string[];
   isComplete: boolean;

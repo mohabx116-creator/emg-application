@@ -67,8 +67,8 @@ public sealed class ConsolidatedStatementService(EmgDbContext db, IAccountingCla
 
     private static ConsolidatedStatementRow BuildRow(AccountingClassificationPreview source)
     {
-        var visible = source.Lines.Where(item => item.IncludedInCurrentTotals).ToList();
-        var unresolvedLines = source.UnresolvedRecords;
+        var visible = source.Lines.Where(item => item.Currency == "EGP" && item.IncludedInCurrentTotals).ToList();
+        var unresolvedLines = source.UnresolvedRecords.Where(item => item.Currency == "EGP").ToList();
         var unresolved = unresolvedLines.Select(item => new UnresolvedRecordDiagnostic(item.EntityType, item.EntityId, item.Amount, item.Status,
             item.Provenance.SourceText, item.Provenance.SourceSheet, item.Provenance.SourceRow, item.Diagnostic)).ToList();
         var concrete = visible.Where(item => item.Classification is AccountingClassificationCode.ConcreteStation or AccountingClassificationCode.ContractorWorkmanship).Sum(item => item.Amount);

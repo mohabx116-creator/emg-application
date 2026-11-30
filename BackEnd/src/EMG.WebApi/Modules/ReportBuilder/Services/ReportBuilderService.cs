@@ -95,7 +95,8 @@ public sealed class ReportBuilderService(EmgDbContext db, IAccountingClassificat
             line.Status, line.Provenance.SourceText, line.Provenance.SourceSheet, line.Provenance.SourceRow,
             line.Resolution == ClassificationResolution.Unresolved, line.Diagnostic)
         {
-            IncludedInFinancialTotals = line.IncludedInCurrentTotals
+            IncludedInFinancialTotals = line.IncludedInCurrentTotals,
+            Currency = line.Currency
         };
     }
 
@@ -111,6 +112,7 @@ public sealed class ReportBuilderService(EmgDbContext db, IAccountingClassificat
     private static bool Matches(BuilderLine item, ReportBuilderQuery query)
     {
         var line = item.Line;
+        if (!string.IsNullOrWhiteSpace(query.Currency) && !line.Currency.Equals(query.Currency, StringComparison.OrdinalIgnoreCase)) return false;
         if (query.Categories is { Count: > 0 } && !query.Categories.Contains(line.Classification.ToString(), StringComparer.OrdinalIgnoreCase)) return false;
         if (query.Parties is { Count: > 0 } && !query.Parties.Contains(line.PartyName ?? string.Empty, StringComparer.OrdinalIgnoreCase)) return false;
         if (query.Dimensions is { Count: > 0 } && !query.Dimensions.Contains(Dimension(line.Classification), StringComparer.OrdinalIgnoreCase)) return false;
@@ -131,6 +133,7 @@ public sealed class ReportBuilderService(EmgDbContext db, IAccountingClassificat
         "category" => item.Line.Classification.ToString(),
         "party" => item.Line.PartyName ?? "غير محدد",
         "date" => item.Line.TransactionDate?.ToString("yyyy-MM-dd") ?? "بدون تاريخ",
+        "currency" => item.Line.Currency,
         "dimension" => Dimension(item.Line.Classification),
         _ => $"{item.ProjectCode} · {item.ProjectName}"
     };

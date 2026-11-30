@@ -21,6 +21,7 @@ internal static class ReportBuilderXlsxWriter
         ["dimension"] = new("البعد المالي", 26, row => row.Dimension),
         ["party"] = new("الطرف", 30, row => row.Party),
         ["date"] = new("التاريخ", 17, row => row.TransactionDate),
+        ["currency"] = new("العملة", 12, row => row.Currency),
         ["importedAmount"] = new("المستورد", 18, row => row.ImportedAmount),
         ["currentAmount"] = new("الحالي", 18, row => row.CurrentAmount),
         ["unresolvedAmount"] = new("غير محسوم", 18, row => row.UnresolvedAmount),
@@ -235,8 +236,9 @@ internal static class ReportBuilderXlsxWriter
         account.Set("H9", Total("ConcreteStation"));
         account.Set("I9", Total("Steel"));
         var workCategories = MasterCategories.Where(c => c.Column != "R" && c.Column != "S").Select(c => c.Category).Append("OtherWork");
-        decimal? works = showSummary && (project.HasRecoveredLedger || workCategories.Any(project.ByCategory.ContainsKey))
-            ? workCategories.Sum(c => Total(c) ?? 0m) : null;
+        decimal? works = showSummary && (project.HasRecoveredLedger || workCategories.Any(project.ByCategory.ContainsKey)
+            || transactions.Any(IsRecognizedSupplierWork))
+            ? workCategories.Sum(c => Total(c) ?? 0m) + transactions.Where(IsRecognizedSupplierWork).Sum(Value) : null;
         account.Set("K9", works);
         account.Set("K10", Total("OwnerFunding"));
         account.Set("K15", Total("OwnerFunding") - works);
@@ -267,6 +269,9 @@ internal static class ReportBuilderXlsxWriter
 
     private static decimal? Amount(ReportBuilderProjectAmounts project, string category, bool imported) =>
         project.ByCategory.TryGetValue(category, out var amount) ? imported ? amount.Imported : amount.Current : null;
+
+    private static bool IsRecognizedSupplierWork(ReportBuilderTransactionRow row) =>
+        row.Category == "SupplierSupply" && (row.EntityType is "supplier-supply-operational" or "historical-supplier-work");
 
     private static ReportWorksheet TransactionGrid(string name, IReadOnlyList<ReportBuilderTransactionRow> rows, ExportColumn[] columns, GridStyles styles) =>
         Grid(name, columns.Select(column => column.Label).ToArray(), columns.Select(column => column.Width).ToArray(),

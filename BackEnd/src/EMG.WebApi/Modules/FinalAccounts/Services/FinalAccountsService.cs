@@ -150,8 +150,18 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             .OrderBy(item => item.Category).ToList();
         var transfers = await db.HistoricalFundingLines.Where(f => f.Batch.ProjectId == projectId && f.Basis == "transfer_breakdown")
             .GroupBy(f => f.Currency).Select(g => new { Currency = g.Key, Amount = g.Sum(f => f.Amount) }).ToDictionaryAsync(g => g.Currency,g => g.Amount,cancellationToken);
+        var actualFeePaymentsByCurrency = await db.OfficeFeePayments.AsNoTracking()
+            .Where(p => p.ProjectId == projectId && (p.Status == "معتمد" || p.Status == "مرحّل"))
+            .GroupBy(p => p.Currency)
+            .Select(g => new { g.Key, Amount = g.Sum(p => p.Amount) })
+            .ToDictionaryAsync(p => p.Key, p => p.Amount, cancellationToken);
         var currencies = new List<CurrencyFinancialSummary> { new("EGP", totalOutgoing, unknownFunding && totalIncoming == 0 ? null : totalIncoming, unknownFunding ? null : cashBalance,
-            office.Fee, officePaid, office.Outstanding, transfers.GetValueOrDefault("EGP")) };
+            office.Fee, officePaid, office.Outstanding, transfers.GetValueOrDefault("EGP"))
+        {
+            OfficeAllocatedFunding = officePaid,
+            OfficeActualPayments = officeActualPayments,
+            OfficeOutstandingAfterActual = officeOutstandingAfterActual
+        } };
         var foreignReceipts = db.AdvancePayments.Where(p => p.ProjectId == projectId && p.Currency != "EGP" && (p.Status == "معتمد" || p.Status == "مرحّل"));
         var receipts = await foreignReceipts.Select(p => new { p.Currency, p.Amount })
             .Concat(db.ContractorPayments.Where(p => p.ProjectId == projectId && p.Status != "ملغى" && p.Currency != "EGP" && p.PaymentSource == "مالك مباشر").Select(p => new { p.Currency,p.Amount }))
@@ -164,16 +174,22 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             .Concat(db.HistoricalFundingLines.Where(f => f.Batch.ProjectId == projectId && f.Currency != "EGP" && f.Basis == "project_allocation")
                 .Select(f => new { f.Currency, f.Category, f.Amount })).ToListAsync(cancellationToken);
         foreach (var currency in receipts.Select(p => p.Currency).Union(site.Select(p => p.Currency)).Union(allocations.Select(p => p.Currency))
-            .Union(unlinked.Select(p => p.Currency)).Union(transfers.Keys).Where(c => c != "EGP"))
+            .Union(unlinked.Select(p => p.Currency)).Union(transfers.Keys).Union(actualFeePaymentsByCurrency.Keys).Where(c => c != "EGP"))
         {
             var costs = unlinked.Where(w => w.Currency == currency).ToDictionary(w => w.Category,w => w.Amount);
             costs["الموقع"] = costs.GetValueOrDefault("الموقع") + site.Where(p => p.Currency == currency && p.MovementType != "وارد").Sum(p => p.TotalAmount);
             var paid = allocations.Where(a => a.Currency == currency).GroupBy(a => FundingCategory(a.Category)).ToDictionary(g => g.Key,g => g.Sum(a => a.Amount));
             var payments = receipts.Where(p => p.Currency == currency).Sum(p => p.Amount) + site.Where(p => p.Currency == currency && p.MovementType == "وارد").Sum(p => p.TotalAmount);
             var works = costs.Values.Sum();
-            var officePayments = paid.GetValueOrDefault("المكتب");
-            var accrual = OfficeFeeCalculation.Calculate(works,project.OfficeSharePercentage,officePayments);
-            currencies.Add(new(currency,works,payments,payments-works,accrual.Fee,officePayments,accrual.Outstanding,transfers.GetValueOrDefault(currency)));
+            var officeAllocatedFunding = paid.GetValueOrDefault("المكتب");
+            var foreignOfficeActualPayments = actualFeePaymentsByCurrency.GetValueOrDefault(currency);
+            var accrual = OfficeFeeCalculation.Calculate(works,project.OfficeSharePercentage,officeAllocatedFunding);
+            currencies.Add(new(currency,works,payments,payments-works,accrual.Fee,officeAllocatedFunding,accrual.Outstanding,transfers.GetValueOrDefault(currency))
+            {
+                OfficeAllocatedFunding = officeAllocatedFunding,
+                OfficeActualPayments = foreignOfficeActualPayments,
+                OfficeOutstandingAfterActual = accrual.Fee - foreignOfficeActualPayments
+            });
             foreach (var category in costs.Keys.Union(paid.Keys).Where(c => c != "المكتب"))
                 sections.Add(new(category,currency,costs.GetValueOrDefault(category),paid.GetValueOrDefault(category),paid.GetValueOrDefault(category)-costs.GetValueOrDefault(category)));
         }

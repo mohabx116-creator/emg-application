@@ -58,8 +58,8 @@ const categories = [
   ['SupplierPayment', 'مدفوعات الموردين'], ['SiteSettlement', 'تسويات حركة الموقع'], ['CustodyTransfer', 'تحويلات العهدة'], ['OfficeFeePayment', 'سداد رسوم المكتب'], ['Unresolved', 'غير محسوم']
 ] as const;
 const categoryLabelMap: Record<string, string> = Object.fromEntries(categories);
-const groupOptions = [['project', 'المشروع'], ['category', 'التصنيف'], ['party', 'الطرف'], ['date', 'التاريخ'], ['dimension', 'البعد المالي']] as const;
-const columnOptions = [['project', 'المشروع'], ['category', 'التصنيف'], ['party', 'الطرف'], ['date', 'التاريخ'], ['importedAmount', 'المستورد'], ['currentAmount', 'الحالي'], ['unresolvedAmount', 'غير محسوم'], ['source', 'المصدر']] as const;
+const groupOptions = [['project', 'المشروع'], ['category', 'التصنيف'], ['party', 'الطرف'], ['date', 'التاريخ'], ['currency', 'العملة'], ['dimension', 'البعد المالي']] as const;
+const columnOptions = [['project', 'المشروع'], ['category', 'التصنيف'], ['party', 'الطرف'], ['date', 'التاريخ'], ['currency', 'العملة'], ['importedAmount', 'المستورد'], ['currentAmount', 'الحالي'], ['unresolvedAmount', 'غير محسوم'], ['source', 'المصدر']] as const;
 function transactionValue(row: EmgReportBuilderPreview['transactions'][number], column: string) {
   switch (column) {
     case 'project': return `${row.projectCode} · ${row.projectName}`;
@@ -117,6 +117,7 @@ export default function ReportBuilder() {
   const [detailLevel, setDetailLevel] = useState<'totals' | 'transactions' | 'both'>('both');
   const [sortBy, setSortBy] = useState<'project' | 'category' | 'party' | 'date' | 'amount'>('project');
   const [includeUnresolved, setIncludeUnresolved] = useState(true);
+  const [currency, setCurrency] = useState('EGP');
   const [result, setResult] = useState<EmgReportBuilderPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -156,7 +157,8 @@ export default function ReportBuilder() {
     columns: selectedColumns,
     snapshot,
     sortBy,
-    includeUnresolved
+    includeUnresolved,
+    currency
   });
   const run = () => {
     setLoading(true);
@@ -298,6 +300,7 @@ export default function ReportBuilder() {
           <FormControl fullWidth size="small"><InputLabel>النطاق</InputLabel><Select value={scope} label="النطاق" onChange={(event) => setScope(event.target.value as 'all' | 'selected')}><MenuItem value="all">كل المشاريع المسموح بها</MenuItem><MenuItem value="selected">مشاريع محددة</MenuItem></Select></FormControl>
           {scope === 'selected' && <FormControl fullWidth size="small"><InputLabel>المشاريع</InputLabel><Select multiple value={selectedProjects} label="المشاريع" onChange={(event) => setSelectedProjects(event.target.value as number[])} renderValue={(values) => projects.filter((project) => (values as number[]).includes(project.id)).map((project) => project.code).join('، ')}>{projects.map((project) => <MenuItem key={project.id} value={project.id}><Checkbox checked={selectedProjects.includes(project.id)} /><Typography>{project.name} · {project.code}</Typography></MenuItem>)}</Select></FormControl>}
           <Stack direction="row" spacing={1}><TextField fullWidth size="small" type="date" label="من تاريخ" InputLabelProps={{ shrink: true }} value={fromDate} onChange={(event) => setFromDate(event.target.value)} /><TextField fullWidth size="small" type="date" label="إلى تاريخ" InputLabelProps={{ shrink: true }} value={toDate} onChange={(event) => setToDate(event.target.value)} /></Stack>
+          <FormControl fullWidth size="small"><InputLabel>العملة</InputLabel><Select value={currency} label="العملة" onChange={(event) => setCurrency(event.target.value)}><MenuItem value="EGP">جنيه مصري (EGP)</MenuItem><MenuItem value="USD">دولار (USD)</MenuItem><MenuItem value="EUR">يورو (EUR)</MenuItem></Select></FormControl>
           <TextField size="small" label="الأطراف" placeholder="مقاول، مورد..." helperText="أسماء الأطراف مفصولة بفاصلة" value={parties} onChange={(event) => setParties(event.target.value)} />
           <FormControl fullWidth size="small"><InputLabel>لقطة البيانات</InputLabel><Select value={snapshot} label="لقطة البيانات" onChange={(event) => setSnapshot(event.target.value as typeof snapshot)}><MenuItem value="both">المستورد والحالي</MenuItem><MenuItem value="imported">المستورد التاريخي</MenuItem><MenuItem value="current">المعتمد والمرحّل الحالي</MenuItem></Select></FormControl>
           <FormControl fullWidth size="small"><InputLabel>مستوى التفاصيل</InputLabel><Select value={detailLevel} label="مستوى التفاصيل" onChange={(event) => setDetailLevel(event.target.value as typeof detailLevel)}><MenuItem value="totals">إجماليات فقط</MenuItem><MenuItem value="transactions">حركات فقط</MenuItem><MenuItem value="both">الإجماليات والحركات</MenuItem></Select></FormControl>

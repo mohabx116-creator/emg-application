@@ -48,7 +48,10 @@ public sealed record AccountingClassificationLine(
     ClassificationProvenance Provenance,
     string Diagnostic,
     DateTime? TransactionDate,
-    string PartyName);
+    string PartyName)
+{
+    public string Currency { get; init; } = "EGP";
+}
 
 public sealed record AccountingClassificationTotal(
     AccountingClassificationCode Classification,

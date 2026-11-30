@@ -21,8 +21,8 @@ public sealed class AccountingClassificationService(EmgDbContext db) : IAccounti
         if (!isGlobalAccess && (userId is null || !await db.UserProjectAssignments.AnyAsync(item => item.ProjectId == projectId && item.UserId == userId && item.IsActive, cancellationToken))) return null;
 
         var lines = new List<AccountingClassificationLine>();
-        var siteMovements = await db.SiteMovements.AsNoTracking().Where(item => item.ProjectId == projectId && item.Currency == "EGP" && item.MovementType != "وارد")
-            .Select(item => new RawLine("site-movement", item.Id, item.TotalAmount, item.Status, item.Reference, item.ExpenseCategory, item.Reference, item.MovementDate, item.PaidTo)).ToListAsync(cancellationToken);
+        var siteMovements = await db.SiteMovements.AsNoTracking().Where(item => item.ProjectId == projectId && item.MovementType != "وارد")
+            .Select(item => new RawLine("site-movement", item.Id, item.TotalAmount, item.Status, item.Reference, item.ExpenseCategory, item.Reference, item.MovementDate, item.PaidTo, item.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(siteMovements.Select(item => Resolve(item, AccountingClassificationCode.SiteExpense, "حركة موقع معتمدة كمصروف موقع")));
         var excavations = await db.ExcavationRecords.AsNoTracking().Where(item => item.ProjectId == projectId)
             .Select(item => new RawLine("excavation", item.Id, item.TotalAmount, item.Status, item.Notes, item.AccountCategory, item.Notes, item.ExcavationDate, item.Supplier == null ? null : item.Supplier.Name)).ToListAsync(cancellationToken);
@@ -48,43 +48,46 @@ public sealed class AccountingClassificationService(EmgDbContext db) : IAccounti
         var siteSettlements = await db.SiteMovementSettlements.AsNoTracking()
             .Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل"))
             .Select(item => new RawLine("site-settlement", item.Id, item.Amount, item.Status, item.Reference, item.PaymentSource,
-                item.Reference, item.PaymentDate, item.PaymentSource))
+                item.Reference, item.PaymentDate, item.PaymentSource, item.Currency))
             .ToListAsync(cancellationToken);
-        lines.AddRange(siteSettlements.Select(item => Resolve(item, AccountingClassificationCode.SiteSettlement,
-            "تسوية منظمة لحركة موقع؛ لا تضيف تكلفة عمل جديدة")));
+        lines.AddRange(siteSettlements.Select(item => Resolve(item,
+            item.PartyName == "مالك مباشر" ? AccountingClassificationCode.OwnerFunding : AccountingClassificationCode.SiteSettlement,
+            item.PartyName == "مالك مباشر"
+                ? "سداد مباشر من المالك؛ تمويل مالك مثبت مرة واحدة ولا يضيف تكلفة عمل"
+                : "تسوية منظمة لحركة موقع؛ لا تضيف تكلفة عمل جديدة")));
 
         var custodyTransfers = await db.CustodyTransfers.AsNoTracking()
-            .Where(item => item.ProjectId == projectId && item.Currency == "EGP")
+            .Where(item => item.ProjectId == projectId)
             .Select(item => new RawLine("custody-transfer", item.Id, item.Amount, item.Status, item.Reference,
                 (item.FromCustodianId.HasValue ? item.FromCustodianId.Value.ToString() : "office") + "->" +
                     (item.ToCustodianId.HasValue ? item.ToCustodianId.Value.ToString() : "office"),
-                item.Reference, item.TransferDate, item.Reference))
+                item.Reference, item.TransferDate, item.Reference, item.Currency))
             .ToListAsync(cancellationToken);
         lines.AddRange(custodyTransfers.Select(item => Resolve(item, AccountingClassificationCode.CustodyTransfer,
             "تحويل عهدة معتمد؛ لا يضيف تمويل مالك أو تكلفة عمل")));
 
         var officeFeePayments = await db.OfficeFeePayments.AsNoTracking()
-            .Where(item => item.ProjectId == projectId && item.Currency == "EGP")
+            .Where(item => item.ProjectId == projectId)
             .Select(item => new RawLine("office-fee-payment", item.Id, item.Amount, item.Status, item.Reference,
-                item.FundingSource, item.Notes, item.PaymentDate, item.FundingSource))
+                item.FundingSource, item.Notes, item.PaymentDate, item.FundingSource, item.Currency))
             .ToListAsync(cancellationToken);
         lines.AddRange(officeFeePayments.Select(item => Resolve(item, AccountingClassificationCode.OfficeFeePayment,
             "سداد رسوم مكتب؛ منفصل عن تكلفة العمل وتمويل المالك")));
 
-        var advances = await db.AdvancePayments.AsNoTracking().Where(item => item.ProjectId == projectId && item.Currency == "EGP").Select(item => new RawLine("advance-payment", item.Id, item.Amount, item.Status, item.Notes, null, item.Notes, item.PaymentDate, item.PayerName)).ToListAsync(cancellationToken);
+        var advances = await db.AdvancePayments.AsNoTracking().Where(item => item.ProjectId == projectId).Select(item => new RawLine("advance-payment", item.Id, item.Amount, item.Status, item.Notes, null, item.Notes, item.PaymentDate, item.PayerName, item.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(advances.Select(item => Resolve(item, AccountingClassificationCode.OwnerFunding, "إيصال/تمويل من المالك أو الدافع")));
         var advanceIds = advances.Select(item => item.EntityId).ToArray();
-        var allocations = await db.AdvanceAllocations.AsNoTracking().Where(item => advanceIds.Contains(item.AdvancePaymentId)).Select(item => new RawLine("advance-allocation", item.Id, item.Amount, item.AdvancePayment.Status, item.Notes, item.AccountCategory, item.Notes, item.AllocationDate, item.AccountCategory)).ToListAsync(cancellationToken);
+        var allocations = await db.AdvanceAllocations.AsNoTracking().Where(item => advanceIds.Contains(item.AdvancePaymentId)).Select(item => new RawLine("advance-allocation", item.Id, item.Amount, item.AdvancePayment.Status, item.Notes, item.AccountCategory, item.Notes, item.AllocationDate, item.AccountCategory, item.AdvancePayment.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(allocations.Select(item => item.StoredCategory == "المكتب"
             ? Resolve(item, AccountingClassificationCode.OfficePayment, "توزيع دفعة تحت الحساب على المكتب")
             : Resolve(item, AccountingClassificationCode.FundingAllocation, "توزيع دفعة تحت الحساب؛ ليس إيصالًا جديدًا")));
 
-        var siteReceipts = await db.SiteMovements.AsNoTracking().Where(item => item.ProjectId == projectId && item.Currency == "EGP" && item.MovementType == "وارد")
-            .Select(item => new RawLine("site-receipt",item.Id,item.TotalAmount,item.Status,item.Reference,null,item.Description,item.MovementDate,item.PaidTo)).ToListAsync(cancellationToken);
+        var siteReceipts = await db.SiteMovements.AsNoTracking().Where(item => item.ProjectId == projectId && item.MovementType == "وارد")
+            .Select(item => new RawLine("site-receipt",item.Id,item.TotalAmount,item.Status,item.Reference,null,item.Description,item.MovementDate,item.PaidTo,item.Currency)).ToListAsync(cancellationToken);
         var directSupplier = await db.SupplierPayments.Where(p => p.ProjectId == projectId && p.PaymentSource == "مالك مباشر")
             .Select(p => new RawLine("owner-supplier-payment",p.Id,p.Amount,p.Status,p.Notes,null,p.Notes,p.PaymentDate,p.Supplier.Name)).ToListAsync(cancellationToken);
-        var directContractor = await db.ContractorPayments.Where(p => p.ProjectId == projectId && p.Currency == "EGP" && p.Status != "ملغى" && p.PaymentSource == "مالك مباشر")
-            .Select(p => new RawLine("owner-contractor-payment",p.Id,p.Amount,p.Status,p.Reference,null,p.Reference,p.PaymentDate,p.Contractor.Name)).ToListAsync(cancellationToken);
+        var directContractor = await db.ContractorPayments.Where(p => p.ProjectId == projectId && p.Status != "ملغى" && p.PaymentSource == "مالك مباشر")
+            .Select(p => new RawLine("owner-contractor-payment",p.Id,p.Amount,p.Status,p.Reference,null,p.Reference,p.PaymentDate,p.Contractor.Name,p.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(siteReceipts.Concat(directSupplier).Concat(directContractor)
             .Select(p => Resolve(p,AccountingClassificationCode.OwnerFunding,"دفعات مشروع مثبتة")));
 
@@ -200,11 +203,13 @@ public sealed class AccountingClassificationService(EmgDbContext db) : IAccounti
 
     private static AccountingClassificationLine Resolve(RawLine item, AccountingClassificationCode code, string evidence) =>
         new(item.EntityType, item.EntityId, code, ClassificationResolution.Resolved, item.Amount, item.Status,
-            IsFinanciallyVisible(item.Status), ParseProvenance(item.ProvenanceText, evidence), string.Empty, item.TransactionDate, item.PartyName ?? string.Empty);
+            IsFinanciallyVisible(item.Status), ParseProvenance(item.ProvenanceText, evidence), string.Empty, item.TransactionDate, item.PartyName ?? string.Empty)
+        { Currency = item.Currency };
 
     private static AccountingClassificationLine Unresolved(RawLine item, string diagnostic) =>
         new(item.EntityType, item.EntityId, AccountingClassificationCode.Unresolved, ClassificationResolution.Unresolved, item.Amount, item.Status,
-            IsFinanciallyVisible(item.Status), ParseProvenance(item.ProvenanceText, "Unresolved"), diagnostic, item.TransactionDate, item.PartyName ?? string.Empty);
+            IsFinanciallyVisible(item.Status), ParseProvenance(item.ProvenanceText, "Unresolved"), diagnostic, item.TransactionDate, item.PartyName ?? string.Empty)
+        { Currency = item.Currency };
 
     private static ClassificationProvenance ParseProvenance(string? text, string evidence = "")
     {
@@ -222,5 +227,5 @@ public sealed class AccountingClassificationService(EmgDbContext db) : IAccounti
     private static string Normalize(string? value) => string.Join(string.Empty, (value ?? string.Empty).Trim().ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         .Replace("ة", "ه").Replace("ى", "ي").Replace("أ", "ا").Replace("إ", "ا").Replace("آ", "ا");
 
-    private sealed record RawLine(string EntityType, int EntityId, decimal Amount, string Status, string? ProvenanceText, string? StoredCategory, string? SourceText, DateTime? TransactionDate, string? PartyName);
+    private sealed record RawLine(string EntityType, int EntityId, decimal Amount, string Status, string? ProvenanceText, string? StoredCategory, string? SourceText, DateTime? TransactionDate, string? PartyName, string Currency = "EGP");
 }

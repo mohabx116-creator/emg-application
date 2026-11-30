@@ -87,6 +87,9 @@ public sealed class AccountingClassificationTests
         await db.SaveChangesAsync();
         db.CustodyTransfers.Add(new CustodyTransfer { ProjectId = project.Id, FromCustodianId = user.Id, Amount = 500m, Currency = "EGP", TransferDate = new DateTime(2026, 3, 1), Reference = "TR-1", Status = "مرحّل", CreatedByUserId = user.Id });
         db.OfficeFeePayments.Add(new OfficeFeePayment { ProjectId = project.Id, Amount = 125m, Currency = "EGP", PaymentDate = new DateTime(2026, 3, 2), FundingSource = "مكتب", Reference = "FEE-1", Status = "مرحّل", CreatedByUserId = user.Id });
+        var directWork = new SiteMovement { ProjectId = project.Id, TotalAmount = 900m, Currency = "EGP", MovementType = "مصروفات", Description = "Direct owner work", ExpenseCategory = "تشغيل", Status = "مرحّل" };
+        db.SiteMovements.Add(directWork);
+        db.SiteMovementSettlements.Add(new SiteMovementSettlement { ProjectId = project.Id, Amount = 900m, Currency = "EGP", PaymentSource = "مالك مباشر", Reference = "OWNER-1", Status = "مرحّل" });
         await db.SaveChangesAsync();
 
         var preview = await new AccountingClassificationService(db).PreviewAsync(project.Id, null, true, CancellationToken.None);
@@ -96,7 +99,8 @@ public sealed class AccountingClassificationTests
         Assert.Equal(125m, Total(preview, AccountingClassificationCode.OfficeFeePayment));
         Assert.Contains(preview.Lines, item => item.EntityType == "custody-transfer" && item.Classification == AccountingClassificationCode.CustodyTransfer);
         Assert.Contains(preview.Lines, item => item.EntityType == "office-fee-payment" && item.Classification == AccountingClassificationCode.OfficeFeePayment);
-        Assert.DoesNotContain(preview.Lines, item => item.Classification == AccountingClassificationCode.OwnerFunding);
+        Assert.Contains(preview.Lines, item => item.EntityType == "site-settlement" && item.Classification == AccountingClassificationCode.OwnerFunding && item.Amount == 900m);
+        Assert.Equal(900m, Total(preview, AccountingClassificationCode.OwnerFunding));
     }
 
     [Fact]

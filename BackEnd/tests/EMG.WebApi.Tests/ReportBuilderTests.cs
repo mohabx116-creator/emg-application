@@ -75,6 +75,28 @@ public sealed class ReportBuilderTests
     }
 
     [Fact]
+    public async Task Preview_FiltersCurrencyWithoutCombiningSupportedCurrencies()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = CreateDb(connection);
+        await db.Database.EnsureCreatedAsync();
+        var project = new Project { Name = "Currency report", Code = "CUR" };
+        db.Add(project);
+        db.SiteMovements.AddRange(
+            new SiteMovement { Project = project, TotalAmount = 100m, Currency = "EGP", Status = "معتمد", MovementDate = new DateTime(2026, 4, 1) },
+            new SiteMovement { Project = project, TotalAmount = 20m, Currency = "USD", Status = "معتمد", MovementDate = new DateTime(2026, 4, 1) });
+        await db.SaveChangesAsync();
+
+        var result = await CreateService(db).PreviewAsync(new ReportBuilderQuery(Currency: "USD"), null, true, CancellationToken.None);
+
+        var row = Assert.Single(result.Transactions);
+        Assert.Equal("USD", row.Currency);
+        Assert.Equal(20m, row.CurrentAmount);
+        Assert.Equal(20m, result.Summary.Single().CurrentAmount);
+    }
+
+    [Fact]
     public void Controller_RequiresAuthenticationAndReportsPermission()
     {
         var type = typeof(ReportBuilderController);

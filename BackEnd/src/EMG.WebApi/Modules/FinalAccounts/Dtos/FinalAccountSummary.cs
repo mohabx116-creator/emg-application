@@ -60,7 +60,12 @@ public sealed record SectionFinancialSummary(string Category, string Currency, d
 }
 
 public sealed record CurrencyFinancialSummary(string Currency, decimal Works, decimal? Payments, decimal? CashBalance,
-    decimal OfficeFee, decimal OfficePayments, decimal OfficeOutstanding, decimal ReferenceTransfers);
+    decimal OfficeFee, decimal OfficePayments, decimal OfficeOutstanding, decimal ReferenceTransfers)
+{
+    public decimal OfficeAllocatedFunding { get; init; }
+    public decimal OfficeActualPayments { get; init; }
+    public decimal OfficeOutstandingAfterActual { get; init; }
+}
 
 public sealed record ConfirmedCashMovements(string Currency, decimal OfficeReceipts,
     decimal EngineerReceipts, decimal UnattributedReceipts, decimal RecordedExternalPayments, decimal NetTransfersIntoOffice,

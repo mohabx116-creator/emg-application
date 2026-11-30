@@ -12,7 +12,8 @@ public sealed record ReportBuilderQuery(
     IReadOnlyList<string>? Columns = null,
     string Snapshot = "both",
     string SortBy = "project",
-    bool IncludeUnresolved = true);
+    bool IncludeUnresolved = true,
+    string Currency = "EGP");
 
 public sealed record ReportBuilderPreview(
     DateTime GeneratedAtUtc,
@@ -70,4 +71,5 @@ public sealed record ReportBuilderTransactionRow(
     string Diagnostic)
 {
     internal bool IncludedInFinancialTotals { get; init; }
+    public string Currency { get; init; } = "EGP";
 }
