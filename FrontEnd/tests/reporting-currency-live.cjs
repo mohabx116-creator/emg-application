@@ -22,6 +22,50 @@ async function main() {
   const origin = `http://127.0.0.1:${port}`;
   const browser = await chromium.launch({ channel: process.env.EMG_BROWSER_CHANNEL || undefined });
   try {
+    async function dashboard(base, label) {
+      const context = await browser.newContext({ serviceWorkers: 'block' });
+      try {
+        await context.addCookies(cookies.map(cookie => ({ ...cookie, url: base })));
+        const page = await context.newPage();
+        // Isolate the two display magnitudes from the authenticated QA ledger.
+        for (const resource of ['projects', 'suppliers']) {
+          await page.route('**/api/' + resource, async route => {
+            const res = await route.fetch();
+            assert.equal(res.status(), 200);
+            const [row] = await res.json();
+            assert.ok(row);
+            const json = resource === 'suppliers' ? [{ ...row, remaining: 67250637.45 }] :
+              [{ ...row, cashBalance: -37192353.95, historicalFundingUnknown: true, historicalFundingBasis: 'conflicting_ownership' }];
+            await route.fulfill({ response: res, json });
+          });
+        }
+        for (const width of label === 'before' ? [400] : [320, 390, 400, 768, 1440]) {
+          await page.setViewportSize({ width, height: 900 });
+          await page.goto(base + '/emg');
+          for (const value of ['67,250,637.45 ج.م', '37,192,353.95 ج.م']) {
+            const amount = page.getByText(value, { exact: true }).first();
+            await amount.waitFor();
+            await page.evaluate(() => document.fonts.ready);
+            if (label === 'after') assert.ok(await amount.evaluate(el => {
+              const card = el.closest('.MuiCard-root').getBoundingClientRect();
+              const range = document.createRange();
+              range.selectNodeContents(el);
+              return Array.from(range.getClientRects()).every(r => r.left >= card.left - 1 && r.right <= card.right + 1);
+            }), width + 'px clipped ' + value);
+          }
+          if (label === 'after') await page.getByText(/تعارض في إسناد التمويل التاريخي/).first().waitFor();
+          await page.screenshot({ path: join(output, 'dashboard-' + label + '-' + width + '.png'), fullPage: true });
+        }
+      } finally { await context.close(); }
+    }
+    if (process.env.EMG_QA_PRIOR_DIST) {
+      const { preview: serve } = await import('vite');
+      const prior = await serve({ build: { outDir: process.env.EMG_QA_PRIOR_DIST },
+        preview: { host: '127.0.0.1', port: 0, open: false, proxy: { '/api': target } } });
+      try { await dashboard('http://127.0.0.1:' + prior.httpServer.address().port, 'before'); }
+      finally { await prior.close(); }
+    }
+    await dashboard(origin, 'after');
     for (const width of [1440, 390]) {
       const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
       await context.addCookies(cookies.map((cookie) => ({ ...cookie, url: origin })));

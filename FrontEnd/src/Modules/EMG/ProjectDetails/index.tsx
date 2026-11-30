@@ -448,7 +448,6 @@ function FinancialPanels({
                   { label: isArabic ? 'إجمالي ما دفعه المالك شامل الأتعاب' : 'Owner payments including fees', value: verifiedBalance(account.ownerPaymentsIncludingFees) },
                   { label: 'أتعاب المكتب المسددة فعليًا', value: verifiedBalance(account.officeActualPayments) },
                   { label: 'المتبقي من أتعاب المكتب', value: verifiedBalance(account.officeOutstandingAfterActual) },
-                  { label: 'تقدير النقدية وفق التمويل الإجمالي', value: verifiedBalance(account.officeCashExpectation) },
                   { label: 'النقدية المثبتة لدى المكتب', value: verifiedBalance(account.officeCashBalance) },
                   { label: 'إجمالي النقدية المثبتة للمشروع', value: verifiedBalance(account.totalConfirmedProjectCash) }
                 ].map((metric) => (

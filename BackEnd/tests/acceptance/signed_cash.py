@@ -283,6 +283,27 @@ def verify(api, container, database, browser):
 
     financials = numeric_cells(f"/reports/projects/{project}.xlsx", 6)
     assert tuple(financials[k] for k in ("K9","K10","K15","I13")) == (70000,130000,60000,3500)
+    legacy = post("/projects", name="Legacy custody QA", code="QA-UNATTR", officeSharePercentage=20)["id"]
+    post("/advances", projectId=legacy, amount=50000, currency="EGP", reference="QA-unattributed")
+    post("/site-movements", projectId=legacy, amount=50000, currency="EGP", movementType="وارد",
+         description="QA legacy owner payment", fundingSource="مالك مباشر")
+    post("/site-movements", projectId=legacy, amount=39223, movementType="مصروفات",
+         expenseCategory="تشغيل", description="QA site work")
+    post(f"/suppliers/{supplier}/supplies", projectId=legacy, itemName="QA materials", supplyType="خامات",
+         unit="m", quantity=1, unitPrice=15000, invoiceNumber="QA-unattributed-materials")
+    summary = get(f"/final-accounts/projects/{legacy}")
+    assert (summary["totalWorks"], summary["recognizedOwnerFunding"], summary["clientBalance"],
+            summary["netBeforeOfficeShare"]) == (54223, 100000, 45777, 15000)
+    cash, = summary["confirmedCashMovements"]
+    assert (cash["unattributedReceipts"], cash["confirmedOfficePosition"], cash["confirmedEngineerPosition"],
+            summary["officeCashExpectation"]) == (50000, 0, 0, None)
+    path = f"/reports/projects/{legacy}.xlsx"
+    cells = numeric_cells(path, 6)
+    assert tuple(cells[k] for k in ("K9","K10","K15","H13","I13","N12","N13")) == (
+        54223, 100000, 45777, Decimal(".2"), Decimal("10844.60"), 0, Decimal("10844.60"))
+    with session.open(api + path, timeout=20) as response, ZipFile(BytesIO(response.read())) as book:
+        sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet6.xml"))
+        assert sheet.find(".//{*}c[@r='J15']/{*}is/{*}t").text == "رصيد العميل"
     statement_cells = numeric_cells(f"/contractors/statements/{sid}.xlsx", 1)
     assert tuple(statement_cells[k] for k in ("D9","F9","G9","B11","B12")) == (1,5000,5000,5000,0)
     for table in ("supplier_payments", "contractor_payments", "site_movement_settlements"):

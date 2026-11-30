@@ -117,9 +117,6 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var cashBalance = decimal.Round(totalIncoming - totalOutgoing, 2);
         var unknownFunding = ownershipConflict || sourceControl == null && await db.HistoricalImportBatches.AnyAsync(b => b.ProjectId == projectId && b.Status == "POSTED" && b.MappingVersion == "universal-v1.1", cancellationToken)
             && !funding.Any(f => f.Basis == "main_schedule_entry" || f.Basis == "signed_schedule_adjustment");
-        var officeCashOutflows = siteOfficeSettlementTotal + supplierPayments.GetValueOrDefault(false) + contractorPayments.GetValueOrDefault(false);
-        var ownerDirectOutflows = siteOwnerSettlementTotal + supplierPayments.GetValueOrDefault(true) + contractorPayments.GetValueOrDefault(true);
-        decimal? officeCashExpectation = unknownFunding ? null : decimal.Round(totalIncoming - ownerDirectOutflows - officeCashOutflows, 2);
         var warnings = new List<string>();
         var cashMovements = await CustodyPositionReader.ReadAsync(db, projectId, cancellationToken);
         foreach (var cash in cashMovements)
@@ -220,7 +217,9 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             OfficeActualPayments = officeActualPayments,
             DirectOwnerOfficeFeePayments = feePaymentsBySource.GetValueOrDefault("مالك مباشر"),
             OfficeOutstandingAfterActual = officeOutstandingAfterActual,
-            OfficeCashExpectation = officeCashExpectation,
+            // Compatibility field: unresolved receipts prevent a complete office cash estimate.
+            OfficeCashExpectation = !unknownFunding && cashMovements.SingleOrDefault(c => c.Currency == "EGP") is { UnattributedReceipts: 0 } egp
+                ? egp.ConfirmedOfficePosition : null,
             ConfirmedCashMovements = cashMovements,
             SiteSettlementTotal = siteSettlementTotal,
             SiteOfficeSettlementTotal = siteOfficeSettlementTotal,

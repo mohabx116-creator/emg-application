@@ -356,10 +356,9 @@ export default function EmgReportsDetails() {
     { label: 'الدافع', value: account.payerName || '—' },
     { label: 'إجمالي دفعات تمويل الأعمال', value: verifiedBalance(account.historicalFundingUnknown && !account.totalIncoming ? null : account.totalIncoming), tone: 'success' },
     { label: 'إجمالي الصادر', value: formatMoney(account.totalOutgoing ?? account.totalExpenses) },
-    { label: 'الرصيد قبل نصيب المكتب', value: verifiedBalance(account.netBeforeOfficeShare) },
     { label: `نصيب المكتب (${account.officeSharePercentage}%)`, value: verifiedBalance(account.officeShareAmount) },
     { label: 'أتعاب المكتب المسددة فعليًا', value: verifiedBalance(account.officeActualPayments) },
-    { label: 'تقدير النقدية وفق التمويل الإجمالي', value: verifiedBalance(account.officeCashExpectation) },
+    { label: 'النقدية المثبتة لدى المكتب', value: verifiedBalance(account.officeCashBalance) },
     ...(account.confirmedCashMovements ?? []).flatMap(cash => [
       { label: `مقبوضات المكتب المثبتة (${cash.currency})`, value: formatMoney(cash.officeReceipts, cash.currency) },
       { label: `مقبوضات المهندسين المثبتة (${cash.currency})`, value: formatMoney(cash.engineerReceipts, cash.currency) },
@@ -589,6 +588,9 @@ export default function EmgReportsDetails() {
               ))}
             </Grid>
 
+            <Typography variant="body2" sx={{ mt: 1.5 }}>
+              فرق إجمالي الأعمال عن المصروفات المسجلة: {verifiedBalance(account.netBeforeOfficeShare)}
+            </Typography>
             {audit.checks.some((c) => !c.isValid) && (
               <>
                 <Divider sx={{ my: 1.75 }} />

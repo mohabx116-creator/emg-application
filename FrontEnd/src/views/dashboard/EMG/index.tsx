@@ -206,8 +206,8 @@ function StackedMetricCard({
         }
       }}
     >
-      <CardContent sx={{ width: '100%', py: 1.5, px: 2, '&:last-child': { pb: 1.5 } }}>
-        <Stack direction="row" spacing={1.5} alignItems="center">
+      <CardContent sx={{ width: '100%', minWidth: 0, boxSizing: 'border-box', containerType: 'inline-size', py: 1.5, px: 2, '&:last-child': { pb: 1.5 } }}>
+        <Stack direction="row" gap={1.5} alignItems="center" sx={{ '@container (max-width: 220px)': { flexDirection: 'column', alignItems: 'flex-start' } }}>
           <Box
             sx={{
               width: 42,
@@ -227,7 +227,7 @@ function StackedMetricCard({
               variant="h4"
               sx={{
                 fontWeight: 800,
-                fontSize: { xs: '1.05rem', sm: '1.2rem' },
+                fontSize: 'clamp(1rem, 8cqi, 1.2rem)',
                 fontVariantNumeric: 'tabular-nums',
                 lineHeight: 1.2
               }}
@@ -657,7 +657,7 @@ export default function EmgDashboard() {
           <Grid size={{ xs: 12, lg: 6 }}>
             <Grid container spacing={2} sx={{ height: '100%' }}>
               {hasFinancialAccess && !suppliersError && canReadSuppliers && (
-                <Grid size={{ xs: 6 }}>
+                <Grid size={{ xs: 12, sm: 6 }}>
                   <StackedMetricCard
                     title="متبقي الموردين"
                     value={fmt(totals.supplierRemaining)}
@@ -667,7 +667,7 @@ export default function EmgDashboard() {
                 </Grid>
               )}
               {hasFinancialAccess && canReadProjects && !projectsError && canReadAdvances && (
-                <Grid size={{ xs: 6 }}>
+                <Grid size={{ xs: 12, sm: 6 }}>
                   <StackedMetricCard
                     title={funding.partial ? 'الأرصدة المدينة المعلومة فقط' : 'الأرصدة المدينة المثبتة'}
                     value={fmt(totals.due)}

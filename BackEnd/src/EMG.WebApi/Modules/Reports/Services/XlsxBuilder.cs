@@ -413,7 +413,7 @@ internal static partial class XlsxBuilder
             else SetNumber(worksheet, $"{Column(i + 4)}10", incoming, ns);
         }
         SetNumber(worksheet, "K9", account.TotalOutgoing, ns);
-        SetText(worksheet, "J15", "الرصيد النقدي", ns);
+        SetText(worksheet, "J15", "رصيد العميل", ns);
         if (account.HistoricalFundingUnknown)
         {
             ClearCell(worksheet, "K10", ns);
@@ -814,12 +814,12 @@ internal static partial class XlsxBuilder
             new[] { "تسويات حركة الموقع", N(report.FinalAccount.SiteSettlementTotal) },
             new[] { "تسويات المكتب", N(report.FinalAccount.SiteOfficeSettlementTotal) },
             new[] { "تسويات المالك المباشر", N(report.FinalAccount.SiteOwnerSettlementTotal) },
-            new[] { "النقدية الفعلية المتوقعة", report.FinalAccount.OfficeCashExpectation is decimal expected ? N(expected) : "" },
+            new[] { "النقدية المثبتة لدى المكتب", report.FinalAccount.OfficeCashBalance is decimal confirmed ? N(confirmed) : "" },
             Array.Empty<string>(),
             new[] { "إجمالي المصروفات النقدية", N(report.FinalAccount.TotalExpenses) },
             new[] { "صافي المشروع بعد نصيب المكتب", N(report.FinalAccount.NetAfterOfficeShare) },
             new[] { "رصيد الدافع", report.FinalAccount.HistoricalFundingUnknown ? "" : N(report.FinalAccount.PayerBalance) },
-            new[] { "الرصيد النقدي", report.FinalAccount.CashBalance is decimal cash ? N(cash) : "" },
+            new[] { "رصيد العميل", report.FinalAccount.CashBalance is decimal cash ? N(cash) : "" },
             new[] { "حالة الرصيد", report.FinalAccount.BalanceStatus }
         };
         if (report.FinalAccount.OutgoingByCategory.Count > 0)
