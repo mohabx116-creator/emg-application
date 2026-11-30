@@ -18,6 +18,8 @@ public sealed record ProjectSummary(
     public decimal? ClientBalance => CashBalance;
     public decimal? RecognizedOwnerFunding => TotalPayments;
     public decimal? OfficeCashExpectation { get; init; }
+    public decimal? OfficeCashBalance { get; init; }
+    public decimal? TotalConfirmedProjectCash { get; init; }
     public string HistoricalFundingBasis { get; init; } = "operational";
     public bool HistoricalFundingUnknown { get; init; }
     public IReadOnlyList<string> FinancialWarnings { get; init; } = [];

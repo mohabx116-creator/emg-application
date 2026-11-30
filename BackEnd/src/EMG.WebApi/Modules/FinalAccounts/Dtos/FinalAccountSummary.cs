@@ -28,8 +28,14 @@ public sealed record FinalAccountSummary(
     public decimal TotalOutgoing { get; init; }
     public decimal OfficePaid { get; init; }
     public decimal OfficeNetDue { get; init; }
+    public decimal OfficeAllocatedFunding { get; init; }
+    public decimal OfficeActualPayments { get; init; }
+    public decimal OfficeOutstandingAfterActual { get; init; }
     public decimal? OfficeCashExpectation { get; init; }
     public IReadOnlyList<ConfirmedCashMovements> ConfirmedCashMovements { get; init; } = [];
+    public decimal? OfficeCashBalance => ConfirmedCashMovements.SingleOrDefault(x => x.Currency == "EGP")?.ConfirmedOfficePosition;
+    public decimal? TotalConfirmedProjectCash => ConfirmedCashMovements.SingleOrDefault(x => x.Currency == "EGP") is { } cash
+        ? cash.ConfirmedOfficePosition + cash.ConfirmedEngineerPosition : null;
     public decimal SiteSettlementTotal { get; init; }
     public decimal SiteOfficeSettlementTotal { get; init; }
     public decimal SiteOwnerSettlementTotal { get; init; }
@@ -55,7 +61,11 @@ public sealed record CurrencyFinancialSummary(string Currency, decimal Works, de
     decimal OfficeFee, decimal OfficePayments, decimal OfficeOutstanding, decimal ReferenceTransfers);
 
 public sealed record ConfirmedCashMovements(string Currency, decimal OfficeReceipts,
-    decimal EngineerReceipts, decimal UnattributedReceipts, decimal RecordedExternalPayments)
+    decimal EngineerReceipts, decimal UnattributedReceipts, decimal RecordedExternalPayments, decimal NetTransfersIntoOffice,
+    decimal EngineerPayments = 0,
+    IReadOnlyDictionary<int, decimal>? EngineerCustodyPositions = null)
 {
+    public decimal ConfirmedOfficePosition => OfficeReceipts + NetTransfersIntoOffice - RecordedExternalPayments;
+    public decimal ConfirmedEngineerPosition => EngineerReceipts - EngineerPayments - NetTransfersIntoOffice;
     public decimal AttributedReceiptsLessExternalPayments => OfficeReceipts + EngineerReceipts - RecordedExternalPayments;
 }

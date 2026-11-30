@@ -12,7 +12,11 @@ internal static class CustodyAssignmentGuard
                 $"SELECT pg_advisory_xact_lock(hashtext('emg.custody'), {projectId})", ct);
     }
 
-    internal static Task<bool> HasEffectiveReceiptsAsync(EmgDbContext db, int projectId, int custodianId, CancellationToken ct) =>
-        db.AdvancePayments.AnyAsync(p => p.ProjectId == projectId && p.ReceivingCustodianId == custodianId &&
-            (p.Status == "معتمد" || p.Status == "مرحّل") && p.Amount > 0, ct);
+    internal static async Task<bool> HasOpenPositionAsync(EmgDbContext db, int projectId, int custodianId, CancellationToken ct)
+    {
+        foreach (var currency in new[] { "EGP", "USD", "EUR" })
+            if (await Advances.Services.CustodyTransferReader.PositionAsync(db, projectId, currency, custodianId, ct) != 0)
+                return true;
+        return false;
+    }
 }

@@ -96,6 +96,9 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var totalOutgoing = outgoingByCategory.Values.Sum();
         var officePaid = incomingByCategory.GetValueOrDefault("المكتب");
         var office = OfficeFeeCalculation.Calculate(totalOutgoing, project.OfficeSharePercentage, officePaid);
+        var officeActualPayments = await db.OfficeFeePayments.Where(p => p.ProjectId == projectId && p.Currency == "EGP" &&
+            (p.Status == "معتمد" || p.Status == "مرحّل")).SumAsync(p => p.Amount, cancellationToken);
+        var officeOutstandingAfterActual = Math.Max(0m, office.Fee - officeActualPayments);
         var officeShareAmount = office.Fee;
         var netBeforeOfficeShare = totalOutgoing - totalExpenses;
         var netAfterOfficeShare = netBeforeOfficeShare - officeShareAmount;
@@ -192,6 +195,9 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             CashBalanceStatus = unknownFunding ? "الرصيد غير محدد" : cashBalance > 0 ? "العميل له فلوس" : cashBalance < 0 ? "لنا مستحقات لدى العميل" : "الحساب متوازن",
             OfficePaid = officePaid,
             OfficeNetDue = office.Outstanding,
+            OfficeAllocatedFunding = officePaid,
+            OfficeActualPayments = officeActualPayments,
+            OfficeOutstandingAfterActual = officeOutstandingAfterActual,
             OfficeCashExpectation = officeCashExpectation,
             ConfirmedCashMovements = cashMovements,
             SiteSettlementTotal = siteSettlementTotal,

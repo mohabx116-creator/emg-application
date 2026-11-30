@@ -3,6 +3,7 @@ using EMG.Api.Modules.SiteMovements.Dtos;
 using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
 using Microsoft.EntityFrameworkCore;
+using EMG.Api.Modules.Advances.Services;
 
 namespace EMG.Api.Modules.SiteMovements.Services;
 
@@ -73,8 +74,10 @@ public sealed class SiteMovementSettlementsService(EmgDbContext db) : ISiteMovem
         var projectId = movements[0].ProjectId;
         var currency = NormalizeCurrency(request.Currency ?? movements[0].Currency);
         if (request.Amount <= 0) throw new SiteMovementSettlementException("قيمة التسوية يجب أن تكون أكبر من صفر.");
-        if (request.PaymentSource is not ("مكتب" or "مالك مباشر"))
-            throw new SiteMovementSettlementException("مصدر التسوية يجب أن يكون مكتب أو مالك مباشر.");
+        if (request.PaymentSource is not ("مكتب" or "مالك مباشر" or "مهندس"))
+            throw new SiteMovementSettlementException("مصدر التسوية غير مدعوم.");
+        try { await PaymentCustodyGuard.ValidateAsync(db, projectId, request.PaymentSource, request.Custody, cancellationToken); }
+        catch (InvalidOperationException ex) { throw new SiteMovementSettlementException(ex.Message); }
         if (currency is not ("EGP" or "USD")) throw new SiteMovementSettlementException("العملة غير مدعومة للتسويات.");
         if (movements.Any(item => item.ProjectId != projectId || NormalizeCurrency(item.Currency) != currency || item.MovementType == "وارد"))
             throw new SiteMovementSettlementException("لا يمكن ربط التسوية بحركات من مشروعات أو عملات مختلفة أو بحركة واردة.");
@@ -112,6 +115,10 @@ public sealed class SiteMovementSettlementsService(EmgDbContext db) : ISiteMovem
             PaymentDate = NormalizeDate(request.PaymentDate),
             PaymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod) ? "نقدي" : request.PaymentMethod.Trim(),
             PaymentSource = request.PaymentSource,
+            PayingCustodianId = request.Custody?.PayingCustodianId,
+            FinancingKind = request.Custody?.FinancingKind,
+            FinancedAmount = request.Custody?.FinancedAmount ?? 0,
+            FinancingReference = request.Custody?.FinancingReference,
             Reference = reference,
             Notes = NormalizeOptional(request.Notes),
             Status = "مرحّل",

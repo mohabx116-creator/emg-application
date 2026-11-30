@@ -56,6 +56,24 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         }
         var next = NextStatus(normalizedAction);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (normalizedType == "custody-transfer")
+        {
+            await Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, current.ProjectId!.Value, cancellationToken);
+            var transfer = await db.CustodyTransfers.AsNoTracking().SingleAsync(t => t.Id == entityId, cancellationToken);
+            if (transfer.Status != current.Status) throw new WorkflowConcurrencyException(normalizedType, entityId, current.Status);
+            if (normalizedAction == "اعتماد")
+            {
+                if (!await Advances.Services.CustodyTransferReader.EligibleAsync(db, transfer.ProjectId, transfer.FromCustodianId, cancellationToken) ||
+                    !await Advances.Services.CustodyTransferReader.EligibleAsync(db, transfer.ProjectId, transfer.ToCustodianId, cancellationToken))
+                    throw new WorkflowValidationException(["طرف التحويل غير معيّن للعهدة في المشروع."]);
+                var available = await Advances.Services.CustodyTransferReader.PositionAsync(db, transfer.ProjectId, transfer.Currency, transfer.FromCustodianId, cancellationToken);
+                if (available < transfer.Amount && string.IsNullOrWhiteSpace(transfer.ShortfallEvidence))
+                    throw new WorkflowValidationException(["قيمة التحويل تتجاوز الرصيد المثبت. يلزم توثيق مصدر التمويل أو الاستثناء قبل الاعتماد."]);
+            }
+            if (normalizedAction == "إلغاء" && transfer.Status == "معتمد" &&
+                await Advances.Services.CustodyTransferReader.PositionAsync(db, transfer.ProjectId, transfer.Currency, transfer.ToCustodianId, cancellationToken) < transfer.Amount)
+                throw new WorkflowValidationException(["تعذر عكس التحويل بعد استخدام الرصيد لدى المستلم."]);
+        }
         if (normalizedType == "contractor-statement")
         {
             await LockContractorStatementAsync(entityId, cancellationToken);
@@ -223,6 +241,10 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
             .ToListAsync(cancellationToken);
         rows.AddRange(contractorStatements.Select(item => (item.Type, item.Id, item.ProjectId, item.ProjectName, item.Description, item.Amount, item.Status, (DateTime?)item.Date)));
 
+        var transfers = await db.CustodyTransfers.Where(t => t.Status == "للمراجعة" &&
+                (access.IsCanonicalAdmin || assignedProjectIds.Contains(t.ProjectId)))
+            .Select(t => new { t.Id, t.ProjectId, t.Project.Name, t.Reference, t.Amount, t.Status, t.TransferDate }).ToListAsync(cancellationToken);
+        rows.AddRange(transfers.Select(t => ("custody-transfer", t.Id, t.ProjectId, t.Name, t.Reference, t.Amount, t.Status, (DateTime?)t.TransferDate)));
         await AddSpecializedRowsAsync(rows, assignedProjectIds, includeUnassignedProjects, cancellationToken);
 
         var result = new List<WorkflowReviewItem>();
@@ -277,13 +299,23 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
     }
 
     private static bool CanView(WorkflowAccess access, WorkflowRecord record, string type) =>
-        access.IsCanonicalAdmin || HasScopedGrant(access, record, GetPermissionCode(type, "view"));
+        access.IsCanonicalAdmin || (type != "custody-transfer" || access.AssignedProjectIds.Contains(record.ProjectId!.Value)) &&
+        HasScopedGrant(access, record, GetPermissionCode(type, "view"));
 
     private static bool CanCorrectSupply(WorkflowAccess access, WorkflowRecord record, decimal amount) =>
         access.IsCanonicalAdmin || HasScopedGrant(access, record, "transactions.correct", amount: Math.Abs(amount));
 
     private static bool CanPerformAction(WorkflowAccess access, WorkflowRecord record, string type, string action)
     {
+        if (type == "custody-transfer")
+        {
+            if (action == "اعتماد" && record.OwnerUserId == access.UserId) return false;
+            var codeForAction = action switch { "اعتماد" => "approve", "رفض" => "reject", "إلغاء" => "cancel", _ => null };
+            if (codeForAction == null) return false;
+            var suffix = action != "رفض" && record.Currency != "EGP" ? "." + record.Currency.ToLowerInvariant() : "";
+            return access.IsCanonicalAdmin || access.AssignedProjectIds.Contains(record.ProjectId!.Value) &&
+                HasScopedGrant(access, record, "custody." + codeForAction + suffix, amount: record.Amount);
+        }
         if (access.IsCanonicalAdmin) return true;
         var operation = action switch
         {
@@ -479,6 +511,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
 
     private static string GetPermissionCode(string entityType, string operation) => entityType switch
     {
+        "custody-transfer" => $"custody.{operation}",
         "site-movement" => $"site-movements.{operation}",
         "advance-payment" => $"advances.{operation}",
         "supplier-supply" or "supplier-payment" or "contractor-statement" => $"suppliers.{operation}",
@@ -491,6 +524,8 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
 
     private Task<WorkflowRecord?> GetRecordAsync(string type, int id, CancellationToken cancellationToken) => type switch
     {
+        "custody-transfer" => db.CustodyTransfers.Where(t => t.Id == id)
+            .Select(t => new WorkflowRecord(t.ProjectId, t.CreatedByUserId, t.Status, t.Amount, null, t.Currency)).FirstOrDefaultAsync(cancellationToken),
         "site-movement" => db.SiteMovements.Where(item => item.Id == id)
             .Select(item => new WorkflowRecord(item.ProjectId, item.CreatedByUserId, item.Status, item.TotalAmount, null, item.Currency)).FirstOrDefaultAsync(cancellationToken),
         "excavation" => db.ExcavationRecords.Where(item => item.Id == id)
@@ -520,6 +555,8 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
     // Keep the data used for the scope and limit checks consistent with the row being transitioned.
     private Task<int> SetStatusAsync(string type, int id, WorkflowRecord current, string status, CancellationToken cancellationToken) => type switch
     {
+        "custody-transfer" => db.CustodyTransfers.Where(t => t.Id == id && t.Status == current.Status)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, status), cancellationToken),
         "site-movement" => db.SiteMovements.Where(item => item.Id == id && item.Status == current.Status
             && item.Currency == current.Currency
             && item.ProjectId == current.ProjectId && item.TotalAmount == current.Amount && item.CreatedByUserId == current.OwnerUserId)
@@ -556,6 +593,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
 
     private static bool CanTransition(string type, string current, string action) => action switch
     {
+        "إلغاء" when type == "custody-transfer" => current is "للمراجعة" or "معتمد",
         "إرسال" => current is "مسودة" or "مرفوض",
         "اعتماد" => type != "supplier-supply" && current == "للمراجعة",
         AcceptTechnically => type == "supplier-supply" && current == "للمراجعة",

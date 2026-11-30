@@ -458,9 +458,21 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasColumnType("character varying(10)")
                         .HasDefaultValue("EGP");
 
+                    b.Property<decimal>("FinancedAmount")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("FinancingKind")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FinancingReference")
+                        .HasColumnType("text");
+
                     b.Property<string>("Notes")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
+
+                    b.Property<int?>("PayingCustodianId")
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("PaymentDate")
                         .HasColumnType("timestamp with time zone");
@@ -622,6 +634,71 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.HasIndex("SourceEntityType", "SourceEntityId", "ContractItemId");
 
                     b.ToTable("contractor_statement_lines", (string)null);
+                });
+
+            modelBuilder.Entity("EMG.Domain.Entities.CustodyTransfer", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int>("CreatedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("FromCustodianId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ProjectId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("ShortfallEvidence")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("ToCustodianId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("TransferDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("FromCustodianId", "ProjectId");
+
+                    b.HasIndex("ToCustodianId", "ProjectId");
+
+                    b.HasIndex("ProjectId", "Currency", "Reference")
+                        .IsUnique();
+
+                    b.ToTable("custody_transfers", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_transfer_amount", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("ck_transfer_currency", "\"Currency\" IN ('EGP','USD','EUR')");
+
+                            t.HasCheckConstraint("ck_transfer_parties", "COALESCE(\"FromCustodianId\", 0) <> COALESCE(\"ToCustodianId\", 0)");
+                        });
                 });
 
             modelBuilder.Entity("EMG.Domain.Entities.ExcavationRecord", b =>
@@ -1339,6 +1416,71 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.ToTable("historical_work_lines", (string)null);
                 });
 
+            modelBuilder.Entity("EMG.Domain.Entities.OfficeFeePayment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("CreatedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("FundingSource")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<DateTime>("PaymentDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("ProjectId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("ProjectId", "Currency", "Reference")
+                        .IsUnique();
+
+                    b.ToTable("office_fee_payments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_office_fee_payment_amount", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("ck_office_fee_payment_currency", "\"Currency\" IN ('EGP','USD','EUR')");
+
+                            t.HasCheckConstraint("ck_office_fee_payment_source", "\"FundingSource\" IN ('مكتب','مالك مباشر')");
+                        });
+                });
+
             modelBuilder.Entity("EMG.Domain.Entities.Project", b =>
                 {
                     b.Property<int>("Id")
@@ -1575,9 +1717,21 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
 
+                    b.Property<decimal>("FinancedAmount")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("FinancingKind")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FinancingReference")
+                        .HasColumnType("text");
+
                     b.Property<string>("Notes")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
+
+                    b.Property<int?>("PayingCustodianId")
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("PaymentDate")
                         .HasColumnType("timestamp with time zone");
@@ -1875,12 +2029,24 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<int?>("CreatedByUserId")
                         .HasColumnType("integer");
 
+                    b.Property<decimal>("FinancedAmount")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("FinancingKind")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FinancingReference")
+                        .HasColumnType("text");
+
                     b.Property<int?>("InvoiceId")
                         .HasColumnType("integer");
 
                     b.Property<string>("Notes")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
+
+                    b.Property<int?>("PayingCustodianId")
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("PaymentDate")
                         .HasColumnType("timestamp with time zone");
@@ -2582,6 +2748,33 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Navigation("Statement");
                 });
 
+            modelBuilder.Entity("EMG.Domain.Entities.CustodyTransfer", b =>
+                {
+                    b.HasOne("EMG.Domain.Security.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("EMG.Domain.Entities.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("EMG.Domain.Security.UserProjectAssignment", null)
+                        .WithMany()
+                        .HasForeignKey("FromCustodianId", "ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("EMG.Domain.Security.UserProjectAssignment", null)
+                        .WithMany()
+                        .HasForeignKey("ToCustodianId", "ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Project");
+                });
+
             modelBuilder.Entity("EMG.Domain.Entities.ExcavationRecord", b =>
                 {
                     b.HasOne("EMG.Domain.Entities.Project", "Project")
@@ -2755,6 +2948,23 @@ namespace EMG.Infrastructure.Db.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Batch");
+                });
+
+            modelBuilder.Entity("EMG.Domain.Entities.OfficeFeePayment", b =>
+                {
+                    b.HasOne("EMG.Domain.Security.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("EMG.Domain.Entities.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Project");
                 });
 
             modelBuilder.Entity("EMG.Domain.Entities.ProjectWorkCategory", b =>

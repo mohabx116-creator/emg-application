@@ -10,6 +10,10 @@ public sealed class SiteMovementSettlement
     public DateTime PaymentDate { get; set; } = DateTime.UtcNow.Date;
     public string PaymentMethod { get; set; } = "نقدي";
     public string PaymentSource { get; set; } = "مكتب";
+    public int? PayingCustodianId { get; set; }
+    public string? FinancingKind { get; set; }
+    public decimal FinancedAmount { get; set; }
+    public string? FinancingReference { get; set; }
     public string? Reference { get; set; }
     public string? Notes { get; set; }
     public string Status { get; set; } = "مرحّل";

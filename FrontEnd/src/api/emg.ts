@@ -26,8 +26,11 @@ export type EmgProject = {
   totalWorks: number;
   totalPayments: number | null;
   cashBalance: number | null;
+  clientBalance?: number | null;
   cashBalanceStatus: string;
   officeCashExpectation?: number | null;
+  officeCashBalance?: number | null;
+  totalConfirmedProjectCash?: number | null;
 };
 
 export type EmgWorkbookSheetPreview = {
@@ -68,6 +71,8 @@ export type EmgFinalAccount = {
     unattributedReceipts: number;
     recordedExternalPayments: number;
     attributedReceiptsLessExternalPayments: number;
+    engineerPayments?: number;
+    engineerCustodyPositions?: Record<string, number>;
   }>;
   currencies?: Array<{ currency: string; works: number; payments: number | null; cashBalance: number | null; officeFee: number; officePayments: number; officeOutstanding: number; referenceTransfers: number }>;
   sections?: Array<{ sectionKey?: string; fundingUnknown?: boolean; category: string; currency: string; works: number; allocatedFunding: number; fundingLessWorks: number }>;
@@ -92,6 +97,9 @@ export type EmgFinalAccount = {
   totalOutgoing?: number;
   officePaid?: number;
   officeNetDue?: number;
+  officeAllocatedFunding?: number;
+  officeActualPayments?: number;
+  officeOutstandingAfterActual?: number;
   hasUnresolvedImportRecords?: boolean;
   outgoingByCategory?: Record<string, number>;
   incomingByCategory?: Record<string, number>;
@@ -100,6 +108,8 @@ export type EmgFinalAccount = {
   cashBalance?: number | null;
   cashBalanceStatus?: string;
   officeCashExpectation?: number | null;
+  officeCashBalance?: number | null;
+  totalConfirmedProjectCash?: number | null;
   siteSettlementTotal?: number;
   siteOfficeSettlementTotal?: number;
   siteOwnerSettlementTotal?: number;

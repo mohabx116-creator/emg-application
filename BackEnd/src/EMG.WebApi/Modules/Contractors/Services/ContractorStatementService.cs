@@ -4,6 +4,7 @@ using EMG.Api.Modules.Contractors.Dtos;
 using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
 using Microsoft.EntityFrameworkCore;
+using EMG.Api.Modules.Advances.Services;
 
 namespace EMG.Api.Modules.Contractors.Services;
 
@@ -188,6 +189,7 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var contractor = await db.Contractors.SingleOrDefaultAsync(item => item.Id == contractorId && item.IsActive, cancellationToken);
         var source = request.PaymentSource!.Trim();
+        await PaymentCustodyGuard.ValidateAsync(db, request.ProjectId, source, request.Custody, cancellationToken);
         var statement = request.ContractorStatementId is int statementId
             ? await db.ContractorStatements.SingleOrDefaultAsync(item => item.Id == statementId && item.ProjectId == request.ProjectId && item.ContractorId == contractorId && FinanciallyEffectiveStatuses.Contains(item.Status), cancellationToken)
             : null;
@@ -211,6 +213,8 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
             ProjectId = request.ProjectId, ContractorId = contractorId, ContractorStatementId = request.ContractorStatementId,
             Amount = request.Amount, Currency = currency, Status = "مرحّل", PaymentDate = request.PaymentDate is null ? DateTime.UtcNow.Date : DateTime.SpecifyKind(request.PaymentDate.Value.Date, DateTimeKind.Utc),
             PaymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod) ? "نقدي" : request.PaymentMethod.Trim(), PaymentSource = source,
+            PayingCustodianId = request.Custody?.PayingCustodianId, FinancingKind = request.Custody?.FinancingKind,
+            FinancedAmount = request.Custody?.FinancedAmount ?? 0, FinancingReference = request.Custody?.FinancingReference,
             Reference = request.Reference?.Trim(), Notes = string.IsNullOrWhiteSpace(request.Notes) && source == "مالك مباشر" ? "تخليص حساب" : request.Notes?.Trim(), CreatedByUserId = userId
         };
         db.ContractorPayments.Add(payment);

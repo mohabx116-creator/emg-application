@@ -353,7 +353,7 @@ function FinancialPanels({
               title={isArabic ? 'الملخص المالي للمشروع' : 'Project Financial Summary'}
               totalWorks={project.totalWorks}
               totalPayments={project.historicalFundingUnknown && !project.totalPayments ? null : project.totalPayments}
-              cashBalance={project.historicalFundingUnknown ? null : project.cashBalance}
+              cashBalance={project.historicalFundingUnknown ? null : project.clientBalance ?? project.cashBalance}
               cashBalanceStatus={project.cashBalanceStatus}
 
             />
@@ -440,7 +440,9 @@ function FinancialPanels({
                   { label: 'أتعاب المكتب', value: verifiedBalance(account.officeShareAmount) },
                   { label: 'المدفوع للمكتب', value: verifiedBalance(account.officePaid) },
                   { label: 'المستحق للمكتب', value: verifiedBalance(account.officeNetDue) },
-                  { label: 'تقدير النقدية وفق التمويل الإجمالي', value: verifiedBalance(account.officeCashExpectation) }
+                  { label: 'تقدير النقدية وفق التمويل الإجمالي', value: verifiedBalance(account.officeCashExpectation) },
+                  { label: 'النقدية المثبتة لدى المكتب', value: verifiedBalance(account.officeCashBalance) },
+                  { label: 'إجمالي النقدية المثبتة للمشروع', value: verifiedBalance(account.totalConfirmedProjectCash) }
                 ].map((metric) => (
                   <Grid key={metric.label} size={{ xs: 6, md: 3 }}>
                     <Box sx={{ px: 1.25, py: 0.75, borderRadius: 2, bgcolor: 'background.default' }}>

@@ -15,6 +15,13 @@ public static class SecuritySeeder
         var permissions = new[]
         {
             new Permission { Code = "custody.designate", DisplayName = "تعيين أمناء عهدة المشروع" },
+            new Permission { Code = "custody.view", DisplayName = "عرض تحويلات العهدة" },
+            new Permission { Code = "custody.transfer-own", DisplayName = "تحويل من عهدتي" },
+            new Permission { Code = "custody.transfer-project", DisplayName = "تحويل عهد المشروع" },
+            new Permission { Code = "custody.approve", DisplayName = "اعتماد تحويل عهدة" },
+            new Permission { Code = "custody.reject", DisplayName = "رفض تحويل عهدة" },
+            new Permission { Code = "custody.cancel", DisplayName = "إلغاء تحويل عهدة" },
+            new Permission { Code = "final-accounts.office-fees.pay", DisplayName = "تسجيل سداد رسوم المكتب" },
             new Permission { Code = "projects.view", DisplayName = "عرض المشاريع" },
             new Permission { Code = "projects.create", DisplayName = "إضافة مشروع" },
             new Permission { Code = "projects.update", DisplayName = "تعديل مشروع" },
@@ -124,6 +131,7 @@ public static class SecuritySeeder
 
         var currencyPermissions = from permission in permissions
             where permission.Code is "advances.approve" or "advances.post" or "site-movements.approve" or "site-movements.post" or "suppliers.approve" or "suppliers.post"
+                or "custody.transfer-own" or "custody.transfer-project" or "custody.approve" or "custody.cancel"
             from currency in new[] { "USD", "EUR" }
             select new Permission { Code = permission.Code + "." + currency.ToLowerInvariant(), DisplayName = permission.DisplayName + " (" + currency + ")" };
         foreach (var permission in permissions.Concat(currencyPermissions))

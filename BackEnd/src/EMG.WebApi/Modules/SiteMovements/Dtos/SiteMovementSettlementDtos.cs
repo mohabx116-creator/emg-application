@@ -7,7 +7,8 @@ public sealed record SiteMovementSettlementRequest(
     string? PaymentSource,
     string? Reference,
     string? Notes,
-    string? Currency = null);
+    string? Currency = null,
+    EMG.Api.Modules.Advances.Dtos.PaymentCustody? Custody = null);
 
 public sealed record SiteMovementSettlementSummary(
     int Id,

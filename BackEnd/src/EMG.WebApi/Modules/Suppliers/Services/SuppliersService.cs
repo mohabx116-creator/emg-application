@@ -2,6 +2,7 @@ using EMG.Api.Modules.Suppliers.Dtos;
 using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
 using Microsoft.EntityFrameworkCore;
+using EMG.Api.Modules.Advances.Services;
 using System.Data;
 
 namespace EMG.Api.Modules.Suppliers.Services;
@@ -244,12 +245,18 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
                 throw new DuplicateSupplierTransactionException("قيمة الدفع تتجاوز المتبقي على الفاتورة بعد جميع دفعاتها.");
             if (invoice.SiteMovement != null) invoice.SiteMovement.IsPaid = request.Amount == total - paid;
         }
+        var normalizedSource = NormalizePaymentSource(request.PaymentSource);
+        if (effectiveProjectId is int paymentProject)
+            await PaymentCustodyGuard.ValidateAsync(db, paymentProject, normalizedSource, request.Custody, cancellationToken);
         var payment = new SupplierPayment
         {
             SupplierId = supplierId, ProjectId = effectiveProjectId, SupplyId = request.SupplyId, InvoiceId = invoiceId, Amount = request.Amount,
             PaymentDate = request.PaymentDate is null ? DateTime.UtcNow.Date : DateTime.SpecifyKind(request.PaymentDate.Value.Date, DateTimeKind.Utc),
             PaymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod) ? "نقدي" : request.PaymentMethod.Trim(),
-            Reference = request.Reference?.Trim(), Notes = NormalizePaymentNotes(request.Notes, request.PaymentSource), PaymentSource = NormalizePaymentSource(request.PaymentSource), Status = "مرحّل", CreatedByUserId = userId
+            Reference = request.Reference?.Trim(), Notes = NormalizePaymentNotes(request.Notes, request.PaymentSource), PaymentSource = normalizedSource,
+            PayingCustodianId = request.Custody?.PayingCustodianId, FinancingKind = request.Custody?.FinancingKind,
+            FinancedAmount = request.Custody?.FinancedAmount ?? 0, FinancingReference = request.Custody?.FinancingReference,
+            Status = "مرحّل", CreatedByUserId = userId
         };
         db.SupplierPayments.Add(payment);
         await db.SaveChangesAsync(cancellationToken);
@@ -268,6 +275,7 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
     private static string NormalizePaymentSource(string? source) => source?.Trim() switch
     {
         "مالك مباشر" => "مالك مباشر",
+        "مهندس" => "مهندس",
         null or "" or "مكتب" => "مكتب",
         _ => throw new InvalidOperationException("مصدر الدفع غير مدعوم. اختر المكتب أو المالك مباشرة.")
     };

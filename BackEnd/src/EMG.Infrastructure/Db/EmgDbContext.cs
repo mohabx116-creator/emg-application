@@ -27,6 +27,8 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
     public DbSet<SteelRecord> SteelRecords => Set<SteelRecord>();
     public DbSet<FinishingRecord> FinishingRecords => Set<FinishingRecord>();
     public DbSet<AdvancePayment> AdvancePayments => Set<AdvancePayment>();
+    public DbSet<CustodyTransfer> CustodyTransfers => Set<CustodyTransfer>();
+    public DbSet<OfficeFeePayment> OfficeFeePayments => Set<OfficeFeePayment>();
     public DbSet<AdvanceAllocation> AdvanceAllocations => Set<AdvanceAllocation>();
     public DbSet<WorkflowAction> WorkflowActions => Set<WorkflowAction>();
     public DbSet<AttendanceRecord> AttendanceRecords => Set<AttendanceRecord>();
@@ -492,6 +494,41 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.HasIndex(item => new { item.ProjectId, item.WorkDate });
         });
 
+        modelBuilder.Entity<CustodyTransfer>(entity =>
+        {
+            entity.ToTable("custody_transfers", t =>
+            {
+                t.HasCheckConstraint("ck_transfer_amount", "\"Amount\" > 0");
+                t.HasCheckConstraint("ck_transfer_parties", """COALESCE("FromCustodianId", 0) <> COALESCE("ToCustodianId", 0)""");
+                t.HasCheckConstraint("ck_transfer_currency", "\"Currency\" IN ('EGP','USD','EUR')");
+            });
+            entity.Property(t => t.Amount).HasPrecision(18, 2);
+            entity.Property(t => t.Reference).HasMaxLength(150);
+            entity.Property(t => t.ShortfallEvidence).HasMaxLength(2000);
+            entity.HasIndex(t => new { t.ProjectId, t.Currency, t.Reference }).IsUnique();
+            entity.HasOne<UserProjectAssignment>().WithMany().HasForeignKey(t => new { t.FromCustodianId, t.ProjectId }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<UserProjectAssignment>().WithMany().HasForeignKey(t => new { t.ToCustodianId, t.ProjectId }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<AppUser>().WithMany().HasForeignKey(t => t.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<OfficeFeePayment>(entity =>
+        {
+            entity.ToTable("office_fee_payments", t =>
+            {
+                t.HasCheckConstraint("ck_office_fee_payment_amount", "\"Amount\" > 0");
+                t.HasCheckConstraint("ck_office_fee_payment_currency", "\"Currency\" IN ('EGP','USD','EUR')");
+                t.HasCheckConstraint("ck_office_fee_payment_source", "\"FundingSource\" IN ('مكتب','مالك مباشر')");
+            });
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Currency).HasMaxLength(10).IsRequired();
+            entity.Property(item => item.Amount).HasPrecision(18, 2);
+            entity.Property(item => item.FundingSource).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Reference).HasMaxLength(150).IsRequired();
+            entity.Property(item => item.Notes).HasMaxLength(2000);
+            entity.Property(item => item.Status).HasMaxLength(80).IsRequired();
+            entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId);
+            entity.HasOne<AppUser>().WithMany().HasForeignKey(item => item.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(item => new { item.ProjectId, item.Currency, item.Reference }).IsUnique();
+        });
         modelBuilder.Entity<AdvancePayment>(entity =>
         {
             entity.ToTable("advance_payments", table => table.HasCheckConstraint("ck_advance_receipt_custody",

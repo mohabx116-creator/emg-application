@@ -43,6 +43,8 @@ public sealed class ProjectsService(IProjectsRepository repository, IFinalAccoun
             TotalPayments = account.TotalPayments,
             CashBalance = account.CashBalance,
             OfficeCashExpectation = account.OfficeCashExpectation,
+            OfficeCashBalance = account.OfficeCashBalance,
+            TotalConfirmedProjectCash = account.TotalConfirmedProjectCash,
             CashBalanceStatus = account.CashBalanceStatus,
             Sections = account.Sections,
             Currencies = account.Currencies,

@@ -121,7 +121,7 @@ public sealed class UsersService(
     {
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await CustodyAssignmentGuard.LockProjectAsync(db, projectId, cancellationToken);
-        if (await CustodyAssignmentGuard.HasEffectiveReceiptsAsync(db, projectId, userId, cancellationToken)) return false;
+        if (await CustodyAssignmentGuard.HasOpenPositionAsync(db, projectId, userId, cancellationToken)) return false;
         var assignment = await db.UserProjectAssignments.FindAsync([userId, projectId], cancellationToken);
         if (assignment is null) return false;
         assignment.IsActive = false;

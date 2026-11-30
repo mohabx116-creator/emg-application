@@ -74,7 +74,7 @@ public sealed class UsersController(IUsersService usersService, EmgDbContext db)
         var assignment = await db.UserProjectAssignments.SingleOrDefaultAsync(a => a.ProjectId == projectId &&
             a.UserId == userId && a.IsActive && a.User.IsActive, ct);
         if (assignment is null) return NotFound();
-        if (!designated && await CustodyAssignmentGuard.HasEffectiveReceiptsAsync(db, projectId, userId, ct))
+        if (!designated && await CustodyAssignmentGuard.HasOpenPositionAsync(db, projectId, userId, ct))
             return Conflict(new { message = "توجد عهدة مالية مرتبطة بهذا المستخدم." });
         if (assignment.IsCustodian != designated)
         {

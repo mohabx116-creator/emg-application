@@ -9,7 +9,8 @@ public sealed record CreateContractorPaymentRequest(
     string? PaymentMethod,
     string? Reference,
     string? Notes,
-    string? PaymentSource);
+    string? PaymentSource,
+    EMG.Api.Modules.Advances.Dtos.PaymentCustody? Custody = null);
 
 public sealed record ContractorPaymentSummary(
     int Id,
