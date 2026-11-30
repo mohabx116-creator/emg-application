@@ -1,4 +1,4 @@
-import { portfolioFunding, ForeignCurrencySummaries } from 'Modules/EMG/PortfolioFinancials';
+import { portfolioClientBalance, portfolioFunding, ForeignCurrencySummaries } from 'Modules/EMG/PortfolioFinancials';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -414,6 +414,7 @@ export default function EmgDashboard() {
       : null;
 
   const funding = portfolioFunding(projects);
+  const clientBalance = portfolioClientBalance(projects);
   const totals = useMemo(
     () => ({
       due: projects.reduce((sum, p) => sum + Math.max(0, -(p.cashBalance ?? 0)), 0),
@@ -602,9 +603,16 @@ export default function EmgDashboard() {
             subtitle={funding.caption}
             totalWorks={totals.totalWorks}
             totalPayments={funding.amount}
-            cashBalance={projects.some(p => p.historicalFundingUnknown) ? null : totals.cashBalance}
-            cashBalanceStatus={totals.cashBalance > 0 ? 'العميل له فلوس' : totals.cashBalance < 0 ? 'لنا مستحقات لدى العميل' : 'الحساب متوازن'}
+            cashBalance={clientBalance.amount}
+            balanceLabel={clientBalance.partial ? 'صافي أرصدة العملاء المؤكدة' : 'رصيد العميل'}
+            balanceContext={clientBalance.partial ? clientBalance.coverageLabel : undefined}
+            cashBalanceStatus={clientBalance.amount == null ? undefined : clientBalance.amount > 0 ? 'العميل له فلوس' : clientBalance.amount < 0 ? 'لنا مستحقات لدى العميل' : 'الحساب متوازن'}
           />
+          {clientBalance.unknownProjects.length > 0 && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, fontWeight: 600 }}>
+              مشاريع التمويل غير المكتمل: {clientBalance.unknownProjects.map((project) => `${project.name} (${project.reason})`).join('، ')}
+            </Typography>
+          )}
         </Box>
       )}
 

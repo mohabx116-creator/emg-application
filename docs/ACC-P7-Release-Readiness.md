@@ -50,26 +50,46 @@ The final model contains 38 ordered migrations. The idempotent SQL script was
 generated outside the repository at `94,639` bytes using an explicit non-default
 RC design-time endpoint; it was not executed against any database.
 
-| Order | Migration | Expected change | Risk / validation |
+| # | Exact migration identifier | Expected change | Risk / validation |
 |---:|---|---|---|
-| 1–6 | `20261107161437_InitialProjects` through `20261107165511_SiteMovements` | Initial projects, security, suppliers, supplier payments, attachments and site movements | Baseline schema; validate table/index presence and migration history |
-| 7 | `20261107174102_SiteExpenseFields` | Site movement expense fields | Additive columns; validate nullable/default behavior |
-| 8–15 | `20261107174543_Excavation` through `20261107181014_Notifications` | Work categories, advances, workflow audit, attendance and notifications | Additive tables/indexes; validate foreign keys |
-| 16 | `20261108123824_ProfileAndRolePermissionScopes` | Permission/profile scope SQL | Authorization-sensitive; validate scoped role rows and no bootstrap admin |
-| 17–21 | `20261108131050_SecurityAuditLogs` through `20261114201348_AuthSessions` | Security audit, allocation/work categories, supplier workflow and sessions | Authentication/authorization; validate login, CSRF and audit writes |
-| 22–25 | `20261122005527_HistoricalImportStaging` through `20261122100016_ContractorStatementFoundationFollowup` | Historical staging and contractor statement foundation | Historical compatibility; validate no historical writes during preflight |
-| 26 | `20261126153411_SupplierInvoiceAggregate` | Supplier invoice aggregate and FK | Supplier totals; validate invoice/payment reconciliation |
-| 27 | `20261126194940_HistoricalOperationalReadiness` | Historical operational-readiness structures | Readiness metadata only; validate provenance constraints |
-| 28 | `20261126200039_DirectOwnerContractorPayments` | Direct-owner contractor payment support | Funding attribution; validate no duplicate owner funding |
-| 29 | `20261127000500_AdvancePaymentCurrency` | Advance payment currency support | Currency isolation; validate EGP/USD/EUR separation |
-| 30–32 | `20261127020000_HistoricalFundingSchedules` through `20261127040000_HistoricalAccountSettlements` | Historical funding, work ledger and account settlement structures | Historical provenance; validate read-only baseline controls |
-| 33 | `20261129185131_SiteMovementSettlements` | Structured site settlements | Settlement aggregation/correction; validate outstanding and concurrency |
-| 34 | `20261129212410_ContractorPaymentLifecycle` | Contractor payment lifecycle | Statement/payment workflow; validate approval and idempotency |
-| 35 | `20261129231808_ProjectCustodyDesignation` | Project-scoped custody designation | Permission boundary; validate active eligible users only |
-| 36 | `20261129232240_AdvanceReceivingCustody` | Custody attribution for advance receipts | Currency/project custody; validate constraints and FK |
-| 37 | `20261130075833_ProjectCustodyTransfers` | Custody transfer ledger | Atomic balance movement; validate concurrency and audit history |
-| 38 | `20261130081901_CustodyPaymentAttribution` | Paying-custody attribution | Supplier/contractor/site payment provenance; validate available balance |
-| 39 | `20261130083429_OfficeFeePayments` | Office-fee payment recognition | Accrued vs paid vs outstanding; validate no funding duplication |
+| 1 | `20261107161437_InitialProjects` | Initial project schema | Baseline tables/indexes |
+| 2 | `20261107162900_SecurityFoundation` | Security foundation | Validate authentication tables |
+| 3 | `20261107163958_SuppliersFoundation` | Supplier foundation | Validate supplier relationships |
+| 4 | `20261107164653_SupplierPayments` | Supplier payments | Validate payment totals |
+| 5 | `20261107164935_Attachments` | Attachments | Validate file references |
+| 6 | `20261107165511_SiteMovements` | Site movements | Validate movement ledger |
+| 7 | `20261107174102_SiteExpenseFields` | Site expense fields | Validate additive fields |
+| 8 | `20261107174543_Excavation` | Excavation work | Validate work indexes |
+| 9 | `20261107174817_Concrete` | Concrete work | Validate work indexes |
+| 10 | `20261107175050_Steel` | Steel work | Validate work indexes |
+| 11 | `20261107175406_Finishing` | Finishing work | Validate work indexes |
+| 12 | `20261107175737_Advances` | Advances | Validate advance ledger |
+| 13 | `20261107180549_WorkflowAudit` | Workflow audit | Validate audit history |
+| 14 | `20261107181014_Attendance` | Attendance | Validate attendance records |
+| 15 | `20261107182045_Notifications` | Notifications | Validate notification references |
+| 16 | `20261108123824_ProfileAndRolePermissionScopes` | Profile and permission scopes | Authorization-sensitive; validate scope rows |
+| 17 | `20261108131050_SecurityAuditLogs` | Security audit logs | Validate security history |
+| 18 | `20261108204539_AdvanceAllocationAccountCategory` | Advance allocation categories | Validate category links |
+| 19 | `20261108210702_WorkAccountCategories` | Work account categories | Validate category links |
+| 20 | `20261110114518_SupplierWorkflow` | Supplier workflow | Validate approval transitions |
+| 21 | `20261114201348_AuthSessions` | Authentication sessions | Validate login and CSRF |
+| 22 | `20261122005527_HistoricalImportStaging` | Historical import staging | No historical writes during preflight |
+| 23 | `20261122095415_ContractorStatementFoundation` | Contractor statements | Validate statement foundation |
+| 24 | `20261122100016_ContractorStatementFoundationFollowup` | Contractor statement follow-up | Validate statement compatibility |
+| 25 | `20261126153411_SupplierInvoiceAggregate` | Supplier invoice aggregate | Validate invoice/payment reconciliation |
+| 26 | `20261126194940_HistoricalOperationalReadiness` | Historical operational readiness | Validate provenance constraints |
+| 27 | `20261126200039_DirectOwnerContractorPayments` | Direct-owner contractor payments | Validate no duplicate owner funding |
+| 28 | `20261127000500_AdvancePaymentCurrency` | Advance payment currency | Validate EGP/USD/EUR isolation |
+| 29 | `20261127020000_HistoricalFundingSchedules` | Historical funding schedules | Validate read-only baseline controls |
+| 30 | `20261127030000_HistoricalWorkLedger` | Historical work ledger | Validate provenance and totals |
+| 31 | `20261127040000_HistoricalAccountSettlements` | Historical account settlements | Validate settlement provenance |
+| 32 | `20261129185131_SiteMovementSettlements` | Structured site settlements | Validate outstanding/correction/concurrency |
+| 33 | `20261129212410_ContractorPaymentLifecycle` | Contractor payment lifecycle | Validate approval and idempotency |
+| 34 | `20261129231808_ProjectCustodyDesignation` | Project custody designation | Validate active eligible users only |
+| 35 | `20261129232240_AdvanceReceivingCustody` | Advance receiving custody | Validate project/currency constraints |
+| 36 | `20261130075833_ProjectCustodyTransfers` | Project custody transfers | Validate atomic balances and audit history |
+| 37 | `20261130081901_CustodyPaymentAttribution` | Custody payment attribution | Validate available balance and provenance |
+| 38 | `20261130083429_OfficeFeePayments` | Office-fee payments | Validate accrued/paid/outstanding separation |
 
 The source directory contains 38 migration files (the final count includes the
 initial migration; the numbered ranges above intentionally group adjacent
@@ -118,6 +138,10 @@ deployment metadata, `SHA256SUMS` and `COMPLETE`. The owner-controlled recovery
 identity must remain off-host. A rehearsal must use disposable PostgreSQL 16 and
 synthetic files only; it must verify checksums, decryption, `pg_restore`, schema,
 uploads, keys and API health without targeting live production.
+
+**Rehearsal status:** pending. No backup/restore rehearsal was executed during
+ACC-P7; production backup execution and restoration remain separately
+owner-authorized operations.
 
 ## Owner-authorized production checklist
 

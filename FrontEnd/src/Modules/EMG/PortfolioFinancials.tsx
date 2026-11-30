@@ -15,6 +15,31 @@ export function portfolioFunding(projects: EmgProject[]) {
   };
 }
 
+export function portfolioClientBalance(projects: EmgProject[]) {
+  const verified = projects.filter((project) => {
+    const balance = project.clientBalance ?? project.cashBalance;
+    return !project.historicalFundingUnknown && balance != null && Number.isFinite(balance);
+  });
+  const unknownProjects = projects
+    .filter((project) => !verified.includes(project))
+    .map((project) => ({
+      name: project.name,
+      reason: project.historicalFundingBasis?.trim() || (project.historicalFundingUnknown ? 'بيانات التمويل التاريخية غير مكتملة' : 'رصيد العميل غير متاح')
+    }));
+  const total = verified.reduce((sum, project) => sum + (project.clientBalance ?? project.cashBalance ?? 0), 0);
+  const totalProjects = projects.length;
+
+  return {
+    amount: verified.length > 0 ? total : null,
+    verifiedProjects: verified.length,
+    totalProjects,
+    partial: verified.length > 0 && verified.length < totalProjects,
+    allUnknown: totalProjects > 0 && verified.length === 0,
+    coverageLabel: totalProjects > 0 ? `الرصيد مؤكد في ${verified.length} من ${totalProjects} مشروع` : 'لا توجد مشاريع متاحة',
+    unknownProjects
+  };
+}
+
 export function ForeignCurrencySummaries({ accounts }: { accounts: EmgFinalAccount['currencies'] }) {
   return <>{accounts?.filter(row => row.currency !== 'EGP').map(row => (
     <div key={row.currency}>

@@ -31,6 +31,8 @@ export type FinancialSummaryValues = {
   cashBalance: number | null | undefined;
   cashBalanceStatus?: string | null;
   unresolved?: boolean;
+  balanceLabel?: string;
+  balanceContext?: string;
   /** 'grid' = 3-column horizontal cards (Dashboard / Project Overview), 'stacked' = vertical wide cards (Section view), 'compact' = inline 3-column strip (Project / Section cards) */
   layout?: 'grid' | 'stacked' | 'compact';
   title?: string;
@@ -45,7 +47,9 @@ export default function FinancialSummary({
   cashBalanceStatus,
   layout = 'grid',
   title,
-  subtitle
+  subtitle,
+  balanceLabel,
+  balanceContext
 }: FinancialSummaryValues) {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
@@ -53,6 +57,7 @@ export default function FinancialSummary({
   const hasMissing = cashBalance == null || !Number.isFinite(cashBalance);
   const safeBalance = cashBalance ?? 0;
   const statusLabel = hasMissing ? 'رصيد العميل غير محدد' : resolveCashBalanceStatus(safeBalance, cashBalanceStatus);
+  const balanceSubtitle = balanceContext ? `${balanceContext} · ${statusLabel}` : statusLabel;
 
   const balanceColors = hasMissing
     ? {
@@ -102,7 +107,7 @@ export default function FinancialSummary({
         color: isDark ? '#f8fafc' : '#0f172a'
       },
       {
-        label: 'رصيد العميل',
+        label: balanceLabel || 'رصيد العميل',
         value: formatFinancialAmount(cashBalance),
         color: balanceColors.text
       }
@@ -166,10 +171,10 @@ export default function FinancialSummary({
     },
     {
       key: 'balance',
-      label: 'رصيد العميل',
+      label: balanceLabel || 'رصيد العميل',
       value: formatFinancialAmount(cashBalance),
       showCurrency: !hasMissing,
-      subtitle: statusLabel,
+      subtitle: balanceSubtitle,
       gradient: balanceColors.gradient,
       icon: <IconCash size={22} stroke={1.9} />
     }

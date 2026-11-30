@@ -1,4 +1,4 @@
-import { portfolioFunding } from 'Modules/EMG/PortfolioFinancials';
+import { portfolioClientBalance, portfolioFunding } from 'Modules/EMG/PortfolioFinancials';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -120,10 +120,11 @@ export default function EngineerMobileDashboard() {
 
   if (failed) return <Alert severity="error">تعذر تحميل الملخص المالي للمشروعات.</Alert>;
   const funding = portfolioFunding(projects);
+  const clientBalance = portfolioClientBalance(projects);
   const portfolioFinancials = {
     totalWorks: projects.reduce((sum, p) => sum + p.totalWorks, 0),
     totalPayments: funding.amount,
-    cashBalance: funding.partial ? null : projects.reduce((sum, p) => sum + (p.cashBalance ?? 0), 0)
+    cashBalance: clientBalance.amount
   };
 
   return (
@@ -137,7 +138,14 @@ export default function EngineerMobileDashboard() {
             totalWorks={portfolioFinancials.totalWorks}
             totalPayments={portfolioFinancials.totalPayments}
             cashBalance={portfolioFinancials.cashBalance}
+            balanceLabel={clientBalance.partial ? 'صافي أرصدة العملاء المؤكدة' : 'رصيد العميل'}
+            balanceContext={clientBalance.partial ? clientBalance.coverageLabel : undefined}
           />
+          {clientBalance.unknownProjects.length > 0 && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, fontWeight: 600 }}>
+              مشاريع التمويل غير المكتمل: {clientBalance.unknownProjects.map((project) => `${project.name} (${project.reason})`).join('، ')}
+            </Typography>
+          )}
         </Box>
       )}
 
