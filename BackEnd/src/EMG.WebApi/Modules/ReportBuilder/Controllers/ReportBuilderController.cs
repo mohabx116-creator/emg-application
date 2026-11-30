@@ -13,23 +13,27 @@ namespace EMG.Api.Modules.ReportBuilder.Controllers;
 [Route("api/reports/builder")]
 public sealed class ReportBuilderController(IReportBuilderService service, ILogger<ReportBuilderController> logger) : ControllerBase
 {
+    private static readonly string[] SupportedCurrencies = ["EGP", "USD", "EUR"];
+
     [HttpPost("preview")]
     [PermissionAuthorize("reports.view")]
     public async Task<ActionResult<ReportBuilderPreview>> Preview([FromBody] ReportBuilderQuery query, CancellationToken cancellationToken)
     {
-        return Ok(await service.PreviewAsync(query, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken));
+        if (!TryNormalizeCurrency(query, out var normalized, out var error)) return BadRequest(error);
+        return Ok(await service.PreviewAsync(normalized, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken));
     }
 
     [HttpPost("export.xlsx")]
     [PermissionAuthorize("reports.export")]
     public async Task<IActionResult> ExportExcel([FromBody] ReportBuilderWorkbookRequest request, CancellationToken cancellationToken)
     {
+        if (!TryNormalizeCurrency(request.Query, out var normalizedQuery, out var currencyError)) return BadRequest(currencyError);
         if (!ReportBuilderXlsxWriter.Supports(request.Presentation))
             return BadRequest(new { code = "XLSX_EXPORT_INVALID_PRESENTATION", message = "عرض Excel المحدد غير مدعوم." });
 
         try
         {
-            var preview = await service.PreviewAsync(request.Query, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken,
+            var preview = await service.PreviewAsync(normalizedQuery, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken,
                 includeProjectAmounts: request.Presentation != "custom");
             var workbook = ReportBuilderXlsxWriter.Build(preview, request.Presentation, cancellationToken);
             return File(workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "emg-financial-report.xlsx");
@@ -53,4 +57,18 @@ public sealed class ReportBuilderController(IReportBuilderService service, ILogg
 
     private bool HasGlobalProjectAccess() => User.IsInRole("admin") || User.IsInRole("director") || User.IsInRole("accountant");
     private int? CurrentUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
+
+    private static bool TryNormalizeCurrency(ReportBuilderQuery query, out ReportBuilderQuery normalized, out object error)
+    {
+        var currency = string.IsNullOrWhiteSpace(query.Currency) ? "EGP" : query.Currency.Trim().ToUpperInvariant();
+        if (!SupportedCurrencies.Contains(currency, StringComparer.Ordinal))
+        {
+            normalized = query;
+            error = new { code = "REPORT_CURRENCY_UNSUPPORTED", message = "العملة غير مدعومة. استخدم EGP أو USD أو EUR." };
+            return false;
+        }
+        normalized = query with { Currency = currency };
+        error = new { };
+        return true;
+    }
 }

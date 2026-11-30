@@ -8,6 +8,10 @@ using EMG.Infrastructure.Db;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 
 namespace EMG.WebApi.Tests;
 
@@ -105,7 +109,27 @@ public sealed class ReportBuilderTests
         Assert.Contains(method!.GetCustomAttributes(true), attribute => attribute.GetType().Name == "PermissionAuthorizeAttribute");
     }
 
+    [Fact]
+    public async Task Controller_RejectsUnsupportedCurrencyServerSide()
+    {
+        var controller = new ReportBuilderController(new StubService(), NullLogger<ReportBuilderController>.Instance)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity()) } }
+        };
+
+        var result = await controller.Preview(new ReportBuilderQuery(Currency: "GBP"), CancellationToken.None);
+
+        Assert.IsType<BadRequestObjectResult>(result.Result);
+    }
+
     private static IReportBuilderService CreateService(EmgDbContext db) => new ReportBuilderService(db, new AccountingClassificationService(db));
 
     private static EmgDbContext CreateDb(SqliteConnection connection) => new(new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options);
+
+    private sealed class StubService : IReportBuilderService
+    {
+        public Task<ReportBuilderPreview> PreviewAsync(ReportBuilderQuery query, int? userId, bool isGlobalAccess,
+            CancellationToken cancellationToken, bool includeProjectAmounts = false) =>
+            Task.FromResult(new ReportBuilderPreview(DateTime.UtcNow, query, [], [], [], [], true));
+    }
 }
