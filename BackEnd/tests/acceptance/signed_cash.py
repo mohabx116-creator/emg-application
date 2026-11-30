@@ -11,6 +11,7 @@ import argparse
 import json
 from http.cookiejar import CookieJar
 from urllib import request, error
+from urllib.parse import quote
 from decimal import Decimal
 from io import BytesIO
 from xml.etree import ElementTree
@@ -28,7 +29,7 @@ def verify(api, container, database, browser):
     csrf = next(c.value for c in cookies if c.name == "emg_csrf")
 
     def post(path, method="POST", **payload):
-        req = request.Request(api + path, json.dumps(payload).encode(), {"Content-Type": "application/json", "X-CSRF-TOKEN": csrf}, method=method)
+        req = request.Request(api + quote(path, safe="/?=&"), json.dumps(payload).encode(), {"Content-Type": "application/json", "X-CSRF-TOKEN": csrf}, method=method)
         with session.open(req, timeout=15) as result:
             content = result.read()
             return json.loads(content) if content else None
@@ -89,6 +90,57 @@ def verify(api, container, database, browser):
     check(50000, 50000)
 
     project = post("/projects", name="Office funding QA", code="OFFICE", officeSharePercentage=5)["id"]
+    advance = receipt(100000, "OFF-R1")
+
+    # A transfer changes custody only after an independent reviewer approves it.
+    # The temporary server is the sole target; the PostgreSQL container is removed in finally.
+    engineer = post("/users", userName="transfer-engineer", email="transfer-engineer@example.test",
+                    displayName="Transfer Engineer", password=secrets.token_urlsafe(24), role="engineer")["id"]
+    reviewer_password = secrets.token_urlsafe(24)
+    reviewer = post("/users", userName="transfer-reviewer", email="transfer-reviewer@example.test",
+                    displayName="Transfer Reviewer", password=reviewer_password, role="admin")["id"]
+    post(f"/users/{engineer}/projects/{project}")
+    designation = request.Request(api + f"/users/{engineer}/projects/{project}/custodian", b"true",
+                                  {"Content-Type": "application/json", "X-CSRF-TOKEN": csrf}, method="PUT")
+    with session.open(designation, timeout=15): pass
+
+    reviewer_cookies = CookieJar()
+    reviewer_session = request.build_opener(request.ProxyHandler({}), request.HTTPCookieProcessor(reviewer_cookies))
+    reviewer_session.open(api + "/account/csrf", timeout=10).close()
+    reviewer_csrf = next(c.value for c in reviewer_cookies if c.name == "emg_csrf")
+    def reviewer_post(path, method="POST", **payload):
+        req = request.Request(api + quote(path, safe="/?=&"), json.dumps(payload).encode(), {"Content-Type": "application/json", "X-CSRF-TOKEN": reviewer_csrf}, method=method)
+        with reviewer_session.open(req, timeout=15) as result:
+            content = result.read()
+            return json.loads(content) if content else None
+    reviewer_post("/account/login", email="transfer-reviewer@example.test", password=reviewer_password)
+    reviewer_changed = secrets.token_urlsafe(32)
+    reviewer_post("/account/change-password", currentPassword=reviewer_password, newPassword=reviewer_changed)
+    reviewer_post("/account/login", email="transfer-reviewer@example.test", password=reviewer_changed)
+
+    transfer_path = f"/projects/{project}/custody/transfers"
+    transfer = post(transfer_path, fromCustodianId=None, toCustodianId=engineer, amount=10000, currency="EGP",
+                    transferDate="2026-11-30", reference="QA-TRANSFER-OUT", shortfallEvidence=None)
+    try:
+        post(f"/workflow/custody-transfer/{transfer['id']}/اعتماد")
+        raise AssertionError("self-approval of custody transfer was accepted")
+    except error.HTTPError as response:
+        assert response.code == 403
+    reviewer_post(f"/workflow/custody-transfer/{transfer['id']}/اعتماد")
+    with session.open(api + f"/final-accounts/projects/{project}", timeout=10) as result:
+        transfer_cash, = json.load(result)["confirmedCashMovements"]
+    assert transfer_cash["confirmedOfficePosition"] == 90000
+    positions = transfer_cash["engineerCustodyPositions"]
+    assert Decimal(str(positions[str(engineer)])) == 10000
+    returned = post(transfer_path, fromCustodianId=engineer, toCustodianId=None, amount=5000, currency="EGP",
+                    transferDate="2026-11-30", reference="QA-TRANSFER-RETURN", shortfallEvidence=None)
+    reviewer_post(f"/workflow/custody-transfer/{returned['id']}/اعتماد")
+    with session.open(api + f"/final-accounts/projects/{project}", timeout=10) as result:
+        positions = json.load(result)["confirmedCashMovements"][0]["engineerCustodyPositions"]
+    assert Decimal(str(positions[str(engineer)])) == 5000
+    cleanup = post(transfer_path, fromCustodianId=engineer, toCustodianId=None, amount=5000, currency="EGP",
+                   transferDate="2026-11-30", reference="QA-TRANSFER-CLEANUP", shortfallEvidence=None)
+    reviewer_post(f"/workflow/custody-transfer/{cleanup['id']}/اعتماد")
     def office_check(works, funding, position, liability):
         with session.open(f"{api}/final-accounts/projects/{project}", timeout=10) as result:
             account = json.load(result)
@@ -101,7 +153,6 @@ def verify(api, container, database, browser):
             raise AssertionError(f"office oracle: got {actual}, expected {expected}")
         print("works, funding, client balance, position, engineer receipts, supplier due, accrued fee:", actual)
 
-    advance = receipt(100000, "OFF-R1")
     office_check(0, 100000, 100000, 0)
     supplier = post("/suppliers", name="QA supplier")["id"]
     supply = post(f"/suppliers/{supplier}/supplies", projectId=project, itemName="QA materials",

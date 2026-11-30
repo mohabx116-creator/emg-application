@@ -22,14 +22,14 @@ internal static class CustodyTransferReader
         {
             outgoing += await db.SiteMovementSettlements.Where(p => p.ProjectId == projectId && p.Currency == currency &&
                 p.PaymentSource == "مهندس" && p.PayingCustodianId == custodian && (p.Status == "معتمد" || p.Status == "مرحّل"))
-                .SumAsync(p => p.Amount, ct);
+                .SumAsync(p => p.Amount - p.FinancedAmount, ct);
             outgoing += await db.ContractorPayments.Where(p => p.ProjectId == projectId && p.Currency == currency &&
                 p.PaymentSource == "مهندس" && p.PayingCustodianId == custodian && (p.Status == "معتمد" || p.Status == "مرحّل"))
-                .SumAsync(p => p.Amount, ct);
+                .SumAsync(p => p.Amount - p.FinancedAmount, ct);
             if (currency == "EGP")
                 outgoing += await db.SupplierPayments.Where(p => p.ProjectId == projectId && p.PaymentSource == "مهندس" &&
                     p.PayingCustodianId == custodian && (p.Status == "معتمد" || p.Status == "مرحّل"))
-                    .SumAsync(p => p.Amount, ct);
+                    .SumAsync(p => p.Amount - p.FinancedAmount, ct);
         }
         if (custodian == null)
         {

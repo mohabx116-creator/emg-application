@@ -76,7 +76,7 @@ public sealed class SiteMovementSettlementsService(EmgDbContext db) : ISiteMovem
         if (request.Amount <= 0) throw new SiteMovementSettlementException("قيمة التسوية يجب أن تكون أكبر من صفر.");
         if (request.PaymentSource is not ("مكتب" or "مالك مباشر" or "مهندس"))
             throw new SiteMovementSettlementException("مصدر التسوية غير مدعوم.");
-        try { await PaymentCustodyGuard.ValidateAsync(db, projectId, request.PaymentSource, request.Amount, request.Custody, cancellationToken); }
+        try { await PaymentCustodyGuard.ValidateAsync(db, projectId, currency, request.PaymentSource, request.Amount, request.Custody, cancellationToken); }
         catch (InvalidOperationException ex) { throw new SiteMovementSettlementException(ex.Message); }
         if (currency is not ("EGP" or "USD")) throw new SiteMovementSettlementException("العملة غير مدعومة للتسويات.");
         if (movements.Any(item => item.ProjectId != projectId || NormalizeCurrency(item.Currency) != currency || item.MovementType == "وارد"))

@@ -247,7 +247,7 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         }
         var normalizedSource = NormalizePaymentSource(request.PaymentSource);
         if (effectiveProjectId is int paymentProject)
-            await PaymentCustodyGuard.ValidateAsync(db, paymentProject, normalizedSource, request.Amount, request.Custody, cancellationToken);
+            await PaymentCustodyGuard.ValidateAsync(db, paymentProject, request.Currency ?? "EGP", normalizedSource, request.Amount, request.Custody, cancellationToken);
         var payment = new SupplierPayment
         {
             SupplierId = supplierId, ProjectId = effectiveProjectId, SupplyId = request.SupplyId, InvoiceId = invoiceId, Amount = request.Amount,
