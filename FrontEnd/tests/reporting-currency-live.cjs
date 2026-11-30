@@ -31,7 +31,7 @@ async function main() {
       await page.getByText('مركز التقارير المالي', { exact: true }).waitFor({ timeout: 30000 });
       await page.screenshot({ path: join(output, `report-builder-${width}.png`), fullPage: true });
 
-      const request = async (currency, body = {}) => page.evaluate(async ({ currency, body }) => {
+      const request = async (currency, body = {}) => page.evaluate(async ({ currency, body, csrf }) => {
         const response = await fetch('/api/reports/builder/preview', {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
           body: JSON.stringify({ projectIds: [body.project], detailLevel: 'both', snapshot: 'current',
@@ -39,7 +39,7 @@ async function main() {
             ...(currency === undefined ? {} : { currency }) })
         });
         return { status: response.status, body: await response.json() };
-      }, { currency, body });
+      }, { currency, body, csrf });
 
       const defaultResult = await request(undefined, { project });
       assert.equal(defaultResult.status, 200);
@@ -55,7 +55,7 @@ async function main() {
         const total = result.body.transactions.reduce((sum, row) => sum + Number(row.currentAmount || 0), 0);
         assert.equal(total, expected[currency]);
 
-        const workbook = await page.evaluate(async ({ currency, project }) => {
+        const workbook = await page.evaluate(async ({ currency, project, csrf }) => {
           const response = await fetch('/api/reports/builder/export.xlsx', {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
             body: JSON.stringify({ presentation: 'custom', query: { projectIds: [project], currency,
@@ -63,7 +63,7 @@ async function main() {
               columns: ['project', 'currency', 'currentAmount'], includeUnresolved: true } })
           });
           return { status: response.status, type: response.headers.get('content-type'), bytes: [...new Uint8Array(await response.arrayBuffer())] };
-        }, { currency, project });
+        }, { currency, project, csrf });
         assert.equal(workbook.status, 200);
         assert.match(workbook.type || '', /spreadsheetml/);
         const workbookPath = join(output, `report-${currency}-${width}.xlsx`);
