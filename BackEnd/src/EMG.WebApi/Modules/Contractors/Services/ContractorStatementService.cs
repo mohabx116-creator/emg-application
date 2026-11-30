@@ -189,6 +189,7 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var contractor = await db.Contractors.SingleOrDefaultAsync(item => item.Id == contractorId && item.IsActive, cancellationToken);
         var source = request.PaymentSource!.Trim();
+        await Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, request.ProjectId, cancellationToken);
         await PaymentCustodyGuard.ValidateAsync(db, request.ProjectId, request.Currency ?? "EGP", source, request.Amount, request.Custody, cancellationToken);
         var statement = request.ContractorStatementId is int statementId
             ? await db.ContractorStatements.SingleOrDefaultAsync(item => item.Id == statementId && item.ProjectId == request.ProjectId && item.ContractorId == contractorId && FinanciallyEffectiveStatuses.Contains(item.Status), cancellationToken)
