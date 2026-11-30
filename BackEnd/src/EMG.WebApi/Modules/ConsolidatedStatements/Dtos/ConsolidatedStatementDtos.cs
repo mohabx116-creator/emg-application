@@ -48,6 +48,8 @@ public sealed record ConsolidatedFinancialDimensions(
     StatementDimension UnresolvedFinancialRecords)
 {
     public StatementDimension SiteSettlements { get; init; } = new(0m, 0m, 0, 0, "Structured site settlements; not additional work costs.");
+    public StatementDimension CustodyTransfers { get; init; } = new(0m, 0m, 0, 0, "Custody transfers; movement between custodians, not owner funding or work cost.");
+    public StatementDimension OfficeFeePayments { get; init; } = new(0m, 0m, 0, 0, "Actual office-fee payments; separate from accrued office fees and work cost.");
 }
 
 public sealed record StatementDimension(

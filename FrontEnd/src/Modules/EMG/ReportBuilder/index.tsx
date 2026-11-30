@@ -49,13 +49,13 @@ import { localizeCategory, localizeDiagnosticText, localizeGroupLabel } from '..
 
 const money = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const formatMoney = (value: number | null | undefined) => (value === null || value === undefined ? '—' : `${money.format(value)} ج.م`);
-const dimensions = [['operational-cost', 'تكلفة تشغيلية'], ['supplier-supply', 'توريدات الموردين'], ['supplier-payment', 'مدفوعات الموردين'], ['owner-funding', 'تمويل المالك'], ['advance-allocation', 'توزيعات الدفعات'], ['office-payment', 'مدفوعات المكتب'], ['unresolved', 'غير محسوم']] as const;
+const dimensions = [['operational-cost', 'تكلفة تشغيلية'], ['supplier-supply', 'توريدات الموردين'], ['supplier-payment', 'مدفوعات الموردين'], ['owner-funding', 'تمويل المالك'], ['advance-allocation', 'توزيعات الدفعات'], ['office-payment', 'مدفوعات المكتب'], ['custody-transfer', 'تحويلات العهدة'], ['office-fee-payment', 'سداد رسوم المكتب'], ['unresolved', 'غير محسوم']] as const;
 const presets = [['master', 'النموذج المجمع الأصلي'], ['detail', 'التفصيل المالي للمشروع'], ['party', 'كشف المقاول/المورد'], ['management', 'ملخص الإدارة']] as const;
 const categories = [
   ['SiteExpense', 'مصروفات الموقع'], ['Excavation', 'الحفر'], ['ContractorWorkmanship', 'أعمال المقاول'], ['ConcreteStation', 'خرسانة المحطة'],
   ['Steel', 'الحديد'], ['Buildings', 'المباني'], ['Plaster', 'المحارة'], ['Insulation', 'العزل'], ['Electrical', 'الكهرباء'], ['Plumbing', 'السباكة'],
   ['OfficePayment', 'مدفوعات المكتب'], ['OwnerFunding', 'تمويل المالك'], ['FundingAllocation', 'توزيعات الدفعات'], ['SupplierSupply', 'توريدات الموردين'],
-  ['SupplierPayment', 'مدفوعات الموردين'], ['SiteSettlement', 'تسويات حركة الموقع'], ['Unresolved', 'غير محسوم']
+  ['SupplierPayment', 'مدفوعات الموردين'], ['SiteSettlement', 'تسويات حركة الموقع'], ['CustodyTransfer', 'تحويلات العهدة'], ['OfficeFeePayment', 'سداد رسوم المكتب'], ['Unresolved', 'غير محسوم']
 ] as const;
 const categoryLabelMap: Record<string, string> = Object.fromEntries(categories);
 const groupOptions = [['project', 'المشروع'], ['category', 'التصنيف'], ['party', 'الطرف'], ['date', 'التاريخ'], ['dimension', 'البعد المالي']] as const;

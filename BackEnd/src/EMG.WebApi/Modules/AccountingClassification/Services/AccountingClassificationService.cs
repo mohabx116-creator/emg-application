@@ -53,6 +53,24 @@ public sealed class AccountingClassificationService(EmgDbContext db) : IAccounti
         lines.AddRange(siteSettlements.Select(item => Resolve(item, AccountingClassificationCode.SiteSettlement,
             "تسوية منظمة لحركة موقع؛ لا تضيف تكلفة عمل جديدة")));
 
+        var custodyTransfers = await db.CustodyTransfers.AsNoTracking()
+            .Where(item => item.ProjectId == projectId && item.Currency == "EGP")
+            .Select(item => new RawLine("custody-transfer", item.Id, item.Amount, item.Status, item.Reference,
+                (item.FromCustodianId.HasValue ? item.FromCustodianId.Value.ToString() : "office") + "->" +
+                    (item.ToCustodianId.HasValue ? item.ToCustodianId.Value.ToString() : "office"),
+                item.Reference, item.TransferDate, item.Reference))
+            .ToListAsync(cancellationToken);
+        lines.AddRange(custodyTransfers.Select(item => Resolve(item, AccountingClassificationCode.CustodyTransfer,
+            "تحويل عهدة معتمد؛ لا يضيف تمويل مالك أو تكلفة عمل")));
+
+        var officeFeePayments = await db.OfficeFeePayments.AsNoTracking()
+            .Where(item => item.ProjectId == projectId && item.Currency == "EGP")
+            .Select(item => new RawLine("office-fee-payment", item.Id, item.Amount, item.Status, item.Reference,
+                item.FundingSource, item.Notes, item.PaymentDate, item.FundingSource))
+            .ToListAsync(cancellationToken);
+        lines.AddRange(officeFeePayments.Select(item => Resolve(item, AccountingClassificationCode.OfficeFeePayment,
+            "سداد رسوم مكتب؛ منفصل عن تكلفة العمل وتمويل المالك")));
+
         var advances = await db.AdvancePayments.AsNoTracking().Where(item => item.ProjectId == projectId && item.Currency == "EGP").Select(item => new RawLine("advance-payment", item.Id, item.Amount, item.Status, item.Notes, null, item.Notes, item.PaymentDate, item.PayerName)).ToListAsync(cancellationToken);
         lines.AddRange(advances.Select(item => Resolve(item, AccountingClassificationCode.OwnerFunding, "إيصال/تمويل من المالك أو الدافع")));
         var advanceIds = advances.Select(item => item.EntityId).ToArray();

@@ -18,6 +18,8 @@ public enum AccountingClassificationCode
     SupplierSupply,
     SupplierPayment,
     SiteSettlement,
+    CustodyTransfer,
+    OfficeFeePayment,
     Unresolved,
     OtherWork
 }

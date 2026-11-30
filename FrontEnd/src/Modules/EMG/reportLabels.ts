@@ -12,6 +12,8 @@ export const REPORT_CATEGORY_LABELS: Record<string, string> = {
   Plumbing: 'السباكة',
   Finishing: 'التشطيبات',
   OfficePayment: 'مدفوعات المكتب',
+  CustodyTransfer: 'تحويلات العهدة',
+  OfficeFeePayment: 'سداد رسوم المكتب',
   OfficeAccrual: 'استحقاق المكتب',
   OwnerFunding: 'تمويل المالك',
   FundingAllocation: 'توزيعات الدفعات',
@@ -29,6 +31,8 @@ export const REPORT_DIMENSION_LABELS: Record<string, string> = {
   'owner-funding': 'تمويل المالك',
   'advance-allocation': 'توزيعات الدفعات',
   'office-payment': 'مدفوعات المكتب',
+  'custody-transfer': 'تحويلات العهدة',
+  'office-fee-payment': 'سداد رسوم المكتب',
   unresolved: 'غير محسوم'
 };
 

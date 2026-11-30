@@ -73,6 +73,33 @@ public sealed class AccountingClassificationTests
     }
 
     [Fact]
+    public async Task Preview_ExposesCustodyTransfersAndOfficeFeePaymentsAsSeparateReportingDimensions()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = CreateDb(connection);
+        await db.Database.EnsureCreatedAsync();
+        var project = new Project { Name = "Reporting dimensions", Code = "REPORT-DIM" };
+        var user = new AppUser { UserName = "report-dim", Email = "report-dim@example.test", DisplayName = "Reporter", PasswordHash = "test" };
+        db.AddRange(project, user);
+        await db.SaveChangesAsync();
+        db.UserProjectAssignments.Add(new UserProjectAssignment { ProjectId = project.Id, UserId = user.Id });
+        await db.SaveChangesAsync();
+        db.CustodyTransfers.Add(new CustodyTransfer { ProjectId = project.Id, FromCustodianId = user.Id, Amount = 500m, Currency = "EGP", TransferDate = new DateTime(2026, 3, 1), Reference = "TR-1", Status = "مرحّل", CreatedByUserId = user.Id });
+        db.OfficeFeePayments.Add(new OfficeFeePayment { ProjectId = project.Id, Amount = 125m, Currency = "EGP", PaymentDate = new DateTime(2026, 3, 2), FundingSource = "مكتب", Reference = "FEE-1", Status = "مرحّل", CreatedByUserId = user.Id });
+        await db.SaveChangesAsync();
+
+        var preview = await new AccountingClassificationService(db).PreviewAsync(project.Id, null, true, CancellationToken.None);
+
+        Assert.NotNull(preview);
+        Assert.Equal(500m, Total(preview!, AccountingClassificationCode.CustodyTransfer));
+        Assert.Equal(125m, Total(preview, AccountingClassificationCode.OfficeFeePayment));
+        Assert.Contains(preview.Lines, item => item.EntityType == "custody-transfer" && item.Classification == AccountingClassificationCode.CustodyTransfer);
+        Assert.Contains(preview.Lines, item => item.EntityType == "office-fee-payment" && item.Classification == AccountingClassificationCode.OfficeFeePayment);
+        Assert.DoesNotContain(preview.Lines, item => item.Classification == AccountingClassificationCode.OwnerFunding);
+    }
+
+    [Fact]
     public async Task Preview_IncludesOnlyApprovedOrPostedInCurrentTotals_ButPreservesDiagnostics()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

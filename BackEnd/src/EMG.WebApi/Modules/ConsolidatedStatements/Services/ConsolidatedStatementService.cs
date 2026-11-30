@@ -84,7 +84,11 @@ public sealed class ConsolidatedStatementService(EmgDbContext db, IAccountingCla
             Dimension(visible, item => item.Resolution == ClassificationResolution.Unresolved, "Financial rows requiring review; excluded from resolved category totals."))
         {
             SiteSettlements = Dimension(visible, item => item.Classification == AccountingClassificationCode.SiteSettlement,
-                "Structured site settlements; not additional work costs.")
+                "Structured site settlements; not additional work costs."),
+            CustodyTransfers = Dimension(visible, item => item.Classification == AccountingClassificationCode.CustodyTransfer,
+                "Custody transfers; movement between custodians, not owner funding or work cost."),
+            OfficeFeePayments = Dimension(visible, item => item.Classification == AccountingClassificationCode.OfficeFeePayment,
+                "Actual office-fee payments; separate from accrued office fees and work cost.")
         };
 
         var officePercentage = source.OfficeSharePercentage;
