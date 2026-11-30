@@ -296,9 +296,9 @@ def verify(api, container, database, browser):
         # accepted EGP Oracle B balances remain unchanged.
         post("/advances", projectId=project, receivingCustody="office", amount=1200,
              currency="USD", reference="B-report-USD")
-        post("/site-movements", projectId=project, amount=900, currency="EUR",
-             movementType="مصروفات", description="B reporting EUR", expenseCategory="تشغيل",
-             reference="B-report-EUR", isPaid=False)
+        post(f"/final-accounts/projects/{project}/office-fee-payments", amount=900,
+             currency="EUR", paymentDate="2026-11-30", fundingSource="مكتب",
+             reference="B-report-EUR")
         frontend = Path(__file__).resolve().parents[3] / "FrontEnd"
         artifact_dir = os.environ.get("EMG_QA_ARTIFACTS")
         if artifact_dir:
