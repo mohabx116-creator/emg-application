@@ -29,13 +29,14 @@ internal static class CustodyPositionReader
                 (p.Status == "معتمد" || p.Status == "مرحّل")).GroupBy(p => p.Currency).Select(g => new { g.Key, Amount = g.Sum(p => p.Amount) }).Select(x => new { Currency = x.Key, x.Amount }))
             .Concat(db.SupplierPayments.Where(p => p.ProjectId == projectId && p.PaymentSource == "مهندس" &&
                 (p.Status == "معتمد" || p.Status == "مرحّل")).GroupBy(p => 1).Select(g => new { Currency = "EGP", Amount = g.Sum(p => p.Amount) }))
+            .GroupBy(p => p.Currency).Select(g => new { Currency = g.Key, Amount = g.Sum(p => p.Amount) })
             .ToDictionaryAsync(p => p.Currency, p => p.Amount, ct);
         var transfers = await db.CustodyTransfers.AsNoTracking().Where(t => t.ProjectId == projectId &&
             (t.Status == "معتمد" || t.Status == "مرحّل"))
             .GroupBy(t => t.Currency).Select(g => new { Currency = g.Key,
                 OfficeNet = g.Sum(t => t.ToCustodianId == null ? t.Amount : t.FromCustodianId == null ? -t.Amount : 0m) })
             .ToDictionaryAsync(t => t.Currency, t => t.OfficeNet, ct);
-        var currencies = receipts.Select(r => r.Currency).Union(paid.Keys).Union(transfers.Keys).Order().ToList();
+        var currencies = receipts.Select(r => r.Currency).Union(paid.Keys).Union(engineerPaid.Keys).Union(transfers.Keys).Order().ToList();
         var result = new List<ConfirmedCashMovements>(currencies.Count);
         foreach (var currency in currencies)
         {

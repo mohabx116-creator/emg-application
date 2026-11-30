@@ -6,7 +6,7 @@ namespace EMG.Api.Modules.Advances.Services;
 
 internal static class PaymentCustodyGuard
 {
-    internal static async Task ValidateAsync(EmgDbContext db, int projectId, string source, PaymentCustody? custody, CancellationToken ct)
+    internal static async Task ValidateAsync(EmgDbContext db, int projectId, string source, decimal actualAmount, PaymentCustody? custody, CancellationToken ct)
     {
         if (source != "مهندس")
         {
@@ -14,7 +14,9 @@ internal static class PaymentCustodyGuard
             return;
         }
         var custodian = custody?.PayingCustodianId;
-        if (custodian is null || custody!.FinancedAmount < 0 || custody.FinancedAmount > 0 && string.IsNullOrWhiteSpace(custody.FinancingReference))
+        if (custodian is null || custody!.FinancedAmount < 0 || custody.FinancedAmount > actualAmount ||
+            custody.FinancedAmount > 0 && string.IsNullOrWhiteSpace(custody.FinancingReference) ||
+            custody.FinancedAmount > 0 && string.IsNullOrWhiteSpace(custody.FinancingKind))
             throw new InvalidOperationException("يجب تحديد مهندس عهدة ودليل التمويل الشخصي.");
         if (!await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == projectId && a.UserId == custodian && a.IsActive && a.IsCustodian && a.User.IsActive, ct))
             throw new InvalidOperationException("المهندس المحدد ليس أمين عهدة نشطاً في المشروع.");

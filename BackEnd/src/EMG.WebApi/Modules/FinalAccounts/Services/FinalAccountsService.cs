@@ -98,7 +98,9 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var office = OfficeFeeCalculation.Calculate(totalOutgoing, project.OfficeSharePercentage, officePaid);
         var officeActualPayments = await db.OfficeFeePayments.Where(p => p.ProjectId == projectId && p.Currency == "EGP" &&
             (p.Status == "معتمد" || p.Status == "مرحّل")).SumAsync(p => p.Amount, cancellationToken);
-        var officeOutstandingAfterActual = Math.Max(0m, office.Fee - officeActualPayments);
+        // Keep a negative value visible as an office-fee credit/overpayment;
+        // never hide an actual payment by clamping the balance to zero.
+        var officeOutstandingAfterActual = office.Fee - officeActualPayments;
         var officeShareAmount = office.Fee;
         var netBeforeOfficeShare = totalOutgoing - totalExpenses;
         var netAfterOfficeShare = netBeforeOfficeShare - officeShareAmount;

@@ -67,5 +67,5 @@ public sealed record ConfirmedCashMovements(string Currency, decimal OfficeRecei
 {
     public decimal ConfirmedOfficePosition => OfficeReceipts + NetTransfersIntoOffice - RecordedExternalPayments;
     public decimal ConfirmedEngineerPosition => EngineerReceipts - EngineerPayments - NetTransfersIntoOffice;
-    public decimal AttributedReceiptsLessExternalPayments => OfficeReceipts + EngineerReceipts - RecordedExternalPayments;
+    public decimal AttributedReceiptsLessExternalPayments => OfficeReceipts + EngineerReceipts - RecordedExternalPayments - EngineerPayments;
 }
