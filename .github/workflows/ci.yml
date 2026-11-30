@@ -96,6 +96,9 @@ jobs:
           --logger "trx;LogFileName=postgres-workflow.trx"
           --filter "FullyQualifiedName~WorkflowAtomicTransitionTests"
 
+      - name: Signed cash and owner-direct accounting on isolated PostgreSQL
+        run: python3 tests/acceptance/signed_cash.py --configuration Release
+
       - name: Publish test results
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

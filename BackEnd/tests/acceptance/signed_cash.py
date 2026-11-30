@@ -6,6 +6,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import argparse
 
 import json
 from http.cookiejar import CookieJar
@@ -78,11 +79,41 @@ def verify(api, container, database):
     post(settlement, amount=20000, currency="EGP", paymentSource="مكتب", reference="P2")
     check(50000, 50000)
 
+    project = post("/projects", name="Office funding QA", code="OFFICE", officeSharePercentage=5)["id"]
+    def office_check(works, funding, position, liability):
+        with session.open(f"{api}/final-accounts/projects/{project}", timeout=10) as result:
+            account = json.load(result)
+        cash, = account["confirmedCashMovements"]
+        expected = (works, funding, funding - works, position, 0, liability, works * Decimal("0.05"))
+        actual = (account["totalWorks"], account["recognizedOwnerFunding"], account["clientBalance"],
+                  cash["attributedReceiptsLessExternalPayments"], cash["engineerReceipts"], account["supplierOutstanding"],
+                  account["officeShareAmount"])
+        if actual != expected:
+            raise AssertionError(f"office oracle: got {actual}, expected {expected}")
+        print("works, funding, client balance, position, engineer receipts, supplier due, accrued fee:", actual)
+
+    receipt(100000, "OFF-R1")
+    office_check(0, 100000, 100000, 0)
+    supplier = post("/suppliers", name="QA supplier")["id"]
+    supply = post(f"/suppliers/{supplier}/supplies", projectId=project, itemName="QA materials",
+                  supplyType="خامات", unit="m", quantity=1, unitPrice=40000, invoiceNumber="SUP-1")["id"]
+    movement = post("/site-movements", projectId=project, amount=30000, currency="EGP", movementType="مصروفات",
+                    description="Office oracle QA", expenseCategory="تشغيل", reference="OFF-W1", isPaid=False)["id"]
+    office_check(70000, 100000, 100000, 40000)
+    post(f"/suppliers/{supplier}/payments", projectId=project, supplyId=supply, amount=40000,
+         paymentSource="مكتب", reference="SUP-P1")
+    office_check(70000, 100000, 60000, 0)
+    post(f"/site-movements/{movement}/settlements", amount=30000, paymentSource="مالك مباشر", reference="OFF-P2")
+    office_check(70000, 130000, 60000, 0)
+
 
 def main():
-    dll = Path(__file__).resolve().parents[2] / "src/EMG.WebApi/bin/Debug/net10.0/EMG.WebApi.dll"
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--configuration", choices=("Debug", "Release"), default="Debug")
+    config = parser.parse_args().configuration
+    dll = Path(__file__).resolve().parents[2] / f"src/EMG.WebApi/bin/{config}/net10.0/EMG.WebApi.dll"
     if not dll.is_file():
-        raise SystemExit("Build EMG.WebApi in Debug before running this test")
+        raise SystemExit(f"Build EMG.WebApi in {config} before running this test")
     database = "emg_accp4_signed_qa"
     os.environ["POSTGRES_PASSWORD"] = secrets.token_urlsafe(32)
     container = docker("run", "--rm", "-d", "--tmpfs", "/var/lib/postgresql/data", "-e", "POSTGRES_PASSWORD",
