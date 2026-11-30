@@ -52,6 +52,7 @@ jobs:
           dotnet restore BackEnd/EMG.slnx
           dotnet build BackEnd/EMG.slnx --configuration Release --no-restore
           npm ci --prefix FrontEnd
+          npm install --prefix FrontEnd --no-save --ignore-scripts playwright@1.50.1
           npm run build --prefix FrontEnd
 
       - name: Install Playwright browser and Linux dependencies
