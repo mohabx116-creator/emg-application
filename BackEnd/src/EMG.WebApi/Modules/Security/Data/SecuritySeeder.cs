@@ -132,6 +132,7 @@ public static class SecuritySeeder
         var currencyPermissions = from permission in permissions
             where permission.Code is "advances.approve" or "advances.post" or "site-movements.approve" or "site-movements.post" or "suppliers.approve" or "suppliers.post"
                 or "custody.transfer-own" or "custody.transfer-project" or "custody.approve" or "custody.cancel"
+                or "final-accounts.office-fees.pay" or "transactions.correct" or "transactions.cancel"
             from currency in new[] { "USD", "EUR" }
             select new Permission { Code = permission.Code + "." + currency.ToLowerInvariant(), DisplayName = permission.DisplayName + " (" + currency + ")" };
         foreach (var permission in permissions.Concat(currencyPermissions))

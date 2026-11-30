@@ -37,11 +37,10 @@ public sealed class OfficeFeePaymentsController(EmgDbContext db) : ControllerBas
             request.PaymentDate == default || string.IsNullOrWhiteSpace(request.Reference) || request.Reference.Trim().Length > 150)
             return BadRequest(new { message = "بيانات سداد رسوم المكتب غير صحيحة." });
         var reference = request.Reference.Trim();
-        if (await db.OfficeFeePayments.AnyAsync(p => p.ProjectId == projectId && p.Currency == currency && p.Reference == reference, ct))
-            return Conflict(new { message = "مرجع سداد رسوم المكتب مستخدم بالفعل." });
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return Forbid();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockAsync(projectId, ct);
+        if (!await Granted(projectId, "final-accounts.office-fees.pay", currency, request.Amount, actor, ct)) return Forbid();
         if (await db.OfficeFeePayments.AnyAsync(p => p.ProjectId == projectId && p.Currency == currency && p.Reference == reference, ct))
             return Conflict(new { message = "مرجع سداد رسوم المكتب مستخدم بالفعل." });
         var payment = new OfficeFeePayment { ProjectId = projectId, Amount = request.Amount, Currency = currency,
@@ -65,8 +64,9 @@ public sealed class OfficeFeePaymentsController(EmgDbContext db) : ControllerBas
         await LockAsync(projectId, ct);
         var payment = await db.OfficeFeePayments.SingleOrDefaultAsync(p => p.Id == paymentId && p.ProjectId == projectId, ct);
         if (payment is null || payment.Status == "ملغى") return NotFound();
+        if (!await Granted(projectId, "transactions.correct", payment.Currency, Math.Max(payment.Amount, request.Amount), payment.CreatedByUserId, ct)) return Forbid();
         var reference = request.Reference.Trim();
-        if (await db.OfficeFeePayments.AnyAsync(p => p.Id != paymentId && p.ProjectId == projectId && p.Currency == payment.Currency && p.Reference == reference && p.Status != "ملغى", ct))
+        if (await db.OfficeFeePayments.AnyAsync(p => p.Id != paymentId && p.ProjectId == projectId && p.Currency == payment.Currency && p.Reference == reference, ct))
             return Conflict(new { message = "مرجع سداد رسوم المكتب مستخدم بالفعل." });
         payment.Amount = request.Amount; payment.PaymentDate = DateTime.SpecifyKind(request.PaymentDate.Date, DateTimeKind.Utc);
         payment.FundingSource = request.FundingSource.Trim(); payment.Reference = reference; payment.Notes = request.Notes?.Trim();
@@ -85,14 +85,24 @@ public sealed class OfficeFeePaymentsController(EmgDbContext db) : ControllerBas
         await LockAsync(projectId, ct);
         var payment = await db.OfficeFeePayments.SingleOrDefaultAsync(p => p.Id == paymentId && p.ProjectId == projectId, ct);
         if (payment is null) return NotFound();
+        if (!await Granted(projectId, "transactions.cancel", payment.Currency, payment.Amount, payment.CreatedByUserId, ct)) return Forbid();
         if (payment.Status != "ملغى") { payment.Status = "ملغى"; await AuditAsync("transaction.cancelled", payment.Id, ct); await db.SaveChangesAsync(ct); }
         await tx.CommitAsync(ct);
         return Ok(payment);
     }
 
-    private async Task LockAsync(int projectId, CancellationToken ct)
+    private Task LockAsync(int projectId, CancellationToken ct) =>
+        Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, projectId, ct);
+
+    private async Task<bool> Granted(int projectId, string action, string currency, decimal amount, int owner, CancellationToken ct)
     {
-        if (db.Database.IsNpgsql()) await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext('emg.office-fee'), {projectId})", ct);
+        if (User.IsInRole("admin")) return true;
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor) || !await CanAccessProject(projectId, ct)) return false;
+        var code = currency == "EGP" ? action : action + "." + currency.ToLowerInvariant();
+        return await db.UserRoles.Where(r => r.UserId == actor && r.User.IsActive)
+            .SelectMany(r => r.Role.RolePermissions).AnyAsync(g => g.Permission.Code == code &&
+                (g.AmountLimit == null || amount <= g.AmountLimit) &&
+                (g.Scope == "project" || g.Scope == "assigned" || g.Scope == "all" || g.Scope == "own" && actor == owner), ct);
     }
 
     private async Task AuditAsync(string action, int entityId, CancellationToken ct)
@@ -106,7 +116,7 @@ public sealed class OfficeFeePaymentsController(EmgDbContext db) : ControllerBas
     private async Task<bool> CanAccessProject(int projectId, CancellationToken ct)
     {
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return false;
-        return User.IsInRole("admin") || User.IsInRole("director") || User.IsInRole("accountant") ||
+        return User.IsInRole("admin") ||
             await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == projectId && a.UserId == actor && a.IsActive && a.User.IsActive, ct);
     }
 }

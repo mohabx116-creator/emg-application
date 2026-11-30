@@ -23,12 +23,34 @@ async function main() {
         assert.equal(await page.locator('body').evaluate(el => getComputedStyle(el).direction), 'rtl');
         console.log(`Authenticated report at ${width}px: client -30,000; attributed receipts less payments -10,000; RTL`);
         await page.goto(origin + '/emg/projects/' + project);
+        await page.getByRole('button', { name: 'إدارة أمناء عهدة المشروع' }).waitFor();
+        if (process.env.EMG_QA_SCREENSHOTS) {
+          await page.evaluate(() => document.fonts.ready);
+          await page.screenshot({ path: require('node:path').join(process.env.EMG_QA_SCREENSHOTS, `project-${width}.png`), fullPage: true });
+        }
         await page.getByRole('button', { name: 'إدارة أمناء عهدة المشروع' }).click();
         const member = page.getByText(`Custody QA (#${engineer})`, { exact: true }).locator('..');
         await member.getByRole('button', { name: 'تعيين أمين عهدة', exact: true }).click();
         await member.getByRole('button', { name: 'إلغاء تعيين أمين العهدة' }).click();
         await member.getByRole('button', { name: 'تعيين أمين عهدة', exact: true }).waitFor();
         console.log(`Authenticated designation and revocation passed at ${width}px`);
+        if (process.env.EMG_QA_FEE_BROWSER === '1') {
+          await page.getByRole('button', { name: 'سداد أتعاب المكتب' }).click();
+          const form = page.locator('form').filter({ has: page.getByLabel('مرجع السداد') });
+          const reference = 'BROWSER-FEE-' + width;
+          await form.getByLabel('المبلغ').fill('1500');
+          await form.getByLabel('مرجع السداد').fill(reference);
+          await form.getByRole('button', { name: 'حفظ السداد' }).click();
+          const row = page.getByText(new RegExp(reference)).locator('..');
+          await row.getByRole('button', { name: 'تصحيح' }).click();
+          await form.getByLabel('المبلغ').fill('1000');
+          await form.getByRole('button', { name: 'حفظ السداد' }).click();
+          await row.getByText(/1000 EGP/).waitFor();
+          page.once('dialog', dialog => dialog.accept());
+          await row.getByRole('button', { name: 'إلغاء السداد' }).click();
+          await row.getByText(/ملغى/).waitFor();
+          console.log(`Authenticated fee entry, correction and cancellation passed at ${width}px`);
+        }
         await context.close();
       }
     } finally { await browser.close(); }

@@ -431,6 +431,12 @@ internal static partial class XlsxBuilder
         SetText(worksheet, "G13", "نسبة المكتب", ns);
         SetNumber(worksheet, "H13", account.OfficeSharePercentage / 100m, ns);
         SetNumber(worksheet, "I13", account.OfficeNetDue, ns);
+        // Preserve the template's legacy office schedule. Export the explicit
+        // operational payments alongside it with their own source and labels.
+        SetText(worksheet, "M12", "سداد الأتعاب المسجل تشغيلياً (EGP)", ns);
+        SetNumber(worksheet, "N12", account.OfficeActualPayments, ns);
+        SetText(worksheet, "M13", "الأتعاب بعد السداد التشغيلي (EGP)", ns);
+        SetNumber(worksheet, "N13", account.OfficeOutstandingAfterActual, ns);
     }
 
     private static void PopulateSiteTemplate(XElement worksheet, ProjectReportSummary report, XNamespace ns)

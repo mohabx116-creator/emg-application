@@ -27,8 +27,8 @@ def verify(api, container, database, browser):
     session.open(api + "/account/csrf", timeout=10).close()
     csrf = next(c.value for c in cookies if c.name == "emg_csrf")
 
-    def post(path, **payload):
-        req = request.Request(api + path, json.dumps(payload).encode(), {"Content-Type": "application/json", "X-CSRF-TOKEN": csrf})
+    def post(path, method="POST", **payload):
+        req = request.Request(api + path, json.dumps(payload).encode(), {"Content-Type": "application/json", "X-CSRF-TOKEN": csrf}, method=method)
         with session.open(req, timeout=15) as result:
             content = result.read()
             return json.loads(content) if content else None
@@ -42,7 +42,7 @@ def verify(api, container, database, browser):
     project = post("/projects", name="Signed balance QA", code="SHORT", officeSharePercentage=5)["id"]
 
     def receipt(amount, reference):
-        post("/advances", projectId=project, amount=amount, currency="EGP", receivingCustody="office", reference=reference)
+        return post("/advances", projectId=project, amount=amount, currency="EGP", receivingCustody="office", reference=reference)
 
     def check(funding, paid):
         with session.open(f"{api}/final-accounts/projects/{project}", timeout=10) as result:
@@ -101,7 +101,7 @@ def verify(api, container, database, browser):
             raise AssertionError(f"office oracle: got {actual}, expected {expected}")
         print("works, funding, client balance, position, engineer receipts, supplier due, accrued fee:", actual)
 
-    receipt(100000, "OFF-R1")
+    advance = receipt(100000, "OFF-R1")
     office_check(0, 100000, 100000, 0)
     supplier = post("/suppliers", name="QA supplier")["id"]
     supply = post(f"/suppliers/{supplier}/supplies", projectId=project, itemName="QA materials",
@@ -114,6 +114,35 @@ def verify(api, container, database, browser):
     office_check(70000, 100000, 60000, 0)
     post(f"/site-movements/{movement}/settlements", amount=30000, paymentSource="مالك مباشر", reference="OFF-P2")
     office_check(70000, 130000, 60000, 0)
+    post(f"/advances/{advance['id']}/allocations", amount=2000, accountCategory="المكتب", currency="EGP")
+    summary_path = f"/final-accounts/projects/{project}"
+    fees_path = summary_path + "/office-fee-payments"
+
+    def fee_check(paid):
+        with session.open(api + summary_path, timeout=10) as response:
+            account = json.load(response)
+        fields = ("totalWorks", "recognizedOwnerFunding", "officeAllocatedFunding", "officeActualPayments",
+                  "officeOutstandingAfterActual", "officeCashBalance")
+        actual = tuple(account[k] for k in fields)
+        expected = (70000, 130000, 2000, paid, 3500-paid, 60000-paid)
+        assert actual == expected, (actual, expected)
+        with session.open(f"{api}/reports/projects/{project}.xlsx", timeout=20) as response, ZipFile(BytesIO(response.read())) as book:
+            sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet6.xml"))
+            numeric = {c.get("r"): Decimal(c.findtext("{*}v")) for c in sheet.findall(".//{*}c")
+                       if c.get("t") in (None, "n") and c.findtext("{*}v") is not None}
+            assert tuple(numeric[k] for k in ("K9", "K10", "K15", "N12", "N13")) == (70000, 130000, 60000, paid, 3500-paid)
+        print("Office fee oracle", actual)
+
+    fee_check(0)
+    fee = dict(amount=1500, currency="EGP", paymentDate="2026-11-30", fundingSource="مكتب", reference="QA-FEE-1")
+    payment = post(fees_path, **fee)
+    fee_check(1500)
+    item = f"{fees_path}/{payment['id']}"
+    for amount in (1000, 4000):
+        post(item, method="PUT", **(fee | {"amount": amount}))
+        fee_check(amount)
+    post(item, method="DELETE")
+    fee_check(0)
 
 
 def main():

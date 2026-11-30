@@ -55,6 +55,7 @@ import { useActiveProject } from 'contexts/ActiveProjectContext';
 import { formatEmgMoney } from 'utils/emgFormatting';
 import { hasPermission } from '../roleAccess';
 import CustodyDesignations from './CustodyDesignations';
+import OfficeFeePayments from './OfficeFeePayments';
 import FinancialSummary from '../FinancialSummary';
 import { extractSectionFinancialSummary, WorkSectionKey } from '../sectionFinancials';
 
@@ -114,6 +115,7 @@ function ProjectDetails({ id }: { id: number }) {
   const [project, setProject] = useState<EmgProject | null>(null);
   const [projectError, setProjectError] = useState<'unavailable' | 'request' | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [financialRevision, refreshFinancials] = useState(0);
 
   useEffect(() => {
     if (invalidId) return;
@@ -284,7 +286,8 @@ function ProjectDetails({ id }: { id: number }) {
 
       </MainCard>
 
-      <FinancialPanels project={project} canViewReports={canViewReports} isArabic={isArabic} allowedSections={allowedSections} />
+      {hasPermission(user, 'final-accounts.view') && <OfficeFeePayments projectId={id} arabic={isArabic} onChange={() => refreshFinancials(v => v + 1)} />}
+      <FinancialPanels key={financialRevision} project={project} canViewReports={canViewReports} isArabic={isArabic} allowedSections={allowedSections} />
     </Box>
   );
 }
