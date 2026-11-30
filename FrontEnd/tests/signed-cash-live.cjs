@@ -51,9 +51,9 @@ async function main() {
           continue;
         }
         await page.goto(origin + '/emg');
-        await page.getByText('إجمالي دفعات تمويل الأعمال', { exact: true }).waitFor();
+        await page.getByText('إجمالي دفعات تمويل الأعمال', { exact: true }).first().waitFor();
         await page.goto(origin + '/emg/projects');
-        await page.getByText('إجمالي دفعات تمويل الأعمال', { exact: true }).waitFor();
+        await page.getByText('إجمالي دفعات تمويل الأعمال', { exact: true }).first().waitFor();
         console.log(`Financial terminology displayed on dashboard and projects at ${width}px`);
         await page.goto(origin + '/emg/reports/' + project);
         await page.getByText('المقبوضات المنسوبة للعهدة ناقص المدفوعات (EGP)', { exact: true }).waitFor();
