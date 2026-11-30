@@ -54,6 +54,7 @@ import useConfig from 'hooks/useConfig';
 import { useActiveProject } from 'contexts/ActiveProjectContext';
 import { formatEmgMoney } from 'utils/emgFormatting';
 import { hasPermission } from '../roleAccess';
+import CustodyDesignations from './CustodyDesignations';
 import FinancialSummary from '../FinancialSummary';
 import { extractSectionFinancialSummary, WorkSectionKey } from '../sectionFinancials';
 
@@ -162,6 +163,8 @@ function ProjectDetails({ id }: { id: number }) {
           {project.name}
         </Typography>
       </Breadcrumbs>
+
+      {hasPermission(user, 'custody.designate') && <CustodyDesignations key={project.id} projectId={project.id} />}
 
       <MainCard sx={{ borderRadius: 3, minWidth: 0, maxWidth: '100%' }}>
         <Stack

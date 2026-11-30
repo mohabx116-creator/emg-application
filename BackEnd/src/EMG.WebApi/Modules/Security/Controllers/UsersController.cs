@@ -70,15 +70,7 @@ public sealed class UsersController(IUsersService usersService, EmgDbContext db)
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return Forbid();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await CustodyAssignmentGuard.LockProjectAsync(db, projectId, ct);
-        if (!User.IsInRole("admin"))
-        {
-            var assigned = await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == projectId &&
-                a.UserId == actor && a.IsActive && a.User.IsActive, ct);
-            var permitted = await db.RolePermissions.AnyAsync(g => g.Permission.Code == "custody.designate" &&
-                (g.Scope == "all" || g.Scope == "assigned" || g.Scope == "project") &&
-                db.UserRoles.Any(r => r.RoleId == g.RoleId && r.UserId == actor && r.User.IsActive), ct);
-            if (!assigned || !permitted) return Forbid();
-        }
+        if (!await CanDesignateAsync(actor, projectId, ct)) return Forbid();
         var assignment = await db.UserProjectAssignments.SingleOrDefaultAsync(a => a.ProjectId == projectId &&
             a.UserId == userId && a.IsActive && a.User.IsActive, ct);
         if (assignment is null) return NotFound();
@@ -97,6 +89,23 @@ public sealed class UsersController(IUsersService usersService, EmgDbContext db)
         await transaction.CommitAsync(ct);
         return NoContent();
     }
+
+    [HttpGet("projects/{projectId:int}/custodians")]
+    [PermissionAuthorize("custody.designate")]
+    public async Task<IActionResult> Custodians(int projectId, CancellationToken ct)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor) ||
+            !await CanDesignateAsync(actor, projectId, ct)) return Forbid();
+        return Ok(await db.UserProjectAssignments.Where(a => a.ProjectId == projectId && a.IsActive && a.User.IsActive)
+            .OrderBy(a => a.User.DisplayName).ThenBy(a => a.UserId)
+            .Select(a => new { a.UserId, a.User.DisplayName, a.IsCustodian }).ToListAsync(ct));
+    }
+
+    private async Task<bool> CanDesignateAsync(int actor, int projectId, CancellationToken ct) =>
+        User.IsInRole("admin") || await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == projectId &&
+            a.UserId == actor && a.IsActive && a.User.IsActive && db.RolePermissions.Any(g =>
+                g.Permission.Code == "custody.designate" && (g.Scope == "all" || g.Scope == "assigned" || g.Scope == "project") &&
+                db.UserRoles.Any(r => r.RoleId == g.RoleId && r.UserId == actor)), ct);
 
     [HttpPost("{userId:int}/reset-password")]
     [PermissionAuthorize("users.reset-password")]

@@ -3,7 +3,7 @@ const { readFileSync } = require('node:fs');
 const assert = require('node:assert/strict');
 
 async function main() {
-  const { target, project, cookies } = JSON.parse(readFileSync(0, 'utf8'));
+  const { target, project, engineer, cookies } = JSON.parse(readFileSync(0, 'utf8'));
   assert.match(target, /^http:\/\/127\.0\.0\.1:\d+$/);
   const { preview } = await import('vite');
   const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false, proxy: { '/api': target } } });
@@ -22,6 +22,13 @@ async function main() {
         assert.ok(await page.getByText(/-30,000/).count() > 0);
         assert.equal(await page.locator('body').evaluate(el => getComputedStyle(el).direction), 'rtl');
         console.log(`Authenticated report at ${width}px: client -30,000; attributed receipts less payments -10,000; RTL`);
+        await page.goto(origin + '/emg/projects/' + project);
+        await page.getByRole('button', { name: 'إدارة أمناء عهدة المشروع' }).click();
+        const member = page.getByText(`Custody QA (#${engineer})`, { exact: true }).locator('..');
+        await member.getByRole('button', { name: 'تعيين أمين عهدة', exact: true }).click();
+        await member.getByRole('button', { name: 'إلغاء تعيين أمين العهدة' }).click();
+        await member.getByRole('button', { name: 'تعيين أمين عهدة', exact: true }).waitFor();
+        console.log(`Authenticated designation and revocation passed at ${width}px`);
         await context.close();
       }
     } finally { await browser.close(); }

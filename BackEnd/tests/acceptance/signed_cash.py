@@ -75,8 +75,11 @@ def verify(api, container, database, browser):
     post(settlement, amount=30000, currency="EGP", paymentSource="مكتب", reference="P1")
     check(20000, 30000)
     if browser:
+        engineer = post("/users", userName="engineer", email="engineer@example.test", displayName="Custody QA",
+                        password=secrets.token_urlsafe(32), role="engineer")["id"]
+        post(f"/users/{engineer}/projects/{project}")
         frontend = Path(__file__).resolve().parents[3] / "FrontEnd"
-        context = dict(target=api.removesuffix("/api"), project=project,
+        context = dict(target=api.removesuffix("/api"), project=project, engineer=engineer,
                        cookies=[dict(name=c.name, value=c.value) for c in cookies])
         subprocess.run(["node", "tests/signed-cash-live.cjs"], cwd=frontend, input=json.dumps(context),
                        text=True, check=True, timeout=120)
