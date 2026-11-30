@@ -242,7 +242,7 @@ internal static class ReportBuilderXlsxWriter
         account.Set("K9", works);
         account.Set("K10", Total("OwnerFunding"));
         account.Set("K15", Total("OwnerFunding") - works);
-        account.Set("F12", Total("OfficePayment"));
+        account.Set("F12", Total("OfficeFeePayment") ?? 0m);
         yield return account;
 
         var finishings = new[] { ("اعمال المباني", "Buildings"), ("اعمال المحاره", "Plaster"), ("اعمال العزل", "Insulation"),
