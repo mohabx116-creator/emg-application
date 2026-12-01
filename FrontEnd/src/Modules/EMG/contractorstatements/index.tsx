@@ -54,6 +54,7 @@ import {
   createEmgContractItem,
   createEmgContractor,
   createEmgContractorDraft,
+  createEmgContractorStatement,
   createEmgContractorPayment,
   correctEmgTransaction,
   deleteEmgTransaction,
@@ -479,7 +480,7 @@ export default function ContractorStatements() {
     setSaving(true);
     try {
       setError('');
-      await createEmgContractorDraft({
+      await createEmgContractorStatement({
         projectId: contract.projectId,
         contractorId: selectedAccount.contractor.id,
         contractId: contract.id,
@@ -490,7 +491,7 @@ export default function ContractorStatements() {
         lines: preparedLines
       });
       setCreateStmtOpen(false);
-      setMessage(`تم إنشاء كشف المقاول بعدد ${preparedLines.length} بند بنجاح.`);
+      setMessage(`تم ترحيل كشف المقاول بعدد ${preparedLines.length} بند مباشرة بعد التحقق.`);
       await load();
     } catch {
       setError('تعذر إنشاء الكشف. تأكد من عدم تكرار سجل عمل مستخدم وعدم تجاوز الكمية المعتمدة.');

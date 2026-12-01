@@ -76,17 +76,20 @@ public sealed class CustodyTransfersController(EmgDbContext db) : ControllerBase
         if (!await db.Projects.AnyAsync(p => p.Id == projectId, ct) ||
             !await CustodyTransferReader.EligibleAsync(db, projectId, request.FromCustodianId, ct) ||
             !await CustodyTransferReader.EligibleAsync(db, projectId, request.ToCustodianId, ct)) return BadRequest();
+        var available = await CustodyTransferReader.PositionAsync(db, projectId, currency, request.FromCustodianId, ct);
+        if (available < request.Amount && string.IsNullOrWhiteSpace(request.ShortfallEvidence))
+            return UnprocessableEntity(new { message = "قيمة التحويل تتجاوز الرصيد المتاح. يلزم توثيق مصدر التمويل أو الاستثناء." });
         var reference = request.Reference.Trim();
         if (await db.CustodyTransfers.AnyAsync(t => t.ProjectId == projectId && t.Currency == currency && t.Reference == reference, ct))
             return Conflict(new { message = "مرجع التحويل مستخدم بالفعل." });
         var transfer = new CustodyTransfer { ProjectId = projectId, FromCustodianId = request.FromCustodianId,
             ToCustodianId = request.ToCustodianId, Amount = request.Amount, Currency = currency,
             TransferDate = DateTime.SpecifyKind(request.TransferDate.Date, DateTimeKind.Utc), Reference = reference,
-            ShortfallEvidence = request.ShortfallEvidence?.Trim(), CreatedByUserId = actor };
+            ShortfallEvidence = request.ShortfallEvidence?.Trim(), CreatedByUserId = actor, Status = "مرحّل" };
         db.CustodyTransfers.Add(transfer);
         await db.SaveChangesAsync(ct);
         db.WorkflowActions.Add(new WorkflowAction { EntityType = "custody-transfer", EntityId = transfer.Id,
-            Action = "إرسال", ToStatus = transfer.Status, UserId = actor, Notes = reference });
+            Action = "ترحيل مباشر", ToStatus = transfer.Status, UserId = actor, Notes = reference });
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return Ok(new { transfer.Id, transfer.ProjectId, transfer.Amount, transfer.Currency, transfer.Status });

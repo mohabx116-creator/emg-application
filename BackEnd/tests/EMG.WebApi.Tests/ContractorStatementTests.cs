@@ -31,6 +31,19 @@ public sealed class ContractorStatementTests
     }
 
     [Fact]
+    public async Task AuthorizedStatementCreationCanPostDirectlyAfterSourceValidation()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var statement = await new ContractorStatementService(fixture.Db).CreateAsync(fixture.Request(1m, 100m, 1), fixture.UserId, false, default);
+
+        Assert.NotNull(statement);
+        Assert.Equal("مرحّل", statement!.Status);
+        Assert.Equal(100m, statement.NetAmount);
+        Assert.Contains(await fixture.Db.WorkflowActions.ToListAsync(), row => row.EntityType == "contractor-statement" && row.EntityId == statement.Id && row.Action == "ترحيل مباشر" && row.ToStatus == "مرحّل");
+        Assert.Equal(100m, await fixture.Db.SiteMovements.Where(row => row.Status == "معتمد" || row.Status == "مرحّل").SumAsync(row => row.TotalAmount));
+    }
+
+    [Fact]
     public async Task ForeignStatementKeepsContractCurrencyOnLinesPaymentsAndExport()
     {
         await using var fixture = await Fixture.CreateAsync();

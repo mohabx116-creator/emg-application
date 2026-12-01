@@ -135,6 +135,41 @@ public sealed class AuthSecurityRegressionTests
     }
 
     [Fact]
+    public async Task AdministratorPermissionsCannotBeNarrowedOrCapped()
+    {
+        await using var db = CreateSqliteDb();
+        var actor = new AppUser { UserName = "admin-policy", Email = "admin-policy@example.test", IsActive = true };
+        var adminRole = new Role { Name = "admin", DisplayName = "Admin" };
+        var permission = new Permission { Code = "qa.financial", DisplayName = "Financial" };
+        db.AddRange(actor, adminRole, permission);
+        await db.SaveChangesAsync();
+        db.UserRoles.Add(new UserRole { UserId = actor.Id, RoleId = adminRole.Id });
+        db.RolePermissions.Add(new RolePermission { RoleId = adminRole.Id, PermissionId = permission.Id, Scope = "all" });
+        await db.SaveChangesAsync();
+
+        var controller = new RolesController(db)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([
+                        new Claim(ClaimTypes.NameIdentifier, actor.Id.ToString()),
+                        new Claim(ClaimTypes.Role, "admin")], "test"))
+                }
+            }
+        };
+
+        Assert.IsType<BadRequestObjectResult>(await controller.Update(adminRole.Id,
+            new UpdateRolePermissionsRequest([permission.Id], [new(permission.Id, "assigned", null)]), default));
+        Assert.IsType<BadRequestObjectResult>(await controller.Update(adminRole.Id,
+            new UpdateRolePermissionsRequest([permission.Id], [new(permission.Id, "all", 100m)]), default));
+        var grant = await db.RolePermissions.SingleAsync(item => item.RoleId == adminRole.Id && item.PermissionId == permission.Id);
+        Assert.Equal("all", grant.Scope);
+        Assert.Null(grant.AmountLimit);
+    }
+
+    [Fact]
     public async Task ReactivationDoesNotRestoreARevokedSession()
     {
         await using var db = CreateSqliteDb();

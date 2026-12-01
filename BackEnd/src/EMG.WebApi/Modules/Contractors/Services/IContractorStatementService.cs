@@ -14,6 +14,7 @@ public interface IContractorStatementService
     Task<IReadOnlyList<ContractorStatementSummary>> GetStatementsAsync(int? projectId, int? userId, bool globalAccess, CancellationToken cancellationToken);
     Task<IReadOnlyList<ContractorPaymentSummary>> GetPaymentsAsync(int? projectId, int? contractorId, int? userId, bool globalAccess, CancellationToken cancellationToken);
     Task<ContractorStatementSummary?> CreateDraftAsync(CreateStatementRequest request, int? userId, bool globalAccess, CancellationToken cancellationToken);
+    Task<ContractorStatementSummary?> CreateAsync(CreateStatementRequest request, int? userId, bool globalAccess, CancellationToken cancellationToken);
     Task<ContractorPaymentSummary?> AddPaymentAsync(int contractorId, CreateContractorPaymentRequest request, int? userId, bool globalAccess, CancellationToken cancellationToken);
     Task<byte[]?> ExportDraftAsync(int statementId, int? userId, bool globalAccess, CancellationToken cancellationToken);
 }

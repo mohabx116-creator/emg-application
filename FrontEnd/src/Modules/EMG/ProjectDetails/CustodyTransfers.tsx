@@ -54,7 +54,7 @@ export default function CustodyTransfers({ projectId, arabic, changed }: { proje
         <TextField required type="date" name="date" InputLabelProps={{shrink:true}} label={t('تاريخ التحويل','Transfer date')}/>
         <TextField required name="ref" label={t('مرجع التحويل','Transfer reference')} inputProps={{maxLength:150}}/>
         <TextField name="evidence" label={t('مستند تمويل العجز','Shortfall evidence')} inputProps={{maxLength:2000}}/>
-        <Button type="submit" variant="contained" disabled={busy || from === to || !(grant('transfer-project') || grant('transfer-own') && Number(from) === actor)}>{t('إرسال للمراجعة','Submit for approval')}</Button>
+        <Button type="submit" variant="contained" disabled={busy || from === to || !(grant('transfer-project') || grant('transfer-own') && Number(from) === actor)}>{t('ترحيل التحويل مباشرة','Post transfer directly')}</Button>
       </Stack>
       {rows.map(row => <Stack key={row.id} spacing={1}>
         <Typography>{row.reference} · {party(row.fromCustodianId)} → {party(row.toCustodianId)} · {row.amount} {row.currency} · {row.status}</Typography>

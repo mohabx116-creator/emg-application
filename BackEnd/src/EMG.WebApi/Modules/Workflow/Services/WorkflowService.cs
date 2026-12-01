@@ -70,7 +70,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
                 if (available < transfer.Amount && string.IsNullOrWhiteSpace(transfer.ShortfallEvidence))
                     throw new WorkflowValidationException(["قيمة التحويل تتجاوز الرصيد المثبت. يلزم توثيق مصدر التمويل أو الاستثناء قبل الاعتماد."]);
             }
-            if (normalizedAction == "إلغاء" && transfer.Status == "معتمد" &&
+            if (normalizedAction == "إلغاء" && transfer.Status is "معتمد" or "مرحّل" &&
                 await Advances.Services.CustodyTransferReader.PositionAsync(db, transfer.ProjectId, transfer.Currency, transfer.ToCustodianId, cancellationToken) < transfer.Amount)
                 throw new WorkflowValidationException(["تعذر عكس التحويل بعد استخدام الرصيد لدى المستلم."]);
         }
@@ -593,7 +593,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
 
     private static bool CanTransition(string type, string current, string action) => action switch
     {
-        "إلغاء" when type == "custody-transfer" => current is "للمراجعة" or "معتمد",
+        "إلغاء" when type == "custody-transfer" => current is "للمراجعة" or "معتمد" or "مرحّل",
         "إرسال" => current is "مسودة" or "مرفوض",
         "اعتماد" => type != "supplier-supply" && current == "للمراجعة",
         AcceptTechnically => type == "supplier-supply" && current == "للمراجعة",

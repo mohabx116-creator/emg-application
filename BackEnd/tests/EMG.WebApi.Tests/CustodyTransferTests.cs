@@ -15,7 +15,7 @@ namespace EMG.WebApi.Tests;
 public sealed class CustodyTransferTests
 {
     [Fact]
-    public async Task TransferRequiresDesignatedRecipientAndApprovalKeepsFundingAndWorksUnchanged()
+    public async Task AuthorizedTransferPostsDirectlyAndKeepsFundingAndWorksUnchanged()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -51,15 +51,10 @@ public sealed class CustodyTransferTests
         var result = await controller.Create(project.Id, new(null, engineer.Id, 10000, "EGP", DateTime.UtcNow.Date, "T-1", null), default);
         var created = Assert.IsType<OkObjectResult>(result).Value!;
         var id = (int)created.GetType().GetProperty("Id")!.GetValue(created)!;
-        var workflow = new WorkflowService(db, new NotificationService(db));
-        await Assert.ThrowsAsync<EMG.Api.Modules.Workflow.Services.WorkflowForbiddenException>(() =>
-            workflow.ExecuteAsync("custody-transfer", id, "اعتماد", null, manager.Id, false, default));
-        var approved = await workflow.ExecuteAsync("custody-transfer", id, "اعتماد", null, accountant.Id, false, default);
-        Assert.NotNull(approved);
-        Assert.Equal("معتمد", await db.CustodyTransfers.Where(t => t.Id == id).Select(t => t.Status).SingleAsync());
+        Assert.Equal("مرحّل", await db.CustodyTransfers.Where(t => t.Id == id).Select(t => t.Status).SingleAsync());
         Assert.Equal(20000m, await db.AdvancePayments.SumAsync(a => a.Amount));
         Assert.Equal(0, await db.SiteMovements.CountAsync());
-        Assert.Equal(1, await db.WorkflowActions.CountAsync(a => a.EntityType == "custody-transfer" && a.Action == "اعتماد"));
+        Assert.Equal(1, await db.WorkflowActions.CountAsync(a => a.EntityType == "custody-transfer" && a.Action == "ترحيل مباشر"));
     }
 
     private static ControllerContext Context(int userId) => new()

@@ -31,6 +31,7 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
     [PermissionAuthorize("roles.update")]
     public async Task<IActionResult> Update(int roleId, UpdateRolePermissionsRequest request, CancellationToken cancellationToken)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var role = await db.Roles.Include(item => item.RolePermissions).FirstOrDefaultAsync(item => item.Id == roleId, cancellationToken);
         if (role is null) return NotFound();
         // The built-in administrator role is the last-resort recovery role. It must not
@@ -63,6 +64,10 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
             (requestedPermissionIds.Count == 0 || role.RolePermissions.Any(grant => !requestedPermissionIds.Contains(grant.PermissionId))))
             return BadRequest(new { message = "لا يمكن إضعاف صلاحيات مسؤول النظام أو إفراغها." });
 
+        if (role.Name.Equals("admin", StringComparison.OrdinalIgnoreCase) && role.RolePermissions.Any(existing =>
+            desiredGrantIsNarrower(existing, requestedGrants)))
+            return BadRequest(new { message = "لا يمكن تضييق نطاق أو فرض حد مالي أكثر تقييداً على صلاحيات مسؤول النظام." });
+
         if (!User.IsInRole("admin"))
         {
             if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var managerId)) return Forbid();
@@ -83,7 +88,6 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
                 existing[permissionId].AmountLimit != desired[permissionId].AmountLimit)
             .ToArray();
 
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         foreach (var permissionId in revoked) db.RolePermissions.Remove(existing[permissionId]);
         foreach (var permissionId in changed)
         {
@@ -120,6 +124,13 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
             return Conflict(new { code = "ROLE_PERMISSIONS_CONFLICT", message = "تعذر حفظ الصلاحيات بسبب تعارض متزامن. أعد تحميل الدور وحاول مرة أخرى." });
         }
         return NoContent();
+
+        static bool desiredGrantIsNarrower(RolePermission existing, IReadOnlyCollection<RolePermissionGrantRequest> requested)
+        {
+            var desired = requested.Single(grant => grant.PermissionId == existing.PermissionId);
+            return ScopeRank(desired.Scope) < ScopeRank(existing.Scope) ||
+                (existing.AmountLimit is null ? desired.AmountLimit is not null : desired.AmountLimit is not null && desired.AmountLimit < existing.AmountLimit);
+        }
     }
 
     [HttpGet("audit")]
@@ -134,5 +145,12 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
         "assigned" or "assigned-projects" => "assigned",
         "own" or "own-records" => "own",
         _ => "all"
+    };
+
+    private static int ScopeRank(string? scope) => NormalizeScope(scope) switch
+    {
+        "all" => 3,
+        "assigned" => 2,
+        _ => 1
     };
 }

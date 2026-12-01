@@ -138,7 +138,13 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<ContractorStatementSummary?> CreateDraftAsync(CreateStatementRequest request, int? userId, bool globalAccess, CancellationToken cancellationToken)
+    public Task<ContractorStatementSummary?> CreateDraftAsync(CreateStatementRequest request, int? userId, bool globalAccess, CancellationToken cancellationToken) =>
+        CreateStatementCoreAsync(request, userId, globalAccess, "مسودة", "إنشاء مسودة", "مسودة للمعاينة فقط؛ لا أثر مالي ولا اعتماد متاح.", cancellationToken);
+
+    public Task<ContractorStatementSummary?> CreateAsync(CreateStatementRequest request, int? userId, bool globalAccess, CancellationToken cancellationToken) =>
+        CreateStatementCoreAsync(request, userId, globalAccess, "مرحّل", "ترحيل مباشر", "تم ترحيل كشف المقاول مباشرة بعد التحقق من مصدر العمل والكميات والعقد.", cancellationToken);
+
+    private async Task<ContractorStatementSummary?> CreateStatementCoreAsync(CreateStatementRequest request, int? userId, bool globalAccess, string status, string action, string notes, CancellationToken cancellationToken)
     {
         if (request.PeriodFrom.Date > request.PeriodTo.Date || request.Lines is null || request.Lines.Count == 0 || !IsCurrency(request.Currency) ||
             !await CanAccessProjectAsync(request.ProjectId, userId, globalAccess, cancellationToken)) return null;
@@ -172,12 +178,12 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
         {
             ProjectId = request.ProjectId, ContractorId = request.ContractorId, ContractId = contract.Id,
             PeriodFrom = DateTime.SpecifyKind(request.PeriodFrom.Date, DateTimeKind.Utc), PeriodTo = DateTime.SpecifyKind(request.PeriodTo.Date, DateTimeKind.Utc),
-            Currency = contract.Currency, Status = "مسودة", GrossAmount = gross, PreviousPaymentsAmount = 0m, DeductionsAmount = 0m, NetAmount = gross,
+            Currency = contract.Currency, Status = status, GrossAmount = gross, PreviousPaymentsAmount = 0m, DeductionsAmount = 0m, NetAmount = gross,
             SourceReference = request.SourceReference?.Trim(), CreatedByUserId = userId, Lines = lines
         };
         db.ContractorStatements.Add(statement);
         await db.SaveChangesAsync(cancellationToken);
-        db.WorkflowActions.Add(new WorkflowAction { EntityType = "contractor-statement", EntityId = statement.Id, Action = "إنشاء مسودة", FromStatus = "", ToStatus = "مسودة", UserId = userId, Notes = "مسودة للمعاينة فقط؛ لا أثر مالي ولا اعتماد متاح." });
+        db.WorkflowActions.Add(new WorkflowAction { EntityType = "contractor-statement", EntityId = statement.Id, Action = action, FromStatus = "", ToStatus = status, UserId = userId, Notes = notes });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return await LoadSummaryAsync(statement.Id, cancellationToken);

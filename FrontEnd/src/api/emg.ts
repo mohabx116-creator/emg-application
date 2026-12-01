@@ -958,6 +958,7 @@ export async function createEmgContractItem(contractId: number, payload: Record<
 export async function getEmgContractorStatements(projectId?: number): Promise<EmgContractorStatement[]> { return (await axios.get<EmgContractorStatement[]>('/api/contractors/statements', { params: { projectId } })).data; }
 export async function getEmgContractorPayments(projectId?: number, contractorId?: number): Promise<EmgContractorPayment[]> { return (await axios.get<EmgContractorPayment[]>('/api/contractors/payments', { params: { projectId, contractorId } })).data; }
 export async function createEmgContractorDraft(payload: Record<string, unknown>): Promise<EmgContractorStatement> { return (await axios.post<EmgContractorStatement>('/api/contractors/statements/draft', payload)).data; }
+export async function createEmgContractorStatement(payload: Record<string, unknown>): Promise<EmgContractorStatement> { return (await axios.post<EmgContractorStatement>('/api/contractors/statements', payload)).data; }
 export async function createEmgContractorPayment(contractorId: number, payload: Record<string, unknown>): Promise<EmgContractorPayment> { return (await axios.post<EmgContractorPayment>(`/api/contractors/${contractorId}/payments`, payload)).data; }
 export async function downloadEmgContractorDraft(id: number): Promise<Blob> { return (await axios.get(`/api/contractors/statements/${id}.xlsx`, { responseType: 'blob', timeout: 180_000 })).data; }
 export async function getEmgExcavation(projectId: number): Promise<EmgExcavation[]> {

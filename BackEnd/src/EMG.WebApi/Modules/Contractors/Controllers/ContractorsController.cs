@@ -58,6 +58,14 @@ public sealed class ContractorsController(IContractorStatementService service) :
         catch (InvalidOperationException exception) { return Conflict(new { message = exception.Message }); }
     }
 
+    [HttpPost("statements")]
+    [PermissionAuthorize("reports.view")]
+    public async Task<ActionResult<ContractorStatementSummary>> CreateStatement(CreateStatementRequest request, CancellationToken cancellationToken)
+    {
+        try { return (await service.CreateAsync(request, CurrentUserId(), GlobalAccess(), cancellationToken)) is { } result ? Ok(result) : BadRequest(new { message = "بيانات كشف المقاول أو ربط الأعمال المرحّل غير صحيح." }); }
+        catch (InvalidOperationException exception) { return Conflict(new { message = exception.Message }); }
+    }
+
     [HttpPost("{contractorId:int}/payments")]
     [PermissionAuthorize("suppliers.payments-create")]
     public async Task<ActionResult<ContractorPaymentSummary>> Payment(int contractorId, CreateContractorPaymentRequest request, CancellationToken cancellationToken)
