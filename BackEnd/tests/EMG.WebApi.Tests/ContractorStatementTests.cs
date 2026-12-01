@@ -1,11 +1,16 @@
 using EMG.Api.Modules.Contractors.Dtos;
+using EMG.Api.Modules.Contractors.Controllers;
 using EMG.Api.Modules.Contractors.Services;
 using EMG.Api.Modules.Notifications.Services;
 using EMG.Api.Modules.Transactions.Services;
 using EMG.Api.Modules.Transactions.Dtos;
 using EMG.Api.Modules.Workflow.Services;
 using EMG.Domain.Entities;
+using EMG.Domain.Security;
 using EMG.Infrastructure.Db;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -41,6 +46,34 @@ public sealed class ContractorStatementTests
         Assert.Equal(100m, statement.NetAmount);
         Assert.Contains(await fixture.Db.WorkflowActions.ToListAsync(), row => row.EntityType == "contractor-statement" && row.EntityId == statement.Id && row.Action == "ترحيل مباشر" && row.ToStatus == "مرحّل");
         Assert.Equal(100m, await fixture.Db.SiteMovements.Where(row => row.Status == "معتمد" || row.Status == "مرحّل").SumAsync(row => row.TotalAmount));
+    }
+
+    [Fact]
+    public async Task ReportViewerCannotPostStatementButExplicitSupplierPosterCan()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var role = new Role { Name = "reporter" };
+        var reports = new Permission { Code = "reports.view" };
+        var posting = new Permission { Code = "suppliers.post" };
+        fixture.Db.AddRange(role, reports, posting);
+        fixture.Db.RolePermissions.Add(new RolePermission { Role = role, Permission = reports, Scope = "assigned" });
+        await fixture.Db.SaveChangesAsync();
+        fixture.Db.UserRoles.Add(new UserRole { UserId = fixture.UserId, RoleId = role.Id });
+        await fixture.Db.SaveChangesAsync();
+
+        var controller = new ContractorsController(new ContractorStatementService(fixture.Db), fixture.Db)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, fixture.UserId.ToString())], "test"))
+            }}
+        };
+        var request = fixture.Request(1m, 100m, 1);
+        Assert.IsType<ForbidResult>((await controller.CreateStatement(request, default)).Result);
+
+        fixture.Db.RolePermissions.Add(new RolePermission { RoleId = role.Id, PermissionId = posting.Id, Scope = "assigned", AmountLimit = 100m });
+        await fixture.Db.SaveChangesAsync();
+        Assert.IsType<OkObjectResult>((await controller.CreateStatement(request, default)).Result);
     }
 
     [Fact]

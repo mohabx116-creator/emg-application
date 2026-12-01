@@ -111,6 +111,7 @@ export default function ContractorStatements() {
   const canExport = !!user?.permissions?.includes('reports.export');
   const canPay = !!user?.permissions?.includes('suppliers.payments-create');
   const canReport = !!user?.permissions?.includes('reports.view');
+  const canPostStatement = !!user?.permissions?.includes('suppliers.post');
   const canCorrectPayment = !!user?.permissions?.includes('transactions.correct');
   const canCancelPayment = !!user?.permissions?.includes('transactions.cancel');
   const paymentLock = useRef(false);
@@ -563,7 +564,7 @@ export default function ContractorStatements() {
               color="secondary"
               startIcon={<IconFileDescription size={17} />}
               onClick={openCreateStatement}
-              disabled={!canReport || cContracts.length === 0}
+              disabled={!canPostStatement || cContracts.length === 0}
               sx={{ borderRadius: 2, fontWeight: 700 }}
             >
               إنشاء كشف جديد

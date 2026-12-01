@@ -2,13 +2,15 @@ using System.Security.Claims;
 using EMG.Api.Modules.Contractors.Dtos;
 using EMG.Api.Modules.Contractors.Services;
 using EMG.Api.Modules.Security.Authorization;
+using EMG.Infrastructure.Db;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc;
 
 namespace EMG.Api.Modules.Contractors.Controllers;
 
 [ApiController, Authorize, Route("api/contractors")]
-public sealed class ContractorsController(IContractorStatementService service) : ControllerBase
+public sealed class ContractorsController(IContractorStatementService service, EmgDbContext db) : ControllerBase
 {
     [HttpGet]
     [PermissionAuthorize("suppliers.view")]
@@ -59,9 +61,11 @@ public sealed class ContractorsController(IContractorStatementService service) :
     }
 
     [HttpPost("statements")]
-    [PermissionAuthorize("reports.view")]
+    [PermissionAuthorize("suppliers.post")]
     public async Task<ActionResult<ContractorStatementSummary>> CreateStatement(CreateStatementRequest request, CancellationToken cancellationToken)
     {
+        var amount = request.Lines?.Sum(line => line.Quantity * line.UnitRate) ?? 0m;
+        if (!await CanPostStatementAsync(request.ProjectId, request.Currency, amount, cancellationToken)) return Forbid();
         try { return (await service.CreateAsync(request, CurrentUserId(), GlobalAccess(), cancellationToken)) is { } result ? Ok(result) : BadRequest(new { message = "بيانات كشف المقاول أو ربط الأعمال المرحّل غير صحيح." }); }
         catch (InvalidOperationException exception) { return Conflict(new { message = exception.Message }); }
     }
@@ -80,4 +84,18 @@ public sealed class ContractorsController(IContractorStatementService service) :
 
     private int? CurrentUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
     private bool GlobalAccess() => User.IsInRole("admin") || User.IsInRole("director") || User.IsInRole("accountant");
+
+    private async Task<bool> CanPostStatementAsync(int projectId, string currency, decimal amount, CancellationToken cancellationToken)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId) || amount <= 0 || currency.Trim().ToUpperInvariant() is not ("EGP" or "USD" or "EUR")) return false;
+        if (User.IsInRole("admin")) return true;
+
+        var assigned = await db.UserProjectAssignments.AnyAsync(item => item.UserId == userId && item.ProjectId == projectId && item.IsActive && item.User.IsActive, cancellationToken);
+        var permissionCode = currency.Trim().ToUpperInvariant() == "EGP" ? "suppliers.post" : $"suppliers.post.{currency.Trim().ToLowerInvariant()}";
+        return await db.UserRoles.Where(item => item.UserId == userId && item.User.IsActive)
+            .SelectMany(item => item.Role.RolePermissions)
+            .Where(item => item.Permission.Code == permissionCode)
+            .AnyAsync(grant => (grant.AmountLimit == null || amount <= grant.AmountLimit) &&
+                ((grant.Scope == "all" && GlobalAccess()) || (assigned && (grant.Scope == "assigned" || grant.Scope == "project"))), cancellationToken);
+    }
 }
