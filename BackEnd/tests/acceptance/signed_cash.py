@@ -395,11 +395,10 @@ def verify(api, container, database, browser):
         payment = pool.submit(spend, (f"/site-movements/{another}/settlements", {}))
         codes = approval.result(), payment.result()
     print("Concurrent approval/site HTTP statuses", codes)
-    if codes[0] == 200:
-        balances(12000,9000,4000,1000)
-    else:
-        balances(12000,9000,0,1000)
-    assert sorted(codes) in ([200,400],[200,409],[200,422]), codes
+    # The transfer is already effective; its legacy approval endpoint must not
+    # be required for the office balance to receive the returned custody.
+    balances(12000,9000,4000,1000)
+    assert codes[0] in (400, 409) and codes[1] in (200, 409), codes
     project = new_project("corrections")
     engineer_receipt(5000,"correction-funds")
     def reject(action):
