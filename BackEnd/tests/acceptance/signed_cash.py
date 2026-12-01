@@ -216,9 +216,8 @@ def verify(api, container, database, browser):
         print("Oracle B", actual)
 
     def transfer(sender, recipient, amount, reference):
-        row = post(f"/projects/{project}/custody/transfers", fromCustodianId=sender, toCustodianId=recipient,
-                   amount=amount, currency="EGP", transferDate="2026-11-30", reference=reference)
-        reviewer_post(f"/workflow/custody-transfer/{row['id']}/اعتماد")
+        post(f"/projects/{project}/custody/transfers", fromCustodianId=sender, toCustodianId=recipient,
+             amount=amount, currency="EGP", transferDate="2026-11-30", reference=reference)
 
     receipt(80000, "B-office")
     post("/advances", projectId=project, receivingCustody="engineer", receivingCustodianId=engineer,
