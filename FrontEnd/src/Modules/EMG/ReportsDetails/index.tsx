@@ -58,6 +58,7 @@ import {
   getEmgProjectAudit,
   getEmgProjectReport
 } from 'api/emg';
+import FinishingReportPanel from './FinishingReportPanel';
 
 const money = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const formatMoney = (value: number | null | undefined, currency = 'EGP') => value == null || !Number.isFinite(value) ? 'غير محدد' : `${money.format(value)} ${currency === 'EGP' ? 'ج.م' : currency}`;
@@ -452,6 +453,13 @@ export default function EmgReportsDetails() {
           </Button>
         </Stack>
       </Stack>
+
+      {/* Finishing-specific period report & XLSX export when projectType === 'Finishing' */}
+      {report.projectType === 'Finishing' && (
+        <Box sx={{ mb: 2.5 }}>
+          <FinishingReportPanel projectId={id} canExport={canExport} />
+        </Box>
+      )}
 
       {/* Tier 1: 4 Executive Financial KPIs */}
       <Grid container spacing={2} sx={{ mb: 2.5 }}>

@@ -197,6 +197,19 @@ function ProjectDetails({ id }: { id: number }) {
                 <Typography variant="h2" component="h1" sx={{ fontWeight: 850 }}>
                   {project.name}
                 </Typography>
+                <Chip
+                  size="small"
+                  label={
+                    project.projectType === 'Structural'
+                      ? isArabic ? 'مشروع خرسانات' : 'Structural'
+                      : project.projectType === 'Finishing'
+                        ? isArabic ? 'مشروع تشطيبات' : 'Finishing'
+                        : isArabic ? 'غير مصنف' : 'Unclassified'
+                  }
+                  color={project.projectType === 'Finishing' ? 'secondary' : project.projectType === 'Structural' ? 'primary' : 'default'}
+                  variant={project.projectType ? 'filled' : 'outlined'}
+                  sx={{ fontWeight: 700 }}
+                />
                 <Chip size="small" label={project.code} variant="outlined" sx={{ fontWeight: 700 }} />
                 <Chip
                   size="small"
@@ -248,42 +261,76 @@ function ProjectDetails({ id }: { id: number }) {
           </Stack>
         </Stack>
 
-        {(allowedSections.length > 0 || canViewReports) && (
-          <>
-            <Divider sx={{ my: 2.25 }} />
-            <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
-              <Typography component="h2" variant="caption" color="text.secondary" sx={{ fontWeight: 800, ml: 0.5 }}>
-                {isArabic ? 'أقسام المشروع:' : 'Sections:'}
-              </Typography>
-              {allowedSections.map((section) => (
-                <Button
-                  key={section.path}
-                  component={Link}
-                  to={`/emg/projects/${id}/${section.path}`}
-                  size="small"
-                  variant={section.path === 'movements' ? 'contained' : 'outlined'}
-                  color={section.path === 'movements' ? 'secondary' : 'primary'}
-                  sx={{ borderRadius: 2, fontWeight: 700 }}
-                >
-                  {isArabic ? section.ar : section.en}
-                </Button>
-              ))}
-              {canViewReports && (
-                <Button
-                  component={Link}
-                  to={`/emg/reports/${id}`}
-                  size="small"
-                  variant="outlined"
-                  color="secondary"
-                  startIcon={<IconChartBar size={15} />}
-                  sx={{ borderRadius: 2, fontWeight: 700 }}
-                >
-                  {isArabic ? 'كشف الحساب النهائي' : 'Final Account Report'}
-                </Button>
-              )}
-            </Stack>
-          </>
-        )}
+        {(allowedSections.length > 0 || canViewReports) && (() => {
+          const enabledNames = project.executionSections && project.executionSections.length > 0 ? project.executionSections : [];
+          const finishingSectionNames =
+            project.projectType === 'Finishing'
+              ? (enabledNames.length > 0 ? enabledNames : ['أعمال الموقع', 'الجبس', 'السباكة', 'الكهرباء', 'المحارة', 'الأرضيات']).filter(
+                  (name) => name !== 'أعمال الموقع'
+                )
+              : [];
+          const structuralNavSections =
+            project.projectType === 'Structural'
+              ? allowedSections.filter((s) => s.path !== 'finishing' || enabledNames.some((n) => !['أعمال الموقع', 'الحفر', 'الخرسانة', 'الحديد'].includes(n)))
+              : project.projectType === 'Finishing'
+                ? allowedSections.filter((s) => s.path === 'movements' || s.path === 'advances')
+                : allowedSections;
+          const canViewFinishing = hasPermission(user, 'finishing.view');
+
+          return (
+            <>
+              <Divider sx={{ my: 2.25 }} />
+              <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
+                <Typography component="h2" variant="caption" color="text.secondary" sx={{ fontWeight: 800, ml: 0.5 }}>
+                  {isArabic ? 'أقسام المشروع:' : 'Sections:'}
+                </Typography>
+                {structuralNavSections.map((section) => (
+                  <Button
+                    key={section.path}
+                    component={Link}
+                    to={`/emg/projects/${id}/${section.path}`}
+                    size="small"
+                    variant={section.path === 'movements' ? 'contained' : 'outlined'}
+                    color={section.path === 'movements' ? 'secondary' : 'primary'}
+                    sx={{ borderRadius: 2, fontWeight: 700 }}
+                  >
+                    {isArabic ? section.ar : section.en}
+                  </Button>
+                ))}
+                {project.projectType === 'Finishing' &&
+                  canViewFinishing &&
+                  finishingSectionNames.map((secName) => (
+                    <Button
+                      key={secName}
+                      component={Link}
+                      to={`/emg/projects/${id}/finishing?section=${encodeURIComponent(secName)}`}
+                      size="small"
+                      variant="outlined"
+                      color="secondary"
+                      sx={{ borderRadius: 2, fontWeight: 700 }}
+                    >
+                      {secName}
+                    </Button>
+                  ))}
+                {canViewReports && (
+                  <Button
+                    component={Link}
+                    to={`/emg/reports/${id}`}
+                    size="small"
+                    variant="outlined"
+                    color="secondary"
+                    startIcon={<IconChartBar size={15} />}
+                    sx={{ borderRadius: 2, fontWeight: 700 }}
+                  >
+                    {project.projectType === 'Finishing'
+                      ? isArabic ? 'تقرير التشطيبات والحساب النهائي' : 'Finishing & Final Report'
+                      : isArabic ? 'كشف الحساب النهائي' : 'Final Account Report'}
+                  </Button>
+                )}
+              </Stack>
+            </>
+          );
+        })()}
 
       </MainCard>
 
@@ -372,68 +419,151 @@ function FinancialPanels({
                   {isArabic ? 'أقسام الأعمال والملخص المالي لكل قسم' : 'Work Sections Financial Overview'}
                 </Typography>
                 <Grid container spacing={1.5}>
-                  {allowedSections
-                    .filter((s): s is (typeof workSections)[number] & { path: WorkSectionKey } => s.path !== 'advances')
-                    .map((sec) => {
-                      const summary = extractSectionFinancialSummary(project, sec.path);
-                      const meta = SECTION_CARDS_META[sec.path];
-                      return (
-                        <Grid key={sec.path} size={{ xs: 12, sm: 6, lg: 4 }}>
-                          <Box
-                            component={Link}
-                            to={`/emg/projects/${projectId}/${sec.path}`}
-                            sx={{
-                              display: 'block',
-                              textDecoration: 'none',
-                              color: 'inherit',
-                              p: 2,
-                              borderRadius: 2.5,
-                              border: '1px solid',
-                              borderColor: 'divider',
-                              bgcolor: 'background.paper',
-                              transition: 'border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease',
-                              '&:hover': {
-                                borderColor: meta.color,
-                                transform: 'translateY(-2px)',
-                                boxShadow: 2
+                  {project.projectType === 'Finishing'
+                    ? (
+                        project.executionSections && project.executionSections.length > 0
+                          ? project.executionSections
+                          : ['أعمال الموقع', 'الجبس', 'السباكة', 'الكهرباء', 'المحارة', 'الأرضيات']
+                      ).map((secName) => {
+                        const isSite = secName === 'أعمال الموقع';
+                        const toPath = isSite
+                          ? `/emg/projects/${projectId}/movements`
+                          : `/emg/projects/${projectId}/finishing?section=${encodeURIComponent(secName)}`;
+                        const meta = isSite ? SECTION_CARDS_META.movements : SECTION_CARDS_META.finishing;
+                        const matched = (project.sections ?? []).find((s) => s.category === secName && s.currency === 'EGP');
+                        const summary = isSite
+                          ? extractSectionFinancialSummary(project, 'movements')
+                          : matched
+                            ? {
+                                totalWorks: matched.works,
+                                totalPayments: matched.fundingUnknown ? null : matched.allocatedFunding,
+                                cashBalance: matched.fundingUnknown ? null : matched.fundingLessWorks
                               }
-                            }}
-                          >
-                            <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                              <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
-                                <Box
-                                  sx={{
-                                    width: 34,
-                                    height: 34,
-                                    borderRadius: 1.75,
-                                    display: 'grid',
-                                    placeItems: 'center',
-                                    bgcolor: `${meta.color}1a`,
-                                    color: meta.color,
-                                    flexShrink: 0
-                                  }}
-                                >
-                                  {meta.icon}
-                                </Box>
-                                <Typography variant="subtitle1" sx={{ fontWeight: 800 }} noWrap>
-                                  {isArabic ? sec.ar : sec.en}
-                                </Typography>
+                            : { totalWorks: 0, totalPayments: 0, cashBalance: 0 };
+
+                        return (
+                          <Grid key={secName} size={{ xs: 12, sm: 6, lg: 4 }}>
+                            <Box
+                              component={Link}
+                              to={toPath}
+                              sx={{
+                                display: 'block',
+                                textDecoration: 'none',
+                                color: 'inherit',
+                                p: 2,
+                                borderRadius: 2.5,
+                                border: '1px solid',
+                                borderColor: 'divider',
+                                bgcolor: 'background.paper',
+                                transition: 'border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease',
+                                '&:hover': {
+                                  borderColor: meta.color,
+                                  transform: 'translateY(-2px)',
+                                  boxShadow: 2
+                                }
+                              }}
+                            >
+                              <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                                <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+                                  <Box
+                                    sx={{
+                                      width: 34,
+                                      height: 34,
+                                      borderRadius: 1.75,
+                                      display: 'grid',
+                                      placeItems: 'center',
+                                      bgcolor: `${meta.color}1a`,
+                                      color: meta.color,
+                                      flexShrink: 0
+                                    }}
+                                  >
+                                    {meta.icon}
+                                  </Box>
+                                  <Typography variant="subtitle1" sx={{ fontWeight: 800 }} noWrap>
+                                    {secName}
+                                  </Typography>
+                                </Stack>
+                                {isArabic ? <IconChevronLeft size={18} style={{ opacity: 0.6 }} /> : <IconChevronRight size={18} style={{ opacity: 0.6 }} />}
                               </Stack>
-                              {isArabic ? <IconChevronLeft size={18} style={{ opacity: 0.6 }} /> : <IconChevronRight size={18} style={{ opacity: 0.6 }} />}
-                            </Stack>
-                            <Divider sx={{ my: 1.25 }} />
-                            <FinancialSummary
-                              layout="compact"
-                              totalWorks={summary.totalWorks}
-                              totalPayments={summary.totalPayments}
-                              cashBalance={summary.cashBalance}
-                              cashBalanceStatus={summary.cashBalanceStatus}
-                              unresolved={summary.unresolved}
-                            />
-                          </Box>
-                        </Grid>
-                      );
-                    })}
+                              <Divider sx={{ my: 1.25 }} />
+                              <FinancialSummary
+                                layout="compact"
+                                totalWorks={summary.totalWorks}
+                                totalPayments={summary.totalPayments}
+                                cashBalance={summary.cashBalance}
+                              />
+                            </Box>
+                          </Grid>
+                        );
+                      })
+                    : allowedSections
+                        .filter((s): s is (typeof workSections)[number] & { path: WorkSectionKey } => {
+                          if (s.path === 'advances') return false;
+                          if (project.projectType === 'Structural' && s.path === 'finishing') {
+                            return (project.executionSections ?? []).some((n) => !['أعمال الموقع', 'الحفر', 'الخرسانة', 'الحديد'].includes(n));
+                          }
+                          return true;
+                        })
+                        .map((sec) => {
+                          const summary = extractSectionFinancialSummary(project, sec.path);
+                          const meta = SECTION_CARDS_META[sec.path];
+                          return (
+                            <Grid key={sec.path} size={{ xs: 12, sm: 6, lg: 4 }}>
+                              <Box
+                                component={Link}
+                                to={`/emg/projects/${projectId}/${sec.path}`}
+                                sx={{
+                                  display: 'block',
+                                  textDecoration: 'none',
+                                  color: 'inherit',
+                                  p: 2,
+                                  borderRadius: 2.5,
+                                  border: '1px solid',
+                                  borderColor: 'divider',
+                                  bgcolor: 'background.paper',
+                                  transition: 'border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease',
+                                  '&:hover': {
+                                    borderColor: meta.color,
+                                    transform: 'translateY(-2px)',
+                                    boxShadow: 2
+                                  }
+                                }}
+                              >
+                                <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                                  <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+                                    <Box
+                                      sx={{
+                                        width: 34,
+                                        height: 34,
+                                        borderRadius: 1.75,
+                                        display: 'grid',
+                                        placeItems: 'center',
+                                        bgcolor: `${meta.color}1a`,
+                                        color: meta.color,
+                                        flexShrink: 0
+                                      }}
+                                    >
+                                      {meta.icon}
+                                    </Box>
+                                    <Typography variant="subtitle1" sx={{ fontWeight: 800 }} noWrap>
+                                      {isArabic ? sec.ar : sec.en}
+                                    </Typography>
+                                  </Stack>
+                                  {isArabic ? <IconChevronLeft size={18} style={{ opacity: 0.6 }} /> : <IconChevronRight size={18} style={{ opacity: 0.6 }} />}
+                                </Stack>
+                                <Divider sx={{ my: 1.25 }} />
+                                <FinancialSummary
+                                  layout="compact"
+                                  totalWorks={summary.totalWorks}
+                                  totalPayments={summary.totalPayments}
+                                  cashBalance={summary.cashBalance}
+                                  cashBalanceStatus={summary.cashBalanceStatus}
+                                  unresolved={summary.unresolved}
+                                />
+                              </Box>
+                            </Grid>
+                          );
+                        })}
                 </Grid>
               </Box>
             )}

@@ -33,7 +33,7 @@ import {
   useTheme
 } from '@mui/material';
 import { IconCamera, IconPaperclip, IconPlus, IconTrash, IconX } from '@tabler/icons-react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import AttachmentGallery from 'ui-component/emg/AttachmentGallery';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import SmartEntryAdvisor from 'ui-component/emg/SmartEntryAdvisor';
@@ -57,6 +57,8 @@ import WorkSectionShell, { WorkSectionSkeleton, WorkStatusChip } from '../WorkSe
 
 export default function EmgFinishing() {
   const { projectId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeSectionParam = (searchParams.get('section') || '').trim();
   const id = Number(projectId);
   const theme = useTheme();
   const downMD = useMediaQuery(theme.breakpoints.down('md'));
@@ -77,6 +79,23 @@ export default function EmgFinishing() {
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
 
+  const projectFinishingSections = useMemo(
+    () => (project?.executionSections ?? []).filter((s) => s !== 'أعمال الموقع'),
+    [project?.executionSections]
+  );
+
+  const categoryOptions = useMemo<FinishingCategoryOption[]>(() => {
+    const existingLabels = new Set(APPROVED_FINISHING_CATEGORIES.map((c) => c.label));
+    const customOptions: FinishingCategoryOption[] = projectFinishingSections
+      .filter((s) => !existingLabels.has(s))
+      .map((s) => ({
+        label: s,
+        group: 'أقسام المشروع المفعلة',
+        canonicalAccountCategory: s
+      }));
+    return [...customOptions, ...APPROVED_FINISHING_CATEGORIES];
+  }, [projectFinishingSections]);
+
   const [selectedCategory, setSelectedCategory] = useState<FinishingCategoryOption | null>(APPROVED_FINISHING_CATEGORIES[0]);
   const [form, setForm] = useState({
     areaName: '',
@@ -89,8 +108,52 @@ export default function EmgFinishing() {
     notes: ''
   });
 
+  useEffect(() => {
+    if (!activeSectionParam) return;
+    const match = categoryOptions.find(
+      (opt) => opt.label === activeSectionParam || opt.canonicalAccountCategory === activeSectionParam
+    );
+    if (match) {
+      setSelectedCategory(match);
+    } else {
+      setSelectedCategory({
+        label: activeSectionParam,
+        group: 'أقسام المشروع المفعلة',
+        canonicalAccountCategory: activeSectionParam
+      });
+    }
+  }, [activeSectionParam, categoryOptions]);
+
   const update = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
   const total = useMemo(() => (Number(form.quantity) || 0) * (Number(form.unitPrice) || 0), [form.quantity, form.unitPrice]);
+
+  // Automatically derive previous & cumulative quantities for the active category + item/unit (reporting only)
+  const quantityPreview = useMemo(() => {
+    const cat = selectedCategory?.canonicalAccountCategory || selectedCategory?.label || '';
+    const desc = form.description.trim().toLowerCase();
+    const unit = form.unit.trim().toLowerCase();
+    const matchingOperational = records.filter((r) => {
+      if (cat && r.workType !== selectedCategory?.label && getCanonicalFinishingCategory(r.workType || '') !== cat) return false;
+      if (desc && !(r.description || '').toLowerCase().includes(desc)) return false;
+      if (unit && (r.unit || '').trim().toLowerCase() !== unit) return false;
+      return true;
+    });
+    const matchingHistorical = historical.filter((h) => {
+      if (cat && h.category !== cat && h.category !== selectedCategory?.label) return false;
+      if (desc && !(h.description || '').toLowerCase().includes(desc)) return false;
+      if (unit && (h.unit || '').trim().toLowerCase() !== unit) return false;
+      return true;
+    });
+    const prevOp = matchingOperational.reduce((sum, r) => sum + (Number(r.quantity) || 0), 0);
+    const prevHist = matchingHistorical.reduce((sum, h) => sum + (Number(h.quantity) || 0), 0);
+    const previousQty = prevOp + prevHist;
+    const currentQty = Number(form.quantity) || 0;
+    return {
+      previousQty,
+      currentQty,
+      cumulativeQty: previousQty + currentQty
+    };
+  }, [records, historical, selectedCategory, form.description, form.unit, form.quantity]);
 
   useEffect(() => {
     setPage(0);
@@ -165,21 +228,37 @@ export default function EmgFinishing() {
     }
   };
 
-  const availableStatuses = useMemo(() => Array.from(new Set(records.map((r) => r.status).filter(Boolean))), [records]);
-  const totalAmount = useMemo(() => records.reduce((sum, r) => sum + (r.totalAmount || 0), 0), [records]);
-  const approvedCount = useMemo(() => records.filter((r) => r.status === 'معتمد' || r.status === 'مرحّل').length, [records]);
-  const pendingCount = records.length - approvedCount;
+  const sectionScopedRecords = useMemo(() => {
+    if (!activeSectionParam) return records;
+    const canonical = getCanonicalFinishingCategory(activeSectionParam);
+    return records.filter(
+      (r) =>
+        r.workType === activeSectionParam ||
+        getCanonicalFinishingCategory(r.workType || '') === canonical ||
+        (r.workType || '').includes(activeSectionParam)
+    );
+  }, [records, activeSectionParam]);
+
+  const sectionScopedHistorical = useMemo(() => {
+    if (!activeSectionParam) return historical;
+    return historical.filter((h) => h.category === activeSectionParam || (h.category || '').includes(activeSectionParam));
+  }, [historical, activeSectionParam]);
+
+  const availableStatuses = useMemo(() => Array.from(new Set(sectionScopedRecords.map((r) => r.status).filter(Boolean))), [sectionScopedRecords]);
+  const totalAmount = useMemo(() => sectionScopedRecords.reduce((sum, r) => sum + (r.totalAmount || 0), 0), [sectionScopedRecords]);
+  const approvedCount = useMemo(() => sectionScopedRecords.filter((r) => r.status === 'معتمد' || r.status === 'مرحّل').length, [sectionScopedRecords]);
+  const pendingCount = sectionScopedRecords.length - approvedCount;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return records.filter((r) => {
+    return sectionScopedRecords.filter((r) => {
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
       if (!q) return true;
       return `${r.description} ${r.workType || ''} ${r.areaName || ''} ${r.supplierName || ''} ${r.notes || ''}`
         .toLowerCase()
         .includes(q);
     });
-  }, [records, search, statusFilter]);
+  }, [sectionScopedRecords, search, statusFilter]);
 
   const paginated = useMemo(() => filtered.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage), [filtered, page, rowsPerPage]);
 
@@ -198,7 +277,7 @@ export default function EmgFinishing() {
           <Autocomplete
             fullWidth
             size="small"
-            options={APPROVED_FINISHING_CATEGORIES}
+            options={categoryOptions}
             groupBy={(option) => option.group}
             getOptionLabel={(option) => option.label}
             value={selectedCategory}
@@ -297,6 +376,41 @@ export default function EmgFinishing() {
         </Grid>
 
         <Grid size={12}>
+          <Grid container spacing={1.25}>
+            <Grid size={{ xs: 4 }}>
+              <Box sx={{ p: 1.25, borderRadius: 2, border: '1px solid', borderColor: 'divider', bgcolor: 'action.hover' }}>
+                <Typography variant="caption" color="text.secondary" fontWeight={700}>
+                  الكمية السابقة
+                </Typography>
+                <Typography variant="h4" fontWeight={800} sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {quantityPreview.previousQty.toLocaleString('en-US', { maximumFractionDigits: 2 })} {form.unit}
+                </Typography>
+              </Box>
+            </Grid>
+            <Grid size={{ xs: 4 }}>
+              <Box sx={{ p: 1.25, borderRadius: 2, border: '1px solid', borderColor: 'divider', bgcolor: 'action.hover' }}>
+                <Typography variant="caption" color="text.secondary" fontWeight={700}>
+                  الحالية
+                </Typography>
+                <Typography variant="h4" color="primary.main" fontWeight={800} sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {quantityPreview.currentQty.toLocaleString('en-US', { maximumFractionDigits: 2 })} {form.unit}
+                </Typography>
+              </Box>
+            </Grid>
+            <Grid size={{ xs: 4 }}>
+              <Box sx={{ p: 1.25, borderRadius: 2, border: '1px solid', borderColor: 'secondary.light', bgcolor: 'rgba(94, 53, 177, 0.06)' }}>
+                <Typography variant="caption" color="text.secondary" fontWeight={700}>
+                  التراكمي
+                </Typography>
+                <Typography variant="h4" color="secondary.main" fontWeight={900} sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {quantityPreview.cumulativeQty.toLocaleString('en-US', { maximumFractionDigits: 2 })} {form.unit}
+                </Typography>
+              </Box>
+            </Grid>
+          </Grid>
+        </Grid>
+
+        <Grid size={12}>
           <Box sx={{ p: 1.5, borderRadius: 2, border: '1px solid', borderColor: 'primary.light', bgcolor: 'rgba(30, 136, 229, 0.06)' }}>
             <Typography variant="caption" color="text.secondary" fontWeight={700}>
               الإجمالي المحسوب
@@ -350,8 +464,8 @@ export default function EmgFinishing() {
       <WorkSectionShell
         project={project}
         activeSection="finishing"
-        title="أعمال التشطيبات"
-        addButtonLabel="تسجيل عمل تشطيبات جديد"
+        title={activeSectionParam ? `أعمال التشطيبات — ${activeSectionParam}` : 'أعمال التشطيبات'}
+        addButtonLabel={activeSectionParam ? `تسجيل عمل (${activeSectionParam})` : 'تسجيل عمل تشطيبات جديد'}
         canCreate={canCreate}
         onOpenCreate={() => { setMessage(null); setCreateOpen(true); }}
         onRefresh={load}
@@ -359,9 +473,9 @@ export default function EmgFinishing() {
         detailWarnings={warnings}
         message={message}
         onCloseMessage={() => setMessage(null)}
-        historical={historical}
+        historical={sectionScopedHistorical}
         totalAmount={totalAmount}
-        totalCount={records.length}
+        totalCount={sectionScopedRecords.length}
         approvedCount={approvedCount}
         pendingCount={pendingCount}
         search={search}
@@ -375,10 +489,43 @@ export default function EmgFinishing() {
         onPageChange={setPage}
         onRowsPerPageChange={setRowsPerPage}
         createModalOpen={createOpen}
-        createModalTitle="تسجيل أعمال تشطيبات جديدة"
+        createModalTitle={activeSectionParam ? `تسجيل أعمال — ${activeSectionParam}` : 'تسجيل أعمال تشطيبات جديدة'}
         onCloseCreateModal={() => !saving && setCreateOpen(false)}
         createModalContent={createForm}
       >
+        {projectFinishingSections.length > 0 && (
+          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ px: 2, pt: 1.5, pb: 0.75 }}>
+            <Chip
+              size="small"
+              label="كل أقسام التشطيبات"
+              color={!activeSectionParam ? 'secondary' : 'default'}
+              variant={!activeSectionParam ? 'filled' : 'outlined'}
+              clickable
+              onClick={() => {
+                const next = new URLSearchParams(searchParams);
+                next.delete('section');
+                setSearchParams(next, { replace: true });
+              }}
+              sx={{ fontWeight: 700 }}
+            />
+            {projectFinishingSections.map((sec) => (
+              <Chip
+                key={sec}
+                size="small"
+                label={sec}
+                color={activeSectionParam === sec ? 'secondary' : 'default'}
+                variant={activeSectionParam === sec ? 'filled' : 'outlined'}
+                clickable
+                onClick={() => {
+                  const next = new URLSearchParams(searchParams);
+                  next.set('section', sec);
+                  setSearchParams(next, { replace: true });
+                }}
+                sx={{ fontWeight: 700 }}
+              />
+            ))}
+          </Stack>
+        )}
         {downMD ? (
           <Stack spacing={1.25} sx={{ p: 1.5 }}>
             {paginated.length === 0 ? (

@@ -51,7 +51,8 @@ import HomeTwoToneIcon from '@mui/icons-material/HomeTwoTone';
 // project imports
 import MainCard from 'ui-component/cards/MainCard';
 import SubCard from 'ui-component/cards/SubCard';
-import { assignEmgUserProject, createEmgProject, EmgProject, EmgUser, getEmgUsers } from 'api/emg';
+import { EmgProject } from 'api/emg';
+import ProjectCreateWizard from './ProjectCreateWizard';
 import { gridSpacing } from 'store/constant';
 import useAuth from 'hooks/useAuth';
 import useConfig from 'hooks/useConfig';
@@ -65,19 +66,9 @@ const numberFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }
 const formatMoney = (amount: number) => `${numberFormat.format(amount)} ج.م`;
 
 type StatusFilter = 'all' | 'active';
+type ProjectTypeFilter = 'all' | 'Structural' | 'Finishing' | 'unclassified';
 type SortOption = 'default' | 'issued_desc' | 'received_desc' | 'name_asc';
-type CreateResult = { kind: 'unassigned' } | { kind: 'assigned' | 'assignment-failed'; name: string };
-
-const defaultProjectForm = {
-  name: '',
-  code: '',
-  clientName: '',
-  ownerName: '',
-  payerName: '',
-  location: '',
-  status: 'نشط',
-  officeSharePercentage: '10'
-};
+type CreateResult = { kind: 'unassigned' } | { kind: 'assigned'; name: string };
 
 export default function EmgProjects() {
   const theme = useTheme();
@@ -88,6 +79,8 @@ export default function EmgProjects() {
   const label = (ar: string, en: string) => (i18n === 'ar' ? ar : en);
   const { user } = useAuth();
   const canCreate = hasPermission(user, 'projects.create');
+  const canCustomCode = hasPermission(user, 'projects.update');
+  const canManageSections = hasPermission(user, 'work-items.manage');
   const canLookupUsers = hasPermission(user, 'users.view');
   const canAssignProject = hasPermission(user, 'users.assign-project');
   const canSelectAssignee = canLookupUsers && canAssignProject;
@@ -100,78 +93,20 @@ export default function EmgProjects() {
   // filter & search state
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<ProjectTypeFilter>('all');
   const [sortBy, setSortBy] = useState<SortOption>('default');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(6);
   const [createOpen, setCreateOpen] = useState(false);
-  const [createSaving, setCreateSaving] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
   const [createResult, setCreateResult] = useState<CreateResult | null>(null);
-  const [assignees, setAssignees] = useState<EmgUser[] | 'loading' | 'failed'>('loading');
-  const [assigneeId, setAssigneeId] = useState('');
-  const [projectForm, setProjectForm] = useState(defaultProjectForm);
-
-  useEffect(() => {
-    if (!createOpen || !canCreate || !canSelectAssignee) return;
-    let active = true;
-    getEmgUsers()
-      .then((users) => {
-        if (active)
-          setAssignees(users.filter((item) => item.isActive && item.roles.some((role) => ['engineer', 'project_manager'].includes(role))));
-      })
-      .catch(() => {
-        if (active) setAssignees('failed');
-      });
-    return () => {
-      active = false;
-    };
-  }, [createOpen, canCreate, canSelectAssignee]);
 
   const openCreateDialog = () => {
     if (!canCreate) return;
-    setCreateError(null);
     setCreateResult(null);
-    setAssignees('loading');
-    setAssigneeId('');
     setCreateOpen(true);
   };
 
-  const closeCreateDialog = () => {
-    if (!createSaving) setCreateOpen(false);
-  };
-
-  const saveProject = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!canCreate || createSaving) return;
-    setCreateSaving(true);
-    setCreateError(null);
-    const selected = canSelectAssignee && Array.isArray(assignees) ? assignees.find((item) => String(item.id) === assigneeId) : undefined;
-    try {
-      const created = await createEmgProject({
-        ...projectForm,
-        engineerName: selected?.displayName ?? '',
-        officeSharePercentage: Number(projectForm.officeSharePercentage)
-      });
-      if (canAssignProject && selected) {
-        try {
-          await assignEmgUserProject(selected.id, created.id);
-          setCreateResult({ kind: 'assigned', name: selected.displayName });
-        } catch {
-          setCreateResult({ kind: 'assignment-failed', name: selected.displayName });
-        }
-      } else {
-        setCreateResult({ kind: 'unassigned' });
-      }
-      setCreateOpen(false);
-      setProjectForm(defaultProjectForm);
-      loadProjects();
-    } catch (error) {
-      const message = error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' ? error.message : null;
-      setCreateError(message ?? label('تعذر إنشاء المشروع. راجع البيانات والصلاحيات.', 'Could not create the project. Check the details and your permissions.'));
-    } finally {
-      setCreateSaving(false);
-    }
-  };
+  const closeCreateDialog = () => setCreateOpen(false);
 
   const loadProjects = () => setReload((previous) => previous + 1);
 
@@ -245,6 +180,15 @@ export default function EmgProjects() {
       result = result.filter((p) => p.status === 'نشط');
     }
 
+    // Project type filter (never auto-classifies legacy null projects)
+    if (typeFilter === 'Structural') {
+      result = result.filter((p) => p.projectType === 'Structural');
+    } else if (typeFilter === 'Finishing') {
+      result = result.filter((p) => p.projectType === 'Finishing');
+    } else if (typeFilter === 'unclassified') {
+      result = result.filter((p) => !p.projectType);
+    }
+
     // Sorting
     if (sortBy === 'issued_desc') {
       result.sort((a, b) => (b.totalIssued || 0) - (a.totalIssued || 0));
@@ -255,21 +199,22 @@ export default function EmgProjects() {
     }
 
     return result;
-  }, [projects, searchQuery, statusFilter, sortBy]);
+  }, [projects, searchQuery, statusFilter, typeFilter, sortBy]);
 
   useEffect(() => {
     setPage(1);
-  }, [searchQuery, statusFilter, sortBy, pageSize]);
+  }, [searchQuery, statusFilter, typeFilter, sortBy, pageSize]);
 
   const pageCount = Math.max(1, Math.ceil(filteredProjects.length / pageSize));
   const paginatedProjects = filteredProjects.slice((page - 1) * pageSize, page * pageSize);
 
-  const hasActiveFilters = searchQuery.trim() !== '' || statusFilter !== 'all' || sortBy !== 'default';
+  const hasActiveFilters = searchQuery.trim() !== '' || statusFilter !== 'all' || typeFilter !== 'all' || sortBy !== 'default';
   const hasNoMatchingProjects = projects.length > 0 && filteredProjects.length === 0;
 
   const resetFilters = () => {
     setSearchQuery('');
     setStatusFilter('all');
+    setTypeFilter('all');
     setSortBy('default');
     setPage(1);
   };
@@ -347,15 +292,10 @@ export default function EmgProjects() {
       </Box>
 
       {createResult && (
-        <Alert severity={createResult.kind === 'assignment-failed' ? 'warning' : 'success'} sx={{ mb: 3 }}>
-          {createResult.kind === 'assignment-failed'
-            ? label(
-                `تم إنشاء المشروع، لكن تعذر إسناد صلاحية الوصول إلى ${createResult.name}.`,
-                `Project created, but access could not be assigned to ${createResult.name}.`
-              )
-            : createResult.kind === 'assigned'
-              ? label(`تم إنشاء المشروع وإسناده إلى ${createResult.name}.`, `Project created and assigned to ${createResult.name}.`)
-              : label('تم إنشاء المشروع دون إسناده إلى أي مستخدم.', 'Project created without a user assignment.')}
+        <Alert severity="success" sx={{ mb: 3 }}>
+          {createResult.kind === 'assigned'
+            ? label(`تم إنشاء المشروع وإسناده إلى ${createResult.name}.`, `Project created and assigned to ${createResult.name}.`)
+            : label('تم إنشاء المشروع دون إسناده إلى أي مستخدم.', 'Project created without a user assignment.')}
         </Alert>
       )}
 
@@ -504,6 +444,31 @@ export default function EmgProjects() {
             flexWrap="wrap"
             useFlexGap
           >
+            {/* Project Type Filter Chips */}
+            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+              {(
+                [
+                  { key: 'all', label: `جميع المشاريع (${projects.length})`, color: 'primary' },
+                  { key: 'Structural', label: `خرسانات (${projects.filter((p) => p.projectType === 'Structural').length})`, color: 'info' },
+                  { key: 'Finishing', label: `تشطيبات (${projects.filter((p) => p.projectType === 'Finishing').length})`, color: 'secondary' },
+                  { key: 'unclassified', label: `غير مصنف (${projects.filter((p) => !p.projectType).length})`, color: 'default' }
+                ] as const
+              ).map((item) => (
+                <Chip
+                  key={item.key}
+                  label={item.label}
+                  color={typeFilter === item.key ? item.color : 'default'}
+                  variant={typeFilter === item.key ? 'filled' : 'outlined'}
+                  onClick={() => setTypeFilter(item.key)}
+                  size="small"
+                  clickable
+                  sx={{ fontWeight: 700 }}
+                />
+              ))}
+            </Stack>
+
+            <Divider orientation="vertical" flexItem sx={{ display: { xs: 'none', sm: 'block' } }} />
+
             {/* Status Filter Tabs */}
             <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
               <Chip
@@ -511,7 +476,7 @@ export default function EmgProjects() {
                 color={statusFilter === 'all' ? 'primary' : 'default'}
                 variant={statusFilter === 'all' ? 'filled' : 'outlined'}
                 onClick={() => setStatusFilter('all')}
-                size="medium"
+                size="small"
                 clickable
                 sx={{ fontWeight: 600 }}
               />
@@ -520,7 +485,7 @@ export default function EmgProjects() {
                 color={statusFilter === 'active' ? 'success' : 'default'}
                 variant={statusFilter === 'active' ? 'filled' : 'outlined'}
                 onClick={() => setStatusFilter('active')}
-                size="medium"
+                size="small"
                 clickable
                 sx={{ fontWeight: 600 }}
               />
@@ -758,7 +723,26 @@ export default function EmgProjects() {
                               {project.name}
                             </Typography>
                           </Tooltip>
-                          <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.2 }}>
+                          <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.35 }}>
+                            <Chip
+                              size="small"
+                              label={
+                                project.projectType === 'Structural'
+                                  ? 'خرسانات'
+                                  : project.projectType === 'Finishing'
+                                    ? 'تشطيبات'
+                                    : 'غير مصنف'
+                              }
+                              color={
+                                project.projectType === 'Structural'
+                                  ? 'primary'
+                                  : project.projectType === 'Finishing'
+                                    ? 'secondary'
+                                    : 'default'
+                              }
+                              variant={project.projectType ? 'filled' : 'outlined'}
+                              sx={{ height: 20, fontSize: '0.68rem', fontWeight: 700 }}
+                            />
                             <Typography
                               variant="caption"
                               sx={{
@@ -815,56 +799,18 @@ export default function EmgProjects() {
         </>
       )}
 
-      <Dialog open={canCreate && createOpen} onClose={closeCreateDialog} fullWidth maxWidth="md" scroll="paper" aria-labelledby="create-project-title">
-        <Box component="form" onSubmit={saveProject} dir={isRtl ? 'rtl' : 'ltr'}>
-          <DialogTitle id="create-project-title" sx={{ fontWeight: 700 }}>{label('إضافة مشروع جديد', 'Create a project')}</DialogTitle>
-          <DialogContent dividers>
-            {createError && <Alert severity="error" sx={{ mb: 2 }}>{createError}</Alert>}
-            <Grid container spacing={2} sx={{ pt: 1 }}>
-              <Grid size={{ xs: 12, md: 8 }}><TextField required fullWidth label={label('اسم المشروع', 'Project name')} value={projectForm.name} onChange={(event) => setProjectForm({ ...projectForm, name: event.target.value })} /></Grid>
-              <Grid size={{ xs: 12, md: 4 }}><TextField required fullWidth label={label('كود المشروع', 'Project code')} value={projectForm.code} onChange={(event) => setProjectForm({ ...projectForm, code: event.target.value })} /></Grid>
-              <Grid size={{ xs: 12, md: 6 }}><TextField fullWidth label="اسم العميل" value={projectForm.clientName} onChange={(event) => setProjectForm({ ...projectForm, clientName: event.target.value })} /></Grid>
-              <Grid size={{ xs: 12, md: 6 }}><TextField fullWidth label="اسم المالك" value={projectForm.ownerName} onChange={(event) => setProjectForm({ ...projectForm, ownerName: event.target.value })} /></Grid>
-              <Grid size={{ xs: 12, md: 6 }}><TextField fullWidth label="اسم الدافع" value={projectForm.payerName} onChange={(event) => setProjectForm({ ...projectForm, payerName: event.target.value })} /></Grid>
-              <Grid size={{ xs: 12, md: 6 }}><TextField fullWidth label="الموقع" value={projectForm.location} onChange={(event) => setProjectForm({ ...projectForm, location: event.target.value })} /></Grid>
-              <Grid size={{ xs: 12, md: 4 }}><FormControl fullWidth><InputLabel>حالة المشروع</InputLabel><Select label="حالة المشروع" value={projectForm.status} onChange={(event) => setProjectForm({ ...projectForm, status: event.target.value })}><MenuItem value="نشط">نشط</MenuItem><MenuItem value="متوقف">متوقف</MenuItem><MenuItem value="مكتمل">مكتمل</MenuItem></Select></FormControl></Grid>
-              {canSelectAssignee && (
-                <Grid size={{ xs: 12, md: 4 }}>
-                  {assignees === 'loading' ? (
-                    <Typography role="status">{label('جاري تحميل المستخدمين…', 'Loading users…')}</Typography>
-                  ) : assignees === 'failed' ? (
-                    <Alert severity="warning">{label('تعذر تحميل المستخدمين للإسناد.', 'Could not load users for assignment.')}</Alert>
-                  ) : assignees.length === 0 ? (
-                    <Typography>{label('لا يوجد مستخدمون متاحون للإسناد.', 'No users are available for assignment.')}</Typography>
-                  ) : (
-                    <FormControl fullWidth disabled={createSaving}>
-                      <InputLabel id="project-assignee-label">{label('إسناد المشروع', 'Assign project')}</InputLabel>
-                      <Select
-                        labelId="project-assignee-label"
-                        label={label('إسناد المشروع', 'Assign project')}
-                        value={assigneeId}
-                        onChange={(event) => setAssigneeId(event.target.value)}
-                      >
-                        <MenuItem value="">{label('بدون إسناد الآن', 'No assignment')}</MenuItem>
-                        {assignees.map((item) => (
-                          <MenuItem key={item.id} value={String(item.id)}>{item.displayName} ({item.userName})</MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-                  )}
-                </Grid>
-              )}
-              <Grid size={{ xs: 12, md: 4 }}><TextField fullWidth type="number" label="نصيب المكتب %" value={projectForm.officeSharePercentage} onChange={(event) => setProjectForm({ ...projectForm, officeSharePercentage: event.target.value })} slotProps={{ htmlInput: { min: 0, max: 100, step: 0.01 } }} /></Grid>
-            </Grid>
-          </DialogContent>
-          <DialogActions sx={{ px: 3, py: 2 }}>
-            <Button onClick={closeCreateDialog} disabled={createSaving}>{label('إلغاء', 'Cancel')}</Button>
-            <Button type="submit" variant="contained" disabled={createSaving}>
-              {createSaving ? label('جاري إنشاء المشروع...', 'Creating project…') : label('إنشاء المشروع', 'Create project')}
-            </Button>
-          </DialogActions>
-        </Box>
-      </Dialog>
+      <ProjectCreateWizard
+        open={canCreate && createOpen}
+        isRtl={isRtl}
+        canSelectAssignee={canSelectAssignee}
+        canCustomCode={canCustomCode}
+        canManageSections={canManageSections}
+        onClose={closeCreateDialog}
+        onCreated={(_created, assigneeName) => {
+          setCreateResult(assigneeName ? { kind: 'assigned', name: assigneeName } : { kind: 'unassigned' });
+          loadProjects();
+        }}
+      />
     </Box>
   );
 }

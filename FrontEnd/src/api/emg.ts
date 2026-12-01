@@ -7,10 +7,14 @@ export function prepareEmgAttachment(file: File, options?: EmgImageCompressionOp
   return compressEmgImage(file, options);
 }
 
+export type EmgProjectType = 'Structural' | 'Finishing';
+
 export type EmgProject = {
   id: number;
   name: string;
   code: string;
+  projectType?: EmgProjectType | null;
+  executionSections?: string[];
   clientName: string;
   location: string;
   status: string;
@@ -117,6 +121,8 @@ export type EmgFinalAccount = {
 };
 
 export type EmgProjectReport = {
+  projectType?: EmgProjectType | null;
+  executionSections?: string[];
   finalAccount: EmgFinalAccount;
   movements: Array<{
     id: number;
@@ -782,6 +788,77 @@ export async function getEmgProjectAudit(id: number): Promise<EmgOperationalAudi
 export async function getEmgRoleAudit(): Promise<EmgSecurityAuditLog[]> {
   const response = await axios.get<EmgSecurityAuditLog[]>('/api/roles/audit');
   return response.data;
+}
+
+export type EmgFinishingLine = {
+  section: string;
+  item: string;
+  party: string;
+  unit: string;
+  rate: number | null;
+  currency: string;
+  date: string | null;
+  quantity: number | null;
+  value: number;
+  source: string;
+  id: number;
+  reference: string;
+};
+
+export type EmgFinishingPeriodItem = {
+  section: string;
+  item: string;
+  party: string;
+  unit: string;
+  rate: number | null;
+  currency: string;
+  previousQuantity: number | null;
+  currentQuantity: number | null;
+  cumulativeQuantity: number | null;
+  undatedQuantity: number | null;
+  previousValue: number;
+  currentValue: number;
+  cumulativeValue: number;
+  undatedValue: number;
+};
+
+export type EmgFinishingReport = {
+  from: string | null;
+  to: string | null;
+  executionSections: string[];
+  finalAccount: EmgFinalAccount;
+  items: EmgFinishingPeriodItem[];
+  lines: EmgFinishingLine[];
+};
+
+export async function getEmgFinishingReport(id: number, from?: string, to?: string): Promise<EmgFinishingReport> {
+  const params: Record<string, string> = {};
+  if (from) params.from = from;
+  if (to) params.to = to;
+  const response = await axios.get<EmgFinishingReport>(`/api/reports/projects/${id}/finishing`, { params });
+  return response.data;
+}
+
+export async function downloadEmgFinishingWorkbook(id: number, from?: string, to?: string): Promise<void> {
+  const params: Record<string, string> = {};
+  if (from) params.from = from;
+  if (to) params.to = to;
+  const response = await axios.get(`/api/reports/projects/${id}/finishing.xlsx`, {
+    params,
+    responseType: 'blob',
+    timeout: 180_000
+  });
+  const url = URL.createObjectURL(response.data);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `project-${id}-finishing.xlsx`;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+    anchor.remove();
+  }, 1000);
 }
 
 export async function downloadEmgProjectWorkbook(id: number): Promise<void> {
