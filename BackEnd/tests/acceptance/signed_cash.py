@@ -29,6 +29,9 @@ def verify(api, container, database, browser):
     csrf = next(c.value for c in cookies if c.name == "emg_csrf")
 
     def post(path, method="POST", **payload):
+        if path == "/projects" and method == "POST":
+            payload.setdefault("projectType", "Structural")
+            payload.setdefault("clientName", "QA client")
         req = request.Request(api + quote(path, safe="/?=&"), json.dumps(payload).encode(), {"Content-Type": "application/json", "X-CSRF-TOKEN": csrf}, method=method)
         with session.open(req, timeout=15) as result:
             content = result.read()

@@ -18,6 +18,11 @@ public sealed class UniversalImportMappingRegistry
 
     public UniversalMappingDefinition? Resolve(string sheetName, string evidence)
     {
+        var exact = Normalize(sheetName);
+        if (exact == "كشف حساب نهائي") return Definitions.Single(x => x.FamilyKey == "F07_FINAL_ACCOUNT");
+        if (exact == "خاص باعمال الموقع") return Definitions.Single(x => x.FamilyKey == "F01_SITE_EXPENSE");
+        if (exact is "اعمال الجبس" or "اعمال السباكه" or "اعمال الكهرباء" or "اعمال المحاره" or "اعمال ارضيات")
+            return Definitions.Single(x => x.FamilyKey == "F05_FINISHING");
         var normalized = Normalize($"{sheetName} {evidence}");
         if (normalized.Contains("دفعات تحت الحساب", StringComparison.Ordinal) || normalized.Contains("advance", StringComparison.Ordinal) ||
             normalized.Contains("تمويل المالك", StringComparison.Ordinal))

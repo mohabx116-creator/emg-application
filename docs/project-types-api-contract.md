@@ -18,7 +18,10 @@ The server never converts an existing `null` project to Structural or Finishing.
 
 `POST /api/projects`
 
-Permission: `projects.create`. If `engineerId` is supplied, the actor must also have `users.assign-project` (or be an administrator).
+Permission: `projects.create`. Additional gated options:
+- Custom `code` requires `projects.update` (or administrator).
+- Non-default `enabledSections` require `work-items.manage` (or administrator).
+- `engineerId` requires `users.assign-project` (or administrator) and must reference an active `engineer` or `project_manager` user.
 
 Example:
 
@@ -93,6 +96,34 @@ Payments never create work rows. Work recognition never creates owner funding or
 `GET /api/finishing?projectId={id}` and `POST /api/finishing` continue to use `FinishingRecord`. The record remains attributable to the project and subject to existing permission and assignment checks.
 
 Reports and XLSX exports consume the same canonical records through `ReportsService`, `FinalAccountsService`, and the existing report builder. They must not import payment rows as works or duplicate a historical linked row.
+
+## Finishing period report & XLSX export
+
+### JSON report
+
+`GET /api/reports/projects/{projectId}/finishing?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+- Permission: `reports.view` (scoped to assigned projects unless administrator/director/accountant).
+- Returns `400 Bad Request` when `from > to`.
+- Returns `404 Not Found` if the project does not exist, is outside actor scope, or its `projectType` is not `Finishing`.
+- Response (`FinishingReport`):
+  - `from`, `to`: optional `DateOnly` period bounds.
+  - `executionSections`: active execution section names for the project.
+  - `finalAccount`: canonical `FinalAccountSummary` (works, funding, allocations, settlements, client balance, office fees, custody, per-currency summaries, section summaries).
+  - `items[]` (`FinishingPeriodItem`): grouped by `(section, item, party, unit, rate, currency)` with `previousQuantity`, `currentQuantity`, `cumulativeQuantity`, `undatedQuantity`, `previousValue`, `currentValue`, `cumulativeValue`, `undatedValue`. Previous and cumulative quantities are reporting aggregations only and never create financial transactions.
+  - `lines[]` (`FinishingLine`): underlying canonical work rows (`section`, `item`, `party`, `unit`, `rate`, `currency`, `date`, `quantity`, `value`, `source`, `id`, `reference`).
+
+### Finishing XLSX export
+
+`GET /api/reports/projects/{projectId}/finishing.xlsx?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+- Permission: `reports.export` (same project scope and `Finishing` project type gate).
+- Content-Type: `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, filename `project-{projectId}-finishing.xlsx`.
+- Generates four Arabic RTL worksheets:
+  1. `حساب نهائي` — per-currency works, work funding, client balance, office fee, office allocated funding, actual office payments, and remaining office fee.
+  2. `ملخص الأقسام` — per-section currency, works, allocated funding, and section balance (`null` when funding is unknown).
+  3. `كميات الفترة` — previous, current-period, dated cumulative, and undated quantities & values per grouped item.
+  4. `تفاصيل المصدر` — individual source lines with coordinates/references.
 
 ## Workbook replacement boundary for project 84
 

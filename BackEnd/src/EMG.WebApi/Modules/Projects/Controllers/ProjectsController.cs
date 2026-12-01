@@ -44,10 +44,11 @@ public sealed class ProjectsController(IProjectsService projectsService) : Contr
     {
         if (string.IsNullOrWhiteSpace(request.Name))
             return BadRequest(new { message = "اسم المشروع مطلوب." });
-        if (!string.IsNullOrWhiteSpace(request.ProjectType) && !EMG.Domain.Entities.ProjectTypeCatalog.IsSupported(request.ProjectType))
+        if (string.IsNullOrWhiteSpace(request.ClientName)) return BadRequest(new { message = "اسم العميل مطلوب." });
+        if (EMG.Domain.Entities.ProjectTypeCatalog.Normalize(request.ProjectType) is null)
             return BadRequest(new { message = "نوع المشروع غير مدعوم." });
-        if (request.EnabledSections is not null && request.EnabledSections.Any(string.IsNullOrWhiteSpace))
-            return BadRequest(new { message = "لا يمكن أن يحتوي القسم على اسم فارغ." });
+        if (request.EnabledSections is not null && request.EnabledSections.Any(s => string.IsNullOrWhiteSpace(s) || s.Trim().Length > 150))
+            return BadRequest(new { message = "اسم القسم مطلوب وبحد أقصى 150 حرفًا." });
         if (request.OfficeSharePercentage is < 0 or > 100)
             return BadRequest(new { message = "نسبة المكتب يجب أن تكون بين 0 و100." });
 
@@ -56,10 +57,12 @@ public sealed class ProjectsController(IProjectsService projectsService) : Contr
             var project = await projectsService.CreateAsync(request, cancellationToken, CurrentUserId());
             return CreatedAtAction(nameof(GetProject), new { id = project.Id }, project);
         }
-        catch (UnauthorizedAccessException exception)
+        catch (UnauthorizedAccessException)
         {
-            return Forbid(exception.Message);
+            return Forbid();
         }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+        { return Conflict(new { message = "كود المشروع مستخدم بالفعل." }); }
         catch (InvalidOperationException exception)
         {
             return Conflict(new { message = exception.Message });
@@ -74,11 +77,17 @@ public sealed class ProjectsController(IProjectsService projectsService) : Contr
             return BadRequest(new { message = "اسم المشروع وكود المشروع مطلوبان." });
         if (request.OfficeSharePercentage is < 0 or > 100)
             return BadRequest(new { message = "نسبة المكتب يجب أن تكون بين 0 و100." });
-        if (!string.IsNullOrWhiteSpace(request.ProjectType) && !EMG.Domain.Entities.ProjectTypeCatalog.IsSupported(request.ProjectType))
+        if (request.ProjectType is not null && EMG.Domain.Entities.ProjectTypeCatalog.Normalize(request.ProjectType) is null)
             return BadRequest(new { message = "نوع المشروع غير مدعوم." });
 
-        var project = await projectsService.UpdateAsync(id, request, cancellationToken);
-        return project is null ? NotFound() : Ok(project);
+        try
+        {
+            var project = await projectsService.UpdateAsync(id, request, cancellationToken, CurrentUserId());
+            return project is null ? NotFound() : Ok(project);
+        }
+        catch (UnauthorizedAccessException) { return Forbid(); }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+        { return Conflict(new { message = "كود المشروع مستخدم بالفعل." }); }
     }
 
     [HttpPost("{id:int}/import-approval")]

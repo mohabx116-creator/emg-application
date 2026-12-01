@@ -60,7 +60,7 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
         var allocationsByAdvance = advanceAllocations.GroupBy(item => item.AdvancePaymentId).ToDictionary(group => group.Key, group => (IReadOnlyDictionary<string, decimal>)group.GroupBy(item => item.AccountCategory).ToDictionary(items => items.Key, items => items.Sum(item => item.Amount)));
         var advances = advanceRows.Select(item => { var byCategory = allocationsByAdvance.GetValueOrDefault(item.Id) ?? new Dictionary<string, decimal>(); var allocated = byCategory.Values.Sum(); return new ProjectAdvanceRow(item.Id, item.PaymentDate, item.ClientName, item.PayerName, item.Amount, allocated, item.Amount - allocated, item.Status, item.Reference, byCategory, item.Currency, item.Notes ?? string.Empty); }).ToList();
         var supplies = await db.SupplierSupplies.AsNoTracking().Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل")).OrderBy(item => item.Id)
-            .Select(item => new ProjectSupplierSupplyRow(item.Id, item.SupplyDate, item.Supplier.Name, item.SupplyType, item.ItemName, item.Unit, item.Quantity, item.UnitPrice, item.TotalAmount, item.InvoiceNumber ?? string.Empty)).ToListAsync(cancellationToken);
+            .Select(item => new ProjectSupplierSupplyRow(item.Id, item.SupplyDate, item.Supplier.Name, item.SupplyType, item.ItemName, item.Unit, item.Quantity, item.UnitPrice, item.TotalAmount, item.InvoiceNumber ?? string.Empty, item.InvoiceId)).ToListAsync(cancellationToken);
         var payments = await db.SupplierPayments.AsNoTracking().Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل")).OrderBy(item => item.Id)
             .Select(item => new ProjectSupplierPaymentRow(item.Id, item.PaymentDate, item.Supplier.Name, item.Amount, item.PaymentMethod, item.Reference ?? string.Empty, item.PaymentSource)).ToListAsync(cancellationToken);
         var contractorPayments = await db.ContractorPayments.AsNoTracking().Where(item => item.ProjectId == projectId && item.Status != "ملغى").OrderBy(item => item.Id)
@@ -138,6 +138,9 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
             _ => throw new InvalidDataException("Missing recognized allocation row.")
         }).ToList();
         return new ProjectReportSummary(finalAccount, movements, advances, supplies, payments, excavations, concretes, steels, finishings) {
+            ProjectType = await db.Projects.Where(p => p.Id == projectId).Select(p => p.ProjectType).SingleAsync(cancellationToken),
+            ExecutionSections = await db.ProjectWorkCategories.Where(c => c.ProjectId == projectId && c.IsActive)
+                .OrderBy(c => c.Id).Select(c => c.Name).ToListAsync(cancellationToken),
             RecognizedFunding = recognized,
             Allocations = allocations,
             ContractorPayments = contractorPayments,
@@ -172,6 +175,8 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
     {
         var report = await GetProjectReportAsync(projectId, userId, isAdmin, cancellationToken);
         if (report is null) return null;
+        if (report.ProjectType == EMG.Domain.Entities.ProjectTypeCatalog.Finishing)
+            return FinishingReport.Build(report, null, null).Workbook();
         var audit = await GetOperationalAuditAsync(projectId, userId, isAdmin, cancellationToken);
         return XlsxBuilder.Build(report, audit);
     }

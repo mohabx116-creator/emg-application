@@ -14,10 +14,13 @@ namespace EMG.Api.Modules.WorkCategories.Controllers;
 [Route("api/work-categories")]
 public sealed class WorkCategoriesController(EmgDbContext db) : ControllerBase
 {
+    private int? CurrentUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
+
     [HttpGet]
     [PermissionAuthorize("work-items.view")]
     public async Task<ActionResult<IReadOnlyList<WorkCategorySummary>>> Get(int? projectId, string? classification, CancellationToken ct)
     {
+        if (projectId.HasValue && !await db.GrantedAsync(CurrentUserId(), "work-items.view", projectId, ct)) return Forbid();
         var query = db.ProjectWorkCategories.AsNoTracking().Where(item => item.IsActive && (item.ProjectId == null || item.ProjectId == projectId));
         if (!string.IsNullOrWhiteSpace(classification)) query = query.Where(item => item.Classification == classification.Trim());
         return Ok(await query.OrderBy(item => item.Name).Select(item => new WorkCategorySummary(item.Id, item.ProjectId, item.Name, item.Classification, item.IsActive)).ToListAsync(ct));
@@ -30,6 +33,7 @@ public sealed class WorkCategoriesController(EmgDbContext db) : ControllerBase
         var name = request.Name?.Trim();
         if (string.IsNullOrWhiteSpace(name) || name.Length > 150) return BadRequest(new { message = "اسم التصنيف مطلوب." });
         var classification = string.IsNullOrWhiteSpace(request.Classification) ? "التشطيبات" : request.Classification.Trim();
+        if (!await db.GrantedAsync(CurrentUserId(), "work-items.manage", request.ProjectId, ct)) return Forbid();
         if (await db.ProjectWorkCategories.AnyAsync(item => item.ProjectId == request.ProjectId && item.Name.ToUpper() == name.ToUpper(), ct))
             return Conflict(new { message = "التصنيف موجود بالفعل." });
         var actor = int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : 0;

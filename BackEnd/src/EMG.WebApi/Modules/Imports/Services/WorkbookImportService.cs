@@ -166,7 +166,7 @@ public sealed partial class WorkbookImportService : IWorkbookImportService
             var willCreateData = !referenceOnly && (
                 sheet.IsSourceData
                 || classification == "دفعات تحت الحساب"
-                || (recognized && classification is ("أعمال الموقع" or "الحفر" or "الخرسانات" or "الحديد" or "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "أعمال أخرى")));
+                || (recognized && classification is ("أعمال الموقع" or "الحفر" or "الخرسانات" or "الحديد" or "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "الجبس" or "الأرضيات" or "أعمال أخرى")));
             return new WorkbookSheetPlan(
                 sheet.Order, sheet.OriginalName, classification, recognized,
                 willCreateData,
@@ -433,6 +433,8 @@ public sealed partial class WorkbookImportService : IWorkbookImportService
                 case "العزل":
                 case "الكهرباء":
                 case "السباكة":
+                case "الجبس":
+                case "الأرضيات":
                 case "أعمال أخرى":
                     var finish = ImportFinishing(sheet, project, classification, supplierCache, payments, historical);
                     finishing += finish.Records;
@@ -900,7 +902,7 @@ public sealed partial class WorkbookImportService : IWorkbookImportService
                 || HasMoney(row, 4) && HasMoney(row, 8)
                 || HasMoney(row, 18) && HasMoney(row, 21)).ToList(),
             "الحديد" => rows.Where(row => HasMoney(row, layout.Column("quantity", 3)) && HasMoney(row, layout.Column("total", 6))).ToList(),
-            "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "أعمال أخرى" => rows.Where(row => (HasText(row, layout.Column("description", 3)) || HasMoney(row, layout.Column("quantity", 9)) || HasMoney(row, layout.Column("total", 10))) && (HasMoney(row, layout.Column("quantity", 9)) || HasMoney(row, layout.Column("total", 10)))).ToList(),
+            "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "الجبس" or "الأرضيات" or "أعمال أخرى" => rows.Where(row => (HasText(row, layout.Column("description", 3)) || HasMoney(row, layout.Column("quantity", 9)) || HasMoney(row, layout.Column("total", 10))) && (HasMoney(row, layout.Column("quantity", 9)) || HasMoney(row, layout.Column("total", 10)))).ToList(),
             "دفعات تحت الحساب" => rows.Where(row => HasMoney(row, 14) || Enumerable.Range(0, 11).Sum(index => Decimal(row, index + 2)) != 0).ToList(),
             _ => []
         };

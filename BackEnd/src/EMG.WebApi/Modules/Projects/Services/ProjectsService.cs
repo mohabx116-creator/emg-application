@@ -18,7 +18,7 @@ public sealed class ProjectsService(IProjectsRepository repository, IFinalAccoun
 
     public Task<ProjectSummary> CreateAsync(CreateProjectRequest request, CancellationToken cancellationToken, int? actorUserId = null) => repository.CreateAsync(request, cancellationToken, actorUserId);
 
-    public Task<ProjectSummary?> UpdateAsync(int id, UpdateProjectRequest request, CancellationToken cancellationToken) => repository.UpdateAsync(id, request, cancellationToken);
+    public Task<ProjectSummary?> UpdateAsync(int id, UpdateProjectRequest request, CancellationToken cancellationToken, int? actorUserId = null) => repository.UpdateAsync(id, request, cancellationToken, actorUserId);
 
     public Task<ProjectSummary?> DecideImportAsync(int id, bool approve, string? notes, int? userId, CancellationToken cancellationToken) => repository.DecideImportAsync(id, approve, notes, userId, cancellationToken);
 

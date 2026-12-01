@@ -29,7 +29,7 @@ public sealed class ProjectsRepository : IProjectsRepository
         return Task.FromResult(project);
     }
 
-    public Task<ProjectSummary?> UpdateAsync(int id, UpdateProjectRequest request, CancellationToken cancellationToken)
+    public Task<ProjectSummary?> UpdateAsync(int id, UpdateProjectRequest request, CancellationToken cancellationToken, int? actorUserId = null)
     {
         var index = Projects.FindIndex(project => project.Id == id);
         if (index < 0) return Task.FromResult<ProjectSummary?>(null);

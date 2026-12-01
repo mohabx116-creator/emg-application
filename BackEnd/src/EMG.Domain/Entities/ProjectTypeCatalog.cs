@@ -5,6 +5,9 @@ public static class ProjectTypeCatalog
     public const string Structural = "Structural";
     public const string Finishing = "Finishing";
 
+    public static string? Normalize(string? value) => new[] { Structural, Finishing }
+        .FirstOrDefault(type => string.Equals(type, value?.Trim(), StringComparison.OrdinalIgnoreCase));
+
     public static bool IsSupported(string? value) =>
         string.Equals(value, Structural, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(value, Finishing, StringComparison.OrdinalIgnoreCase);

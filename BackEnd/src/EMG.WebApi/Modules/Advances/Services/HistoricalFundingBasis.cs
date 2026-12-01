@@ -22,6 +22,6 @@ internal sealed class HistoricalFundingBasis
 
     public bool Disputed(HistoricalFundingLine line) => disputed.Contains((line.BatchId,line.Currency));
     public bool Allocates(HistoricalFundingLine line) => line.Basis == "project_allocation" && !Disputed(line);
-    public bool AdditionalFunding(HistoricalFundingLine line) => line.Basis == "signed_schedule_adjustment"
+    public bool AdditionalFunding(HistoricalFundingLine line) => line.Basis is "signed_schedule_adjustment" or "owner_confirmed_work_funding"
         || Allocates(line) && fundingCells.Contains((line.BatchId,line.Currency,line.Sheet,line.Cell));
 }

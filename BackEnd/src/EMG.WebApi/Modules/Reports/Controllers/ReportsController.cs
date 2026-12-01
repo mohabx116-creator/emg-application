@@ -21,6 +21,26 @@ public sealed class ReportsController(IReportsService reportsService) : Controll
         return report is null ? NotFound() : Ok(report);
     }
 
+    [HttpGet("projects/{projectId:int}/finishing")]
+    [PermissionAuthorize("reports.view")]
+    public Task<IActionResult> Finishing(int projectId, DateOnly? from, DateOnly? to, CancellationToken ct) =>
+        FinishingPeriod(projectId, from, to, false, ct);
+
+    [HttpGet("projects/{projectId:int}/finishing.xlsx")]
+    [PermissionAuthorize("reports.export")]
+    public Task<IActionResult> FinishingWorkbook(int projectId, DateOnly? from, DateOnly? to, CancellationToken ct) =>
+        FinishingPeriod(projectId, from, to, true, ct);
+
+    private async Task<IActionResult> FinishingPeriod(int projectId, DateOnly? from, DateOnly? to, bool export, CancellationToken ct)
+    {
+        if (from > to) return BadRequest(new { message = "بداية الفترة بعد نهايتها." });
+        var project = await reportsService.GetProjectReportAsync(projectId, CurrentUserId(), HasGlobalProjectAccess(), ct);
+        if (project?.ProjectType != EMG.Domain.Entities.ProjectTypeCatalog.Finishing) return NotFound();
+        var report = FinishingReport.Build(project, from, to);
+        return export ? File(report.Workbook(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            $"project-{projectId}-finishing.xlsx") : Ok(report);
+    }
+
     [HttpGet("projects/{projectId:int}/movements.csv")]
     [PermissionAuthorize("reports.export")]
     public async Task<IActionResult> ProjectMovementsCsv(int projectId, CancellationToken cancellationToken)

@@ -56,7 +56,7 @@ public sealed class ProjectsTests
     public async Task CreateProject_ReturnsCreatedProject()
     {
         var controller = new ProjectsController(CreateService());
-        var request = new CreateProjectRequest("مشروع اختبار الوحدة", "PRJ-UNIT-001", "عميل", "مالك", "دافع", "الموقع", "نشط", "م. اختبار", 10);
+        var request = new CreateProjectRequest("مشروع اختبار الوحدة", "PRJ-UNIT-001", "عميل", "مالك", "دافع", "الموقع", "نشط", "م. اختبار", 10, "Structural");
         var result = await controller.CreateProject(request, CancellationToken.None);
         var created = Assert.IsType<CreatedAtActionResult>(result.Result);
         var project = Assert.IsType<ProjectSummary>(created.Value);
