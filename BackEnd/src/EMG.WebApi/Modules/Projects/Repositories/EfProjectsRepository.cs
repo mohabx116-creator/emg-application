@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using EMG.Api.Modules.Imports.Services;
 using EMG.Api.Modules.Projects.Dtos;
 using EMG.Domain.Entities;
+using EMG.Domain.Security;
 using EMG.Infrastructure.Db;
 using Microsoft.EntityFrameworkCore;
 
@@ -19,13 +20,14 @@ public sealed class EfProjectsRepository(EmgDbContext db) : IProjectsRepository
                 assignment.ProjectId == project.Id && assignment.UserId == userId && assignment.IsActive));
         }
 
-        return await query.OrderBy(project => project.Name).Select(project => new ProjectSummary(
+        var projects = await query.OrderBy(project => project.Name).Select(project => new ProjectSummary(
             project.Id, project.Name, project.Code, project.ClientName ?? string.Empty, project.Location ?? string.Empty,
             project.Status, project.EngineerName ?? string.Empty,
             db.SiteMovements.Count(movement => movement.ProjectId == project.Id && movement.Status == "للمراجعة"),
             (db.SiteMovements.Where(movement => movement.ProjectId == project.Id && movement.MovementType == "مصروفات" && (movement.Status == "معتمد" || movement.Status == "مرحّل")).Sum(movement => (decimal?)movement.TotalAmount) ?? 0m)
                 + (db.SupplierPayments.Where(payment => payment.ProjectId == project.Id && (payment.Status == "معتمد" || payment.Status == "مرحّل")).Sum(payment => (decimal?)payment.Amount) ?? 0m),
             db.AdvancePayments.Where(advance => advance.ProjectId == project.Id && advance.Currency == "EGP" && (advance.Status == "معتمد" || advance.Status == "مرحّل")).Sum(advance => (decimal?)advance.Amount) ?? 0m)).ToListAsync(cancellationToken);
+        return await AttachSectionsAsync(projects, cancellationToken);
     }
 
     public async Task<ProjectSummary?> GetProjectAsync(int id, int? userId, bool isAdmin, CancellationToken cancellationToken)
@@ -45,21 +47,81 @@ public sealed class EfProjectsRepository(EmgDbContext db) : IProjectsRepository
             (db.SiteMovements.Where(movement => movement.ProjectId == item.Id && movement.MovementType == "مصروفات" && (movement.Status == "معتمد" || movement.Status == "مرحّل")).Sum(movement => (decimal?)movement.TotalAmount) ?? 0m)
                 + (db.SupplierPayments.Where(payment => payment.ProjectId == item.Id && (payment.Status == "معتمد" || payment.Status == "مرحّل")).Sum(payment => (decimal?)payment.Amount) ?? 0m),
             db.AdvancePayments.Where(advance => advance.ProjectId == item.Id && advance.Currency == "EGP" && (advance.Status == "معتمد" || advance.Status == "مرحّل")).Sum(advance => (decimal?)advance.Amount) ?? 0m)).FirstOrDefaultAsync(cancellationToken);
-        return project;
+        return project is null ? null : (await AttachSectionsAsync([project], cancellationToken)).Single();
     }
 
-    public async Task<ProjectSummary> CreateAsync(CreateProjectRequest request, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<ProjectSummary>> AttachSectionsAsync(IReadOnlyList<ProjectSummary> projects, CancellationToken cancellationToken)
     {
+        if (projects.Count == 0) return projects;
+        var ids = projects.Select(project => project.Id).ToArray();
+        var categories = await db.ProjectWorkCategories.AsNoTracking().Where(item => ids.Contains(item.ProjectId!.Value))
+            .OrderBy(item => item.Id).Select(item => new { item.ProjectId, item.Name }).ToListAsync(cancellationToken);
+        return projects.Select(project => project with
+        {
+            ProjectType = project.ProjectType,
+            ExecutionSections = categories.Where(item => item.ProjectId == project.Id).Select(item => item.Name).ToArray() is { Length: > 0 } found
+                ? found
+                : ProjectTypeCatalog.DefaultSections(project.ProjectType)
+        }).ToArray();
+    }
+
+    public async Task<ProjectSummary> CreateAsync(CreateProjectRequest request, CancellationToken cancellationToken, int? actorUserId = null)
+    {
+        var projectType = string.IsNullOrWhiteSpace(request.ProjectType) ? null : request.ProjectType.Trim();
+        if (projectType is not null && !ProjectTypeCatalog.IsSupported(projectType))
+            throw new ArgumentException("نوع المشروع غير مدعوم.", nameof(request));
+
+        var code = string.IsNullOrWhiteSpace(request.Code)
+            ? await GenerateProjectCodeAsync(cancellationToken)
+            : request.Code.Trim();
+        if (await db.Projects.AnyAsync(item => item.Code == code, cancellationToken))
+            throw new InvalidOperationException("كود المشروع مستخدم بالفعل.");
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var entity = new Project
         {
-            Name = request.Name.Trim(), Code = request.Code.Trim(), ClientName = request.ClientName?.Trim(),
+            Name = request.Name.Trim(), Code = code, ClientName = request.ClientName?.Trim(),
             OwnerName = request.OwnerName?.Trim(), PayerName = request.PayerName?.Trim(), Location = request.Location?.Trim(),
             Status = string.IsNullOrWhiteSpace(request.Status) ? "نشط" : request.Status.Trim(),
-            EngineerName = request.EngineerName?.Trim(), OfficeSharePercentage = request.OfficeSharePercentage
+            EngineerName = request.EngineerName?.Trim(), OfficeSharePercentage = request.OfficeSharePercentage,
+            ProjectType = projectType
         };
         db.Projects.Add(entity);
         await db.SaveChangesAsync(cancellationToken);
+
+        var sections = (request.EnabledSections is { Count: > 0 } ? request.EnabledSections : ProjectTypeCatalog.DefaultSections(projectType))
+            .Select(item => item.Trim()).Where(item => item.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (sections.Count > 0)
+        {
+            db.ProjectWorkCategories.AddRange(sections.Select(section => new ProjectWorkCategory
+            {
+                ProjectId = entity.Id, Name = section, Classification = ProjectTypeCatalog.Classification(section), CreatedByUserId = 0
+            }));
+        }
+
+        if (request.EngineerId is int engineerId)
+        {
+            if (actorUserId is null || !await db.UserRoles.AnyAsync(link => link.UserId == actorUserId && link.User.IsActive &&
+                (link.Role.Name == "admin" || link.Role.RolePermissions.Any(permission => permission.Permission.Code == "users.assign-project")), cancellationToken))
+                throw new UnauthorizedAccessException("لا تملك صلاحية تعيين المهندس للمشروع.");
+            var engineer = await db.Users.FirstOrDefaultAsync(user => user.Id == engineerId && user.IsActive, cancellationToken)
+                ?? throw new InvalidOperationException("المهندس غير موجود أو غير نشط.");
+            entity.EngineerName = engineer.DisplayName;
+            db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = engineerId, ProjectId = entity.Id, IsActive = true });
+        }
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return ToSummary(entity);
+    }
+
+    private async Task<string> GenerateProjectCodeAsync(CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var candidate = $"PRJ-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(1000, 9999)}";
+            if (!await db.Projects.AnyAsync(item => item.Code == candidate, cancellationToken)) return candidate;
+        }
+        throw new InvalidOperationException("تعذر توليد كود مشروع فريد.");
     }
 
     public async Task<ProjectSummary?> UpdateAsync(int id, UpdateProjectRequest request, CancellationToken cancellationToken)
@@ -70,6 +132,8 @@ public sealed class EfProjectsRepository(EmgDbContext db) : IProjectsRepository
         entity.OwnerName = request.OwnerName?.Trim(); entity.PayerName = request.PayerName?.Trim(); entity.Location = request.Location?.Trim();
         entity.Status = string.IsNullOrWhiteSpace(request.Status) ? "نشط" : request.Status.Trim();
         entity.EngineerName = request.EngineerName?.Trim(); entity.OfficeSharePercentage = request.OfficeSharePercentage;
+        if (request.ProjectType is not null)
+            entity.ProjectType = string.IsNullOrWhiteSpace(request.ProjectType) ? null : request.ProjectType.Trim();
         await db.SaveChangesAsync(cancellationToken);
         return ToSummary(entity);
     }
@@ -123,9 +187,17 @@ public sealed class EfProjectsRepository(EmgDbContext db) : IProjectsRepository
 
     private static Expression<Func<Project, ProjectSummary>> ToSummary() => project => new ProjectSummary(
         project.Id, project.Name, project.Code, project.ClientName ?? string.Empty, project.Location ?? string.Empty,
-        project.Status, project.EngineerName ?? string.Empty, 0, 0, 0);
+        project.Status, project.EngineerName ?? string.Empty, 0, 0, 0)
+    {
+        ProjectType = project.ProjectType,
+        ExecutionSections = project.ProjectType == null ? Array.Empty<string>() : ProjectTypeCatalog.DefaultSections(project.ProjectType)
+    };
 
     private static ProjectSummary ToSummary(Project project) => new(
         project.Id, project.Name, project.Code, project.ClientName ?? string.Empty, project.Location ?? string.Empty,
-        project.Status, project.EngineerName ?? string.Empty, 0, 0, 0);
+        project.Status, project.EngineerName ?? string.Empty, 0, 0, 0)
+    {
+        ProjectType = project.ProjectType,
+        ExecutionSections = project.ProjectType == null ? Array.Empty<string>() : ProjectTypeCatalog.DefaultSections(project.ProjectType)
+    };
 }

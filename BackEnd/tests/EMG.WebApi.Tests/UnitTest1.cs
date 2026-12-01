@@ -83,14 +83,16 @@ public sealed class ProjectsTests
     [Fact]
     public async Task WorkbookPreview_ClassifiesKnownAndUnknownSheetsWithoutPersisting()
     {
-        await using var stream = CreateWorkbook("اعمال الحفر", "Sheet1", "اعمال توريد الحديد اولاد شرف");
+        await using var stream = CreateWorkbook("اعمال الحفر", "اعمال الجبس", "اعمال ارضيات", "Sheet1", "اعمال توريد الحديد اولاد شرف");
         var file = new FormFile(stream, 0, stream.Length, "file", "sample.xlsx");
         var preview = await new WorkbookImportService().PreviewAsync(file, CancellationToken.None);
 
         Assert.True(preview.IsValid);
         Assert.True(preview.RequiresReview);
         Assert.Equal("الحفر", preview.Sheets[0].Classification);
-        Assert.Equal("صفحة غير معنونة", preview.Sheets[1].Classification);
+        Assert.Equal("الجبس", preview.Sheets[1].Classification);
+        Assert.Equal("الأرضيات", preview.Sheets[2].Classification);
+        Assert.Equal("صفحة غير معنونة", preview.Sheets[3].Classification);
         Assert.Contains(preview.Warnings, warning => warning.Contains("Sheet1", StringComparison.Ordinal));
     }
 

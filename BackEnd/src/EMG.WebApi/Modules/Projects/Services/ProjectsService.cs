@@ -16,7 +16,7 @@ public sealed class ProjectsService(IProjectsRepository repository, IFinalAccoun
         return await AddFinancialSummaryAsync(project, userId, isAdmin, cancellationToken);
     }
 
-    public Task<ProjectSummary> CreateAsync(CreateProjectRequest request, CancellationToken cancellationToken) => repository.CreateAsync(request, cancellationToken);
+    public Task<ProjectSummary> CreateAsync(CreateProjectRequest request, CancellationToken cancellationToken, int? actorUserId = null) => repository.CreateAsync(request, cancellationToken, actorUserId);
 
     public Task<ProjectSummary?> UpdateAsync(int id, UpdateProjectRequest request, CancellationToken cancellationToken) => repository.UpdateAsync(id, request, cancellationToken);
 

@@ -42,13 +42,28 @@ public sealed class ProjectsController(IProjectsService projectsService) : Contr
     [PermissionAuthorize("projects.create")]
     public async Task<ActionResult<ProjectSummary>> CreateProject([FromBody] CreateProjectRequest request, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Code))
-            return BadRequest(new { message = "اسم المشروع وكود المشروع مطلوبان." });
+        if (string.IsNullOrWhiteSpace(request.Name))
+            return BadRequest(new { message = "اسم المشروع مطلوب." });
+        if (!string.IsNullOrWhiteSpace(request.ProjectType) && !EMG.Domain.Entities.ProjectTypeCatalog.IsSupported(request.ProjectType))
+            return BadRequest(new { message = "نوع المشروع غير مدعوم." });
+        if (request.EnabledSections is not null && request.EnabledSections.Any(string.IsNullOrWhiteSpace))
+            return BadRequest(new { message = "لا يمكن أن يحتوي القسم على اسم فارغ." });
         if (request.OfficeSharePercentage is < 0 or > 100)
             return BadRequest(new { message = "نسبة المكتب يجب أن تكون بين 0 و100." });
 
-        var project = await projectsService.CreateAsync(request, cancellationToken);
-        return CreatedAtAction(nameof(GetProject), new { id = project.Id }, project);
+        try
+        {
+            var project = await projectsService.CreateAsync(request, cancellationToken, CurrentUserId());
+            return CreatedAtAction(nameof(GetProject), new { id = project.Id }, project);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return Forbid(exception.Message);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
     }
 
     [HttpPut("{id:int}")]
@@ -59,6 +74,8 @@ public sealed class ProjectsController(IProjectsService projectsService) : Contr
             return BadRequest(new { message = "اسم المشروع وكود المشروع مطلوبان." });
         if (request.OfficeSharePercentage is < 0 or > 100)
             return BadRequest(new { message = "نسبة المكتب يجب أن تكون بين 0 و100." });
+        if (!string.IsNullOrWhiteSpace(request.ProjectType) && !EMG.Domain.Entities.ProjectTypeCatalog.IsSupported(request.ProjectType))
+            return BadRequest(new { message = "نوع المشروع غير مدعوم." });
 
         var project = await projectsService.UpdateAsync(id, request, cancellationToken);
         return project is null ? NotFound() : Ok(project);

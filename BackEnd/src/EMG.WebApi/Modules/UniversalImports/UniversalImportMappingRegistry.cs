@@ -10,7 +10,7 @@ public sealed class UniversalImportMappingRegistry
         new("F02_EXCAVATION", Version, "Excavation", ["excavat", "حف", "ردم"], true),
         new("F03_CONCRETE", Version, "Concrete", ["concrete", "خرسان", "صب"], true),
         new("F04_STEEL_SUPPLY", Version, "Steel supply", ["steel", "حديد", "توريد"], true),
-        new("F05_FINISHING", Version, "Finishing", ["finish", "تشطيب", "محار", "مبان", "عزل"], true),
+        new("F05_FINISHING", Version, "Finishing", ["finish", "تشطيب", "محار", "مبان", "عزل", "جبس", "سباك", "كهرب", "ارضيات", "أرضيات"], true),
         new("F06_ADVANCE_PARALLEL", Version, "Advances and parallel ledgers", ["advance", "دفعات", "تحت الحساب", "دفع"], false),
         new("F07_FINAL_ACCOUNT", Version, "Final account", ["final", "نهائي", "مستخلص", "حساب"], false),
         new("F08_REFERENCE", Version, "Reference or supporting sheet", ["reference", "مرفق", "تقرير", "ملخص"], false)
@@ -33,7 +33,7 @@ public sealed class UniversalImportMappingRegistry
             return Definitions.Single(item => item.FamilyKey == "F03_CONCRETE");
         if (normalized.Contains("حفر", StringComparison.Ordinal) || normalized.Contains("excavat", StringComparison.Ordinal))
             return Definitions.Single(item => item.FamilyKey == "F02_EXCAVATION");
-        if (normalized.Contains("محار", StringComparison.Ordinal) || normalized.Contains("مبان", StringComparison.Ordinal) || normalized.Contains("تشطيب", StringComparison.Ordinal) || normalized.Contains("عزل", StringComparison.Ordinal) || normalized.Contains("finish", StringComparison.Ordinal))
+        if (normalized.Contains("محار", StringComparison.Ordinal) || normalized.Contains("مبان", StringComparison.Ordinal) || normalized.Contains("تشطيب", StringComparison.Ordinal) || normalized.Contains("عزل", StringComparison.Ordinal) || normalized.Contains("جبس", StringComparison.Ordinal) || normalized.Contains("سباك", StringComparison.Ordinal) || normalized.Contains("كهرب", StringComparison.Ordinal) || normalized.Contains("ارضيات", StringComparison.Ordinal) || normalized.Contains("أرضيات", StringComparison.Ordinal) || normalized.Contains("finish", StringComparison.Ordinal))
             return Definitions.Single(item => item.FamilyKey == "F05_FINISHING");
         if (normalized.Contains("موقع", StringComparison.Ordinal) || normalized.Contains("مصروف", StringComparison.Ordinal) || normalized.Contains("expense", StringComparison.Ordinal) || normalized.Contains("site", StringComparison.Ordinal))
             return Definitions.Single(item => item.FamilyKey == "F01_SITE_EXPENSE");

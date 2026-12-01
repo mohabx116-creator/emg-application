@@ -18,11 +18,11 @@ public sealed class ProjectsRepository : IProjectsRepository
     public Task<ProjectSummary?> GetProjectAsync(int id, int? userId, bool isAdmin, CancellationToken cancellationToken) =>
         Task.FromResult(Projects.FirstOrDefault(project => project.Id == id));
 
-    public Task<ProjectSummary> CreateAsync(CreateProjectRequest request, CancellationToken cancellationToken)
+    public Task<ProjectSummary> CreateAsync(CreateProjectRequest request, CancellationToken cancellationToken, int? actorUserId = null)
     {
         var project = new ProjectSummary(
             Projects.Count == 0 ? 1 : Projects.Max(project => project.Id) + 1,
-            request.Name.Trim(), request.Code.Trim(), request.ClientName?.Trim() ?? string.Empty,
+            request.Name.Trim(), string.IsNullOrWhiteSpace(request.Code) ? $"PRJ-LOCAL-{Guid.NewGuid():N}" : request.Code.Trim(), request.ClientName?.Trim() ?? string.Empty,
             request.Location?.Trim() ?? string.Empty, string.IsNullOrWhiteSpace(request.Status) ? "نشط" : request.Status.Trim(),
             request.EngineerName?.Trim() ?? string.Empty, 0, 0, 0);
         Projects.Add(project);

@@ -43,6 +43,11 @@ public sealed partial class WorkbookImportService : IWorkbookImportService
         ["اعمال المحاره"] = "المحارة",
         ["المحاره"] = "المحارة",
         ["حساب المحاره"] = "المحارة",
+        ["اعمال الجبس"] = "الجبس",
+        ["حساب الجبس"] = "الجبس",
+        ["اعمال ارضيات"] = "الأرضيات",
+        ["اعمال الأرضيات"] = "الأرضيات",
+        ["حساب ارضيات"] = "الأرضيات",
         ["اعمال العزل"] = "العزل",
         ["اعمال الكهرباء"] = "الكهرباء",
         ["اعمال السباكه"] = "السباكة",
@@ -798,6 +803,8 @@ public sealed partial class WorkbookImportService : IWorkbookImportService
         if (normalizedHeader.Contains("العزل")) return "العزل";
         if (normalizedHeader.Contains("الكهرباء")) return "الكهرباء";
         if (normalizedHeader.Contains("السباكه") || normalizedHeader.Contains("السباكة")) return "السباكة";
+        if (normalizedHeader.Contains("الجبس")) return "الجبس";
+        if (normalizedHeader.Contains("الارضيات") || normalizedHeader.Contains("الأرضيات")) return "الأرضيات";
         if (normalizedHeader.Contains("المكتب")) return "المكتب";
         var value = originalHeader.Trim();
         value = value.Replace("دفعات تحت حساب", string.Empty, StringComparison.OrdinalIgnoreCase)
@@ -815,6 +822,7 @@ public sealed partial class WorkbookImportService : IWorkbookImportService
                normalized.Contains("حسابالحديد") || normalized.Contains("حسابالمباني") ||
                normalized.Contains("حسابالمحاره") || normalized.Contains("حسابالعزل") ||
                normalized.Contains("حسابالكهرباء") || normalized.Contains("حسابالسباكه") ||
+               normalized.Contains("حسابالجبس") || normalized.Contains("حسابالارضيات") ||
                normalized.Contains("حسابالمكتب");
     }
 
@@ -834,7 +842,7 @@ public sealed partial class WorkbookImportService : IWorkbookImportService
         // The source final-account template combines concrete and finishing
         // work under this exact bucket.  The detailed source section remains
         // available through SupplyType/WorkType.
-        "الخرسانات" or "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "أعمال أخرى" => "باقي المصنعيات",
+        "الخرسانات" or "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "الجبس" or "الأرضيات" or "أعمال أخرى" => "باقي المصنعيات",
         _ => section
     };
 
@@ -902,7 +910,7 @@ public sealed partial class WorkbookImportService : IWorkbookImportService
             "الحفر" => rows.Any(row => HasMoney(row, layout.Column("total", 10))),
             "الخرسانات" => rows.Any(row => HasMoney(row, 22) || HasMoney(row, 21) || HasMoney(row, 18) || HasMoney(row, 9) || HasMoney(row, 8) || HasMoney(row, 5)),
             "الحديد" => rows.Any(row => HasMoney(row, layout.Column("quantity", 3)) || HasMoney(row, layout.Column("total", 6))),
-            "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "أعمال أخرى" => rows.Any(row => HasText(row, layout.Column("description", 3)) || HasMoney(row, layout.Column("quantity", 9)) || HasMoney(row, layout.Column("total", 10)) || HasMoney(row, layout.Column("paid", 11))),
+            "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "الجبس" or "الأرضيات" or "أعمال أخرى" => rows.Any(row => HasText(row, layout.Column("description", 3)) || HasMoney(row, layout.Column("quantity", 9)) || HasMoney(row, layout.Column("total", 10)) || HasMoney(row, layout.Column("paid", 11))),
             "دفعات تحت الحساب" => rows.Any(row => HasMoney(row, 14) || Enumerable.Range(0, 11).Sum(index => Decimal(row, index + 2)) != 0),
             _ => false
         };
@@ -917,7 +925,7 @@ public sealed partial class WorkbookImportService : IWorkbookImportService
         if (rows.Count > candidateCount && (candidateCount > 0 || relevantData)) diagnostics.Add($"تم استبعاد {rows.Count - candidateCount} صفًا/بلوكًا؛ غالبًا صفوف قالب أو صفوف بلا إجمالي.");
         if (classification == "الخرسانات" && !isSplitConcreteLayout && rows.Any(row => HasMoney(row, 5) && !HasMoney(row, 9) || HasMoney(row, 18) && !HasMoney(row, 22)))
             diagnostics.Add("توجد خرسانات بكمية/بيان فعلي وإجمالي ناقص؛ سيتم حفظها تحت المراجعة دون تأثير مالي.");
-        if (classification is "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "أعمال أخرى" && rows.Any(row => HasMoney(row, 9) && !HasMoney(row, 10)))
+        if (classification is "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "الجبس" or "الأرضيات" or "أعمال أخرى" && rows.Any(row => HasMoney(row, 9) && !HasMoney(row, 10)))
             diagnostics.Add("توجد حركة بكمية فعلية وإجمالي ناقص؛ سيتم حفظها تحت المراجعة دون تأثير مالي.");
         return new SheetAnalysis(rows.Count, candidateCount, profile, confidence, diagnostics);
     }
@@ -947,7 +955,7 @@ public sealed partial class WorkbookImportService : IWorkbookImportService
         "الخرسانات" => Decimal(row, 5) != 0 || Decimal(row, 9) != 0 || Decimal(row, 18) != 0 || Decimal(row, 22) != 0 ||
                         (Decimal(row, 4) != 0 && Decimal(row, 8) != 0) || (Decimal(row, 13) != 0 && Decimal(row, 15) != 0),
         "الحديد" => !IsSteelSummaryRow(row) && (Decimal(row, 3) != 0 || Decimal(row, 6) != 0),
-        "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "أعمال أخرى" => hasNumericData,
+        "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "الجبس" or "الأرضيات" or "أعمال أخرى" => hasNumericData,
         "دفعات تحت الحساب" => Decimal(row, 14) != 0 || Enumerable.Range(2, 11).Sum(column => Decimal(row, column)) != 0,
         _ => row.CellsUsed().Any(cell => !string.IsNullOrWhiteSpace(SafeCellText(cell)))
         };
@@ -975,7 +983,7 @@ public sealed partial class WorkbookImportService : IWorkbookImportService
             "أعمال الموقع" => 9,
             "الحفر" or "الخرسانات" => 8,
             "الحديد" => 6,
-            "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "أعمال أخرى" => 9,
+            "المباني" or "المحارة" or "العزل" or "الكهرباء" or "السباكة" or "الجبس" or "الأرضيات" or "أعمال أخرى" => 9,
             _ => 0
         };
         var used = sheet.RangeUsed();

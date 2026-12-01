@@ -9,4 +9,5 @@ public sealed record UpdateProjectRequest(
     string? Location,
     string? Status,
     string? EngineerName,
-    decimal OfficeSharePercentage);
+    decimal OfficeSharePercentage,
+    string? ProjectType = null);

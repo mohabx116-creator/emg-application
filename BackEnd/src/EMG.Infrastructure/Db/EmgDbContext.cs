@@ -68,6 +68,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(project => project.Status).HasMaxLength(80).IsRequired();
             entity.Property(project => project.EngineerName).HasMaxLength(250);
             entity.Property(project => project.OfficeSharePercentage).HasPrecision(5, 2);
+            entity.Property(project => project.ProjectType).HasMaxLength(40);
         });
 
         modelBuilder.Entity<AppUser>(entity =>

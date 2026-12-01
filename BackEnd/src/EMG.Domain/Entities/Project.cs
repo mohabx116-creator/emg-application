@@ -12,6 +12,8 @@ public sealed class Project
     public string Status { get; set; } = "نشط";
     public string? EngineerName { get; set; }
     public decimal OfficeSharePercentage { get; set; }
+    // Null is intentional for legacy projects whose type has not been verified.
+    public string? ProjectType { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
     public ICollection<SupplierPayment> SupplierPayments { get; set; } = [];
 }
