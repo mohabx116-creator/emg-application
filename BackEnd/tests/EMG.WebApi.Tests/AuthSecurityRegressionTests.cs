@@ -87,6 +87,54 @@ public sealed class AuthSecurityRegressionTests
     }
 
     [Fact]
+    public async Task RolePermissionUpdatesUseDifferentialPersistenceAndAllowEmptyOrdinaryRoles()
+    {
+        await using var db = CreateSqliteDb();
+        var actor = new AppUser { UserName = "admin-actor", Email = "admin-actor@example.test", IsActive = true };
+        var adminRole = new Role { Name = "admin", DisplayName = "Admin" };
+        var targetRole = new Role { Name = "target", DisplayName = "Target" };
+        var view = new Permission { Code = "qa.view", DisplayName = "View" };
+        var update = new Permission { Code = "qa.update", DisplayName = "Update" };
+        db.AddRange(actor, adminRole, targetRole, view, update);
+        await db.SaveChangesAsync();
+        db.UserRoles.Add(new UserRole { UserId = actor.Id, RoleId = adminRole.Id });
+        db.RolePermissions.AddRange(
+            new RolePermission { RoleId = targetRole.Id, PermissionId = view.Id, Scope = "all", AmountLimit = 10m },
+            new RolePermission { RoleId = adminRole.Id, PermissionId = view.Id, Scope = "all" });
+        await db.SaveChangesAsync();
+
+        var controller = new RolesController(db)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([
+                        new Claim(ClaimTypes.NameIdentifier, actor.Id.ToString()),
+                        new Claim(ClaimTypes.Role, "admin")], "test"))
+                }
+            }
+        };
+
+        var request = new UpdateRolePermissionsRequest(
+            [view.Id, update.Id],
+            [new RolePermissionGrantRequest(view.Id, "assigned", 25m), new RolePermissionGrantRequest(update.Id, "own")]);
+        Assert.IsType<NoContentResult>(await controller.Update(targetRole.Id, request, default));
+        Assert.IsType<NoContentResult>(await controller.Update(targetRole.Id, request, default));
+        var grants = await db.RolePermissions.Where(grant => grant.RoleId == targetRole.Id).OrderBy(grant => grant.PermissionId).ToListAsync();
+        Assert.Equal(2, grants.Count);
+        Assert.Equal(("assigned", 25m), (grants[0].Scope, grants[0].AmountLimit));
+        Assert.Equal("own", grants[1].Scope);
+        Assert.Null(grants[1].AmountLimit);
+
+        Assert.IsType<NoContentResult>(await controller.Update(targetRole.Id, new UpdateRolePermissionsRequest([], []), default));
+        Assert.Empty(await db.RolePermissions.Where(grant => grant.RoleId == targetRole.Id).ToListAsync());
+        Assert.Equal(3, await db.SecurityAuditLogs.CountAsync(log => log.Action == "permissions.updated"));
+        Assert.IsType<BadRequestObjectResult>(await controller.Update(adminRole.Id, new UpdateRolePermissionsRequest([], []), default));
+        Assert.Single(await db.RolePermissions.Where(grant => grant.RoleId == adminRole.Id).ToListAsync());
+    }
+
+    [Fact]
     public async Task ReactivationDoesNotRestoreARevokedSession()
     {
         await using var db = CreateSqliteDb();

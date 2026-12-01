@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using EMG.Api.Modules.Security.Authorization;
 using System.Security.Claims;
+using System.Data;
 using System.Text.Json;
 
 namespace EMG.Api.Modules.Security.Controllers;
@@ -37,11 +38,31 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
         // roles.update. Only a true administrator may change it.
         if (role.Name.Equals("admin", StringComparison.OrdinalIgnoreCase) && !User.IsInRole("admin"))
             return Forbid();
-        var requestedGrants = request.Grants is { Count: > 0 }
-            ? request.Grants
-            : request.PermissionIds.Select(permissionId => new RolePermissionGrantRequest(permissionId));
+
+        var requestedGrants = (request.Grants ?? request.PermissionIds
+                .Select(permissionId => new RolePermissionGrantRequest(permissionId)))
+            .Select(grant => new RolePermissionGrantRequest(
+                grant.PermissionId,
+                NormalizeScope(grant.Scope),
+                grant.AmountLimit))
+            .ToArray();
         if (requestedGrants.Any(grant => grant.AmountLimit < 0))
             return BadRequest(new { message = "حد الصلاحية يجب أن يكون صفراً أو أكبر." });
+        if (requestedGrants.GroupBy(grant => grant.PermissionId).Any(group => group.Count() > 1))
+            return BadRequest(new { message = "لا يجوز تكرار الصلاحية نفسها بأكثر من نطاق أو حد مالي." });
+
+        var validPermissions = await db.Permissions
+            .Where(item => requestedGrants.Select(grant => grant.PermissionId).Contains(item.Id))
+            .Select(item => item.Id)
+            .ToListAsync(cancellationToken);
+        if (validPermissions.Count != requestedGrants.Length)
+            return BadRequest(new { message = "تتضمن القائمة صلاحية غير معروفة." });
+
+        var requestedPermissionIds = requestedGrants.Select(grant => grant.PermissionId).ToHashSet();
+        if (role.Name.Equals("admin", StringComparison.OrdinalIgnoreCase) &&
+            (requestedPermissionIds.Count == 0 || role.RolePermissions.Any(grant => !requestedPermissionIds.Contains(grant.PermissionId))))
+            return BadRequest(new { message = "لا يمكن إضعاف صلاحيات مسؤول النظام أو إفراغها." });
+
         if (!User.IsInRole("admin"))
         {
             if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var managerId)) return Forbid();
@@ -52,19 +73,33 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
                 grant.PermissionId == requested.PermissionId && grant.Scope == NormalizeScope(requested.Scope) &&
                 (grant.AmountLimit == null || requested.AmountLimit <= grant.AmountLimit)))) return Forbid();
         }
-        var validPermissions = await db.Permissions.Where(item => requestedGrants.Select(grant => grant.PermissionId).Contains(item.Id)).ToListAsync(cancellationToken);
-        db.RolePermissions.RemoveRange(role.RolePermissions);
-        db.RolePermissions.AddRange(requestedGrants
-            .Where(grant => validPermissions.Any(permission => permission.Id == grant.PermissionId))
-            .GroupBy(grant => grant.PermissionId)
-            .Select(group => group.First())
-            .Select(grant => new RolePermission
+
+        var existing = role.RolePermissions.ToDictionary(grant => grant.PermissionId);
+        var desired = requestedGrants.ToDictionary(grant => grant.PermissionId);
+        var revoked = existing.Keys.Except(desired.Keys).ToArray();
+        var added = desired.Keys.Except(existing.Keys).ToArray();
+        var changed = desired.Keys.Intersect(existing.Keys)
+            .Where(permissionId => existing[permissionId].Scope != desired[permissionId].Scope ||
+                existing[permissionId].AmountLimit != desired[permissionId].AmountLimit)
+            .ToArray();
+
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        foreach (var permissionId in revoked) db.RolePermissions.Remove(existing[permissionId]);
+        foreach (var permissionId in changed)
+        {
+            existing[permissionId].Scope = desired[permissionId].Scope!;
+            existing[permissionId].AmountLimit = desired[permissionId].AmountLimit;
+        }
+        foreach (var permissionId in added)
+        {
+            db.RolePermissions.Add(new RolePermission
             {
                 RoleId = roleId,
-                PermissionId = grant.PermissionId,
-                Scope = NormalizeScope(grant.Scope),
-                AmountLimit = grant.AmountLimit is >= 0 ? grant.AmountLimit : null
-            }));
+                PermissionId = permissionId,
+                Scope = desired[permissionId].Scope!,
+                AmountLimit = desired[permissionId].AmountLimit
+            });
+        }
         var currentUserId = int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedUserId) ? parsedUserId : (int?)null;
         db.SecurityAuditLogs.Add(new SecurityAuditLog
         {
@@ -72,9 +107,18 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
             Action = "permissions.updated",
             EntityType = "role",
             EntityId = roleId,
-            Details = JsonSerializer.Serialize(requestedGrants.Select(grant => new { grant.PermissionId, Scope = NormalizeScope(grant.Scope), grant.AmountLimit }))
+            Details = JsonSerializer.Serialize(new { Added = added, Revoked = revoked, Changed = changed })
         });
-        await db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return Conflict(new { code = "ROLE_PERMISSIONS_CONFLICT", message = "تعذر حفظ الصلاحيات بسبب تعارض متزامن. أعد تحميل الدور وحاول مرة أخرى." });
+        }
         return NoContent();
     }
 
