@@ -307,6 +307,9 @@ export default function NewTransactionModalForm({
     if (value !== 'مقاول') {
       updateHeader('contractorId', '');
       setInlineContractorOpen(false);
+    } else {
+      updateHeader('paymentMode', 'credit');
+      updateHeader('partialPaidAmount', '');
     }
   };
 
@@ -350,11 +353,6 @@ export default function NewTransactionModalForm({
               flexShrink: 0
             }}
           >
-            {header.counterpartyType === 'مقاول' && (
-              <Alert severity="info" sx={{ mb: 1.5 }}>
-                أعمال المقاول تُسجل كآجل من هذه الشاشة. بعد اعتماد كشف المقاول، تُسجل دفعات المكتب أو المالك من «كشوف وحسابات المقاولين»؛ النقدي والجزئي لا يُرسل كـتسوية عامة ولا يُحذف بصمت.
-              </Alert>
-            )}
             <IconReceipt size={20} />
           </Box>
           <Box sx={{ minWidth: 0 }}>
@@ -1039,11 +1037,13 @@ export default function NewTransactionModalForm({
                       ] as const
                     ).map((opt) => {
                       const active = header.paymentMode === opt.value;
+                      const disabledForContractor = header.counterpartyType === 'مقاول' && opt.value !== 'credit';
                       return (
                         <Button
                           key={opt.value}
                           type="button"
                           size="small"
+                          disabled={disabledForContractor}
                           onClick={() => updateHeader('paymentMode', opt.value)}
                           sx={{
                             borderRadius: 99,
@@ -1062,6 +1062,48 @@ export default function NewTransactionModalForm({
                     })}
                   </Box>
                 </Box>
+
+                {header.counterpartyType === 'مقاول' && (
+                  <Alert severity="info" sx={{ py: 0.5, fontSize: '0.78rem' }}>
+                    أعمال المقاول تُسجل كآجل هنا، ثم تُسدَّد مباشرة أو عبر كشوف المقاول من «كشوف وحسابات المقاولين».
+                  </Alert>
+                )}
+
+                {header.paymentMode !== 'credit' && header.movementType !== 'وارد' && (
+                  <TextField
+                    select
+                    fullWidth
+                    size="small"
+                    label="مصدر الدفع"
+                    value={header.paymentSource || 'مكتب'}
+                    onChange={(e) => updateHeader('paymentSource', e.target.value as InvoiceHeaderForm['paymentSource'])}
+                    sx={pillInputSx}
+                  >
+                    <MenuItem value="مكتب">مكتب (عهدة المكتب)</MenuItem>
+                    <MenuItem value="مهندس">مهندس (عهدة مهندس الموقع)</MenuItem>
+                    <MenuItem value="مالك مباشر">مالك مباشر (دفع مباشر من المالك)</MenuItem>
+                  </TextField>
+                )}
+
+                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    color={header.movementType === 'وارد' ? 'success' : 'primary'}
+                    label={header.movementType === 'وارد' ? 'الاتجاه: وارد / تمويل' : 'الاتجاه: مصروفات / صادر'}
+                    sx={{ fontWeight: 700 }}
+                  />
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={
+                      header.paymentMode === 'credit'
+                        ? 'السداد: آجل'
+                        : `مصدر الدفع: ${header.paymentSource || 'مكتب'}`
+                    }
+                    sx={{ fontWeight: 700 }}
+                  />
+                </Stack>
 
                 {header.paymentMode === 'partial' && (
                   <TextField

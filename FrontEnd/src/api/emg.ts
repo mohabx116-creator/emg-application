@@ -170,11 +170,42 @@ export type EmgHistoricalProjectReport = {
   entries: Array<{ id: number; batchId: number; sourceFileName: string; sourceSha256: string; sheetName: string; sourceCoordinate: string; mappingFamily: string; businessEventType: string; ledgerStream: string; amount: number; currency: string; postedAtUtc: string; provenanceJson: string }>;
 };
 
-export type EmgContractor = { historicalBalances?: Array<{ projectId: number; projectName: string; currency: string; works: number; settlements: number }>; id: number; name: string; phone: string; taxNumber: string; notes: string; isActive: boolean };
+export type EmgContractorAccountBalance = {
+  projectId: number;
+  currency: string;
+  obligation: number;
+  paid: number;
+  outstanding: number;
+};
+
+export type EmgContractorAccountSource = {
+  contractorId: number;
+  projectId: number;
+  currency: string;
+  sourceType: string;
+  sourceId: number;
+  obligation: number;
+  paid: number;
+  outstanding: number;
+  statementId: number | null;
+  movementId: number | null;
+};
+
+export type EmgContractor = {
+  historicalBalances?: Array<{ projectId: number; projectName: string; currency: string; works: number; settlements: number }>;
+  accountBalances?: EmgContractorAccountBalance[];
+  accountSources?: EmgContractorAccountSource[];
+  id: number;
+  name: string;
+  phone: string;
+  taxNumber: string;
+  notes: string;
+  isActive: boolean;
+};
 export type EmgContract = { id: number; projectId: number; projectName: string; contractorId: number; contractorName: string; contractNumber: string; currency: string; status: string; itemCount: number };
 export type EmgContractItem = { id: number; contractId: number; description: string; unit: string; approvedQuantity: number; unitRate: number; sourceReference: string; usedQuantity: number; remainingQuantity: number };
 export type EmgContractorStatement = { id: number; projectId: number; projectName: string; contractorId: number; contractorName: string; contractId: number; contractNumber: string; periodFrom: string; periodTo: string; currency: string; status: string; grossAmount: number; previousPaymentsAmount: number; deductionsAmount: number; netAmount: number; sourceReference: string; lines: Array<{ id: number; contractItemId: number; description: string; sourceEntityType: string; sourceEntityId: number; quantity: number; unit: string; unitRate: number; grossAmount: number; sourceReference: string }> };
-export type EmgContractorPayment = { id: number; projectId: number; projectName: string; contractorId: number; contractorStatementId: number | null; amount: number; currency: string; status: string; paymentDate: string; paymentMethod: string; paymentSource: string; reference: string; notes: string };
+export type EmgContractorPayment = { id: number; projectId: number; projectName: string; contractorId: number; contractorStatementId: number | null; siteMovementId?: number | null; amount: number; currency: string; status: string; paymentDate: string; paymentMethod: string; paymentSource: string; reference: string; notes: string };
 export type EmgEligibleContractorWork = { sourceEntityType: string; sourceEntityId: number; description: string; unit: string; quantity: number; unitRate: number; status: string; sourceReference: string; alreadyUsed: boolean };
 
 export type EmgOperationalAudit = {

@@ -192,7 +192,7 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
         return type is "بدون طرف" or "مورد" or "مقاول";
     }
 
-    private static string NormalizeCounterparty(CreateSiteMovementRequest request) =>
+    internal static string NormalizeCounterparty(CreateSiteMovementRequest request) =>
         string.IsNullOrWhiteSpace(request.CounterpartyType)
             ? request.SupplierId.HasValue ? "مورد" : request.ContractorId.HasValue ? "مقاول" : "بدون طرف"
             : request.CounterpartyType.Trim();

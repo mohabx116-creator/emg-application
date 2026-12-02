@@ -97,11 +97,14 @@ public sealed class SiteMovementsController(ISiteMovementsService siteMovementsS
             return StatusCode(403, new { message = "لا تملك صلاحية المشروع." });
         if ((request.Currency ?? "EGP").Trim().ToUpperInvariant() is not ("EGP" or "USD"))
             return BadRequest(new { message = "عملة حركة الموقع غير مدعومة." });
-        var valid = request.CounterpartyType?.Trim() switch
+        if (request.SupplierId.HasValue && request.ContractorId.HasValue)
+            return BadRequest(new { message = "نوع الطرف ومعرّفات المورد والمقاول غير متطابقة أو الطرف غير نشط." });
+        var counterpartyType = SiteMovementsService.NormalizeCounterparty(request);
+        var valid = counterpartyType switch
         {
             "بدون طرف" => request.SupplierId == null && request.ContractorId == null,
-            "مورد" => request.ContractorId == null && await db.Suppliers.AnyAsync(s => s.Id == request.SupplierId && s.IsActive, ct),
-            "مقاول" => request.SupplierId == null && await db.Contractors.AnyAsync(c => c.Id == request.ContractorId && c.IsActive, ct),
+            "مورد" => request.SupplierId.HasValue && request.ContractorId == null && await db.Suppliers.AnyAsync(s => s.Id == request.SupplierId && s.IsActive, ct),
+            "مقاول" => request.ContractorId.HasValue && request.SupplierId == null && await db.Contractors.AnyAsync(c => c.Id == request.ContractorId && c.IsActive, ct),
             _ => false
         };
         return valid ? null : BadRequest(new { message = "نوع الطرف ومعرّفات المورد والمقاول غير متطابقة أو الطرف غير نشط." });

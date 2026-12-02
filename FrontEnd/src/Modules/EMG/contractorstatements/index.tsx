@@ -40,7 +40,9 @@ import {
   IconBuilding,
   IconDownload,
   IconEdit,
+  IconEye,
   IconFileDescription,
+  IconPaperclip,
   IconPlus,
   IconRefresh,
   IconSearch,
@@ -58,22 +60,31 @@ import {
   createEmgContractorPayment,
   correctEmgTransaction,
   deleteEmgTransaction,
+  downloadEmgAttachment,
   downloadEmgContractorDraft,
   executeEmgWorkflow,
+  getEmgAttachmentPreviewUrl,
+  getEmgAttachments,
   getEmgContractItems,
   getEmgContractorContracts,
   getEmgContractorStatements,
   getEmgContractorPayments,
   getEmgContractors,
   getEmgEligibleContractorWork,
+  getEmgSiteMovements,
+  uploadEmgAttachment,
+  type EmgAttachment,
   type EmgContract,
   type EmgContractItem,
   type EmgContractor,
+  type EmgContractorAccountSource,
   type EmgContractorPayment,
   type EmgContractorStatement,
-  type EmgEligibleContractorWork
+  type EmgEligibleContractorWork,
+  type EmgSiteMovement
 } from 'api/emg';
-import { useEmgProjectsCache } from 'hooks/useEmgData';
+import { invalidateEmgFinancialCaches, useEmgProjectsCache } from 'hooks/useEmgData';
+import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 
 type DraftLineInput = {
@@ -164,7 +175,7 @@ export default function ContractorStatements() {
   const [saving, setSaving] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [paymentProjectId, setPaymentProjectId] = useState<number | ''>('');
-  const [paymentStatementId, setPaymentStatementId] = useState<number | ''>('');
+  const [paymentSourceKey, setPaymentSourceKey] = useState<string>('');
   const [paymentAmount, setPaymentAmount] = useState('');
   const [payingId, setPayingId] = useState<number | null>(null);
   const [paymentSource, setPaymentSource] = useState<'مكتب' | 'مالك مباشر' | 'مهندس'>('مكتب');
@@ -175,6 +186,15 @@ export default function ContractorStatements() {
   const [editPaymentAmount, setEditPaymentAmount] = useState('');
   const [editPaymentDate, setEditPaymentDate] = useState(getLocalIsoDate());
   const [editPaymentReference, setEditPaymentReference] = useState('');
+  const [pendingCancelPayment, setPendingCancelPayment] = useState<EmgContractorPayment | null>(null);
+  const [movementDetailsMap, setMovementDetailsMap] = useState<Record<number, EmgSiteMovement>>({});
+  const [attachmentsTarget, setAttachmentsTarget] = useState<{ entityType: 'contractor-payment' | 'contractor-statement'; entityId: number; title: string } | null>(null);
+  const [entityAttachments, setEntityAttachments] = useState<EmgAttachment[]>([]);
+  const [attachmentsLoading, setAttachmentsLoading] = useState(false);
+  const [attachmentUploading, setAttachmentUploading] = useState(false);
+  const [attachmentError, setAttachmentError] = useState('');
+  const [failedAttachmentFile, setFailedAttachmentFile] = useState<File | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<{ file: EmgAttachment; url: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -220,9 +240,10 @@ export default function ContractorStatements() {
     return () => { active = false; };
   }, [activeContractIdForLoad, canReport]);
 
-  // Contractor account summaries (strictly aggregating real backend statement values)
+  // Contractor account summaries using canonical backend aggregates (never double-counting operational sources)
   const contractorAccounts = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const projectNameById = new Map(projects.map((p) => [p.id, p.name]));
     return contractors
       .map((contractor) => {
         const cContracts = allContracts.filter(
@@ -231,20 +252,57 @@ export default function ContractorStatements() {
         const cStatements = statements.filter(
           (s) => s.contractorId === contractor.id && (!projectFilter || s.projectId === projectFilter)
         );
-        const historical = (contractor.historicalBalances ?? []).filter(b => b.currency === 'EGP' && (!projectFilter || b.projectId === projectFilter));
+        const historical = (contractor.historicalBalances ?? []).filter(
+          (b) => b.currency === 'EGP' && (!projectFilter || b.projectId === projectFilter)
+        );
         const historicalWorks = historical.reduce((sum, b) => sum + b.works, 0);
         const historicalPaid = historical.reduce((sum, b) => sum + b.settlements, 0);
-        const projectNames = Array.from(
-          new Set([...historical.map(b => b.projectName), ...cContracts.map((c) => c.projectName), ...cStatements.map((s) => s.projectName)].filter(Boolean))
+
+        const hasCanonicalOperational = Array.isArray(contractor.accountBalances) || Array.isArray(contractor.accountSources);
+        const operationalBalances = (contractor.accountBalances ?? []).filter(
+          (b) => !projectFilter || b.projectId === projectFilter
         );
-        const effectiveStatements = cStatements.filter(s => s.currency === 'EGP' && isFinanciallyEffectiveStatement(s.status));
-        const totalEntitlement = historicalWorks + effectiveStatements.reduce((sum, s) => sum + (s.grossAmount || 0), 0);
-        const totalPaid = historicalPaid + effectiveStatements.reduce((sum, s) => sum + (s.previousPaymentsAmount || 0), 0);
-        const outstandingBalance = historicalWorks - historicalPaid + effectiveStatements.reduce((sum, s) => sum + (s.netAmount || 0), 0);
+        const operationalSources = (contractor.accountSources ?? []).filter(
+          (s) => !projectFilter || s.projectId === projectFilter
+        );
+
+        const projectNames = Array.from(
+          new Set(
+            [
+              ...historical.map((b) => b.projectName),
+              ...cContracts.map((c) => c.projectName),
+              ...cStatements.map((s) => s.projectName),
+              ...operationalBalances.map((b) => projectNameById.get(b.projectId) || `مشروع #${b.projectId}`),
+              ...operationalSources.map((s) => projectNameById.get(s.projectId) || `مشروع #${s.projectId}`)
+            ].filter(Boolean)
+          )
+        );
+
+        let operationalObligationEgp = 0;
+        let operationalPaidEgp = 0;
+        let operationalOutstandingEgp = 0;
+
+        if (hasCanonicalOperational) {
+          const egpBalances = operationalBalances.filter((b) => b.currency === 'EGP');
+          operationalObligationEgp = egpBalances.reduce((sum, b) => sum + b.obligation, 0);
+          operationalPaidEgp = egpBalances.reduce((sum, b) => sum + b.paid, 0);
+          operationalOutstandingEgp = egpBalances.reduce((sum, b) => sum + b.outstanding, 0);
+        } else {
+          const effectiveStatements = cStatements.filter((s) => s.currency === 'EGP' && isFinanciallyEffectiveStatement(s.status));
+          operationalObligationEgp = effectiveStatements.reduce((sum, s) => sum + (s.grossAmount || 0), 0);
+          operationalPaidEgp = effectiveStatements.reduce((sum, s) => sum + (s.previousPaymentsAmount || 0), 0);
+          operationalOutstandingEgp = effectiveStatements.reduce((sum, s) => sum + (s.netAmount || 0), 0);
+        }
+
+        const totalEntitlement = historicalWorks + operationalObligationEgp;
+        const totalPaid = historicalPaid + operationalPaidEgp;
+        const outstandingBalance = historicalWorks - historicalPaid + operationalOutstandingEgp;
         return {
           contractor,
           contracts: cContracts,
           statements: cStatements,
+          accountBalances: operationalBalances,
+          accountSources: operationalSources,
           projectNames,
           totalEntitlement,
           totalPaid,
@@ -256,7 +314,7 @@ export default function ContractorStatements() {
         if (!q) return true;
         return `${row.contractor.name} ${row.projectNames.join(' ')} ${row.contractor.phone || ''}`.toLowerCase().includes(q);
       });
-  }, [contractors, allContracts, statements, search, projectFilter]);
+  }, [contractors, allContracts, statements, projects, search, projectFilter]);
 
   const selectedAccount = useMemo(
     () => contractorAccounts.find((a) => a.contractor.id === selectedContractorId) || null,
@@ -293,14 +351,149 @@ export default function ContractorStatements() {
     }
   };
 
-  const contractCurrency = selectedAccount?.contracts.find(c => c.id === selectedContractId)?.currency;
-  const paymentStatement = selectedAccount?.statements.find(s => s.id === paymentStatementId && s.projectId === paymentProjectId && isFinanciallyEffectiveStatement(s.status));
+  const canViewMovements = !!user?.permissions?.includes('site-movements.view');
+  const projectNameById = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
 
-  const openPayment = () => {
-    const firstStatement = selectedAccount?.statements.find(s => isFinanciallyEffectiveStatement(s.status) && s.netAmount > 0);
-    const firstProject = firstStatement?.projectId ?? selectedAccount?.contracts[0]?.projectId ?? '';
-    setPaymentProjectId(firstProject);
-    setPaymentStatementId(firstStatement?.id ?? '');
+  // Fetch movement details (description, reference, date) for directly linked contractor site movements
+  useEffect(() => {
+    if (!selectedAccount || !canViewMovements) {
+      setMovementDetailsMap({});
+      return;
+    }
+    const movementProjectIds = Array.from(
+      new Set(
+        selectedAccount.accountSources
+          .filter((s) => s.movementId != null)
+          .map((s) => s.projectId)
+      )
+    );
+    if (movementProjectIds.length === 0) {
+      setMovementDetailsMap({});
+      return;
+    }
+    let active = true;
+    void Promise.all(
+      movementProjectIds.map((pid) => getEmgSiteMovements(pid).catch(() => [] as EmgSiteMovement[]))
+    ).then((lists) => {
+      if (!active) return;
+      const map: Record<number, EmgSiteMovement> = {};
+      for (const list of lists) {
+        for (const m of list) {
+          map[m.id] = m;
+        }
+      }
+      setMovementDetailsMap(map);
+    });
+    return () => {
+      active = false;
+    };
+  }, [selectedAccount, canViewMovements]);
+
+  const contractCurrency = selectedAccount?.contracts.find(c => c.id === selectedContractId)?.currency;
+
+  type PayableSourceOption = {
+    key: string;
+    projectId: number;
+    projectName: string;
+    currency: string;
+    label: string;
+    obligation: number;
+    paid: number;
+    outstanding: number;
+    contractorStatementId: number | null;
+    siteMovementId: number | null;
+  };
+
+  const payableSources = useMemo<PayableSourceOption[]>(() => {
+    if (!selectedAccount) return [];
+    const options: PayableSourceOption[] = [];
+    const seenStatementIds = new Set<number>();
+
+    for (const src of selectedAccount.accountSources) {
+      if (src.outstanding <= 0) continue;
+      const projName = projectNameById.get(src.projectId) || `مشروع #${src.projectId}`;
+      if (src.statementId != null) {
+        seenStatementIds.add(src.statementId);
+        options.push({
+          key: `statement:${src.statementId}`,
+          projectId: src.projectId,
+          projectName: projName,
+          currency: src.currency,
+          label: `كشف #${src.statementId} — ${projName} (متبقي ${formatEmgMoney(src.outstanding, src.currency)})`,
+          obligation: src.obligation,
+          paid: src.paid,
+          outstanding: src.outstanding,
+          contractorStatementId: src.statementId,
+          siteMovementId: null
+        });
+      } else if (src.movementId != null) {
+        const mv = movementDetailsMap[src.movementId];
+        const desc = mv?.description ? ` · ${mv.description}` : '';
+        const ref = mv?.reference ? ` [${mv.reference}]` : '';
+        options.push({
+          key: `movement:${src.movementId}`,
+          projectId: src.projectId,
+          projectName: projName,
+          currency: src.currency,
+          label: `حركة موقع #${src.movementId}${ref}${desc} — ${projName} (متبقي ${formatEmgMoney(src.outstanding, src.currency)})`,
+          obligation: src.obligation,
+          paid: src.paid,
+          outstanding: src.outstanding,
+          contractorStatementId: null,
+          siteMovementId: src.movementId
+        });
+      }
+    }
+
+    // Legacy fallback when accountSources is absent in older fixtures
+    if (selectedAccount.accountSources.length === 0) {
+      for (const stmt of selectedAccount.statements) {
+        if (!isFinanciallyEffectiveStatement(stmt.status) || stmt.netAmount <= 0 || seenStatementIds.has(stmt.id)) continue;
+        options.push({
+          key: `statement:${stmt.id}`,
+          projectId: stmt.projectId,
+          projectName: stmt.projectName,
+          currency: stmt.currency,
+          label: `كشف #${stmt.id} — ${stmt.projectName} (متبقي ${formatEmgMoney(stmt.netAmount, stmt.currency)})`,
+          obligation: stmt.grossAmount,
+          paid: stmt.previousPaymentsAmount,
+          outstanding: stmt.netAmount,
+          contractorStatementId: stmt.id,
+          siteMovementId: null
+        });
+      }
+    }
+    return options;
+  }, [selectedAccount, projectNameById, movementDetailsMap]);
+
+  const payableProjects = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const src of payableSources) {
+      map.set(src.projectId, src.projectName);
+    }
+    if (selectedAccount) {
+      for (const c of selectedAccount.contracts) {
+        if (!map.has(c.projectId)) map.set(c.projectId, c.projectName);
+      }
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [payableSources, selectedAccount]);
+
+  const selectedPayableSource = useMemo(
+    () => payableSources.find((s) => s.key === paymentSourceKey && (!paymentProjectId || s.projectId === paymentProjectId)) || null,
+    [payableSources, paymentSourceKey, paymentProjectId]
+  );
+
+  const openPayment = (presetSource?: EmgContractorAccountSource) => {
+    const targetOption = presetSource
+      ? payableSources.find(
+          (s) =>
+            (presetSource.statementId != null && s.contractorStatementId === presetSource.statementId) ||
+            (presetSource.movementId != null && s.siteMovementId === presetSource.movementId)
+        )
+      : payableSources[0];
+    setPaymentProjectId(targetOption?.projectId ?? payableProjects[0]?.id ?? '');
+    setPaymentSourceKey(targetOption?.key ?? '');
     setPaymentAmount('');
     setPaymentSource('مكتب');
     setPaymentDate(getLocalIsoDate());
@@ -312,33 +505,103 @@ export default function ContractorStatements() {
 
   const handlePayment = async () => {
     if (!canPay || paymentLock.current) return;
-    if (!selectedAccount || !paymentStatement || !paymentProjectId || !paymentAmount || !Number.isFinite(Number(paymentAmount)) || Number(paymentAmount) <= 0) {
-      setError('اختر كشفًا وأدخل مبلغًا موجبًا.');
+    const numericAmount = Number(paymentAmount);
+    if (!selectedAccount || !selectedPayableSource || !paymentProjectId || !paymentAmount || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setError('اختر مصدرًا مستحقًا وأدخل مبلغًا موجبًا.');
+      return;
+    }
+    if (numericAmount > selectedPayableSource.outstanding + 0.001) {
+      setError(`المبلغ يتجاوز الرصيد المتبقي للمصدر المحدد (${formatEmgMoney(selectedPayableSource.outstanding, selectedPayableSource.currency)}).`);
       return;
     }
     paymentLock.current = true;
     setSaving(true);
     try {
       await createEmgContractorPayment(selectedAccount.contractor.id, {
-        projectId: paymentProjectId,
-        contractorStatementId: paymentStatement.id,
-        amount: Number(paymentAmount),
-        currency: paymentStatement.currency,
+        projectId: Number(paymentProjectId),
+        contractorStatementId: selectedPayableSource.contractorStatementId,
+        siteMovementId: selectedPayableSource.siteMovementId,
+        amount: numericAmount,
+        currency: selectedPayableSource.currency,
         paymentDate,
         paymentMethod,
         reference: paymentReference.trim() || null,
-         paymentSource,
+        paymentSource,
         ...(paymentSource === 'مهندس' ? { custody: { payingCustodianId: payingId, financedAmount: 0 } } : {}),
-        notes: paymentSource === 'مالك مباشر' ? 'تخليص حساب' : 'دفعة مكتب للمقاول'
+        notes: paymentSource === 'مالك مباشر' ? 'تخليص حساب' : paymentSource === 'مهندس' ? 'دفعة عهدة مهندس للمقاول' : 'دفعة مكتب للمقاول'
       });
       setPaymentOpen(false);
-      setMessage('تم تسجيل دفع فاتورة مباشرة من المالك وربطها بحساب المقاول.');
+      setMessage(
+        paymentSource === 'مالك مباشر'
+          ? 'تم تسجيل دفع مباشر من المالك وربطه بحساب المقاول وتحديث الأرصدة.'
+          : paymentSource === 'مهندس'
+            ? 'تم تسجيل دفعة المقاول من عهدة المهندس وتحديث الأرصدة.'
+            : 'تم تسجيل دفعة المقاول من المكتب وتحديث الأرصدة.'
+      );
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       await load();
-    } catch {
-      setError('تعذر تسجيل دفعة المقاول أو تجاوزت الرصيد المتبقي.');
+    } catch (err: any) {
+      setError(err?.response?.data?.message || err?.message || 'تعذر تسجيل دفعة المقاول أو تجاوزت الرصيد المتبقي.');
     } finally {
       paymentLock.current = false;
       setSaving(false);
+    }
+  };
+
+  const openAttachments = async (entityType: 'contractor-payment' | 'contractor-statement', entityId: number, title: string) => {
+    setAttachmentsTarget({ entityType, entityId, title });
+    setEntityAttachments([]);
+    setAttachmentError('');
+    setFailedAttachmentFile(null);
+    setAttachmentsLoading(true);
+    try {
+      const list = await getEmgAttachments(entityType, entityId);
+      setEntityAttachments(list);
+    } catch (err: any) {
+      setAttachmentError(err?.response?.data?.message || err?.message || 'تعذر تحميل المرفقات.');
+    } finally {
+      setAttachmentsLoading(false);
+    }
+  };
+
+  const uploadEntityAttachment = async (file: File) => {
+    if (!attachmentsTarget) return;
+    setAttachmentUploading(true);
+    setAttachmentError('');
+    try {
+      await uploadEmgAttachment(attachmentsTarget.entityType, attachmentsTarget.entityId, file);
+      setFailedAttachmentFile(null);
+      const list = await getEmgAttachments(attachmentsTarget.entityType, attachmentsTarget.entityId);
+      setEntityAttachments(list);
+      await invalidateEmgFinancialCaches().catch(() => undefined);
+    } catch (err: any) {
+      setFailedAttachmentFile(file);
+      setAttachmentError(err?.response?.data?.message || err?.message || 'تعذر رفع المرفق.');
+    } finally {
+      setAttachmentUploading(false);
+    }
+  };
+
+  const openAttachmentPreview = async (file: EmgAttachment) => {
+    setAttachmentError('');
+    try {
+      const url = await getEmgAttachmentPreviewUrl(file.id);
+      setPreviewAttachment({ file, url });
+    } catch (err: any) {
+      setAttachmentError(err?.response?.data?.message || err?.message || 'تعذر معاينة المرفق.');
+    }
+  };
+
+  const closeAttachmentPreview = () => {
+    if (previewAttachment?.url) URL.revokeObjectURL(previewAttachment.url);
+    setPreviewAttachment(null);
+  };
+
+  const handleAttachmentDownload = async (file: EmgAttachment) => {
+    try {
+      await downloadEmgAttachment(file.id, file.originalFileName);
+    } catch (err: any) {
+      setAttachmentError(err?.response?.data?.message || err?.message || 'تعذر تحميل المرفق.');
     }
   };
 
@@ -358,24 +621,33 @@ export default function ContractorStatements() {
         Amount: Number(editPaymentAmount), PaymentDate: editPaymentDate, Reference: editPaymentReference.trim() || null
       }, 'تصحيح دفعة المقاول من حساب المقاول');
       setEditPayment(null);
-      setMessage('تم تصحيح دفعة المقاول وإعادة احتساب رصيد الكشف.');
+      setMessage('تم تصحيح دفعة المقاول وتحديث الأرصدة.');
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       await load();
-    } catch {
-      setError('تعذر تصحيح الدفعة؛ تحقق من الرصيد والمرجع والصلاحية.');
+    } catch (err: any) {
+      setError(err?.response?.data?.message || err?.message || 'تعذر تصحيح الدفعة؛ تحقق من الرصيد والمرجع والصلاحية.');
     } finally {
       setSaving(false);
     }
   };
 
-  const cancelPayment = async (payment: EmgContractorPayment) => {
-    if (!canCancelPayment || !window.confirm('سيتم إلغاء الدفعة مع الاحتفاظ بسجل التدقيق. هل تريد المتابعة؟')) return;
+  const cancelPayment = (payment: EmgContractorPayment) => {
+    if (!canCancelPayment) return;
+    setPendingCancelPayment(payment);
+  };
+
+  const confirmCancelPayment = async () => {
+    const payment = pendingCancelPayment;
+    setPendingCancelPayment(null);
+    if (!canCancelPayment || !payment) return;
     setSaving(true);
     try {
       await deleteEmgTransaction('contractor-payment', payment.id);
-      setMessage('تم إلغاء الدفعة وإعادة احتساب الرصيد.');
+      setMessage('تم تنفيذ الإلغاء المالي المدقق للدفعة وإعادة احتساب الرصيد.');
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       await load();
-    } catch {
-      setError('تعذر إلغاء الدفعة؛ قد تكون مرتبطة باعتماد أو صلاحية أخرى.');
+    } catch (err: any) {
+      setError(err?.response?.data?.message || err?.message || 'تعذر إلغاء الدفعة؛ قد تكون مرتبطة باعتماد أو صلاحية أخرى.');
     } finally {
       setSaving(false);
     }
@@ -569,7 +841,7 @@ export default function ContractorStatements() {
             >
               إنشاء كشف جديد
             </Button>
-           <Button variant="outlined" color="success" onClick={openPayment} disabled={!canPay || !cStatements.some(s => isFinanciallyEffectiveStatement(s.status) && s.netAmount > 0)} sx={{ borderRadius: 2, fontWeight: 700 }}>
+           <Button variant="outlined" color="success" onClick={() => openPayment()} disabled={!canPay || payableSources.length === 0} sx={{ borderRadius: 2, fontWeight: 700 }}>
               تسجيل دفعة
             </Button>
           </Stack>
@@ -638,53 +910,122 @@ export default function ContractorStatements() {
           <Box sx={{ p: { xs: 2, sm: 2.5 } }}>
             {/* TAB 0: Account Overview */}
             {detailTab === 0 && (
-              <Grid container spacing={2}>
-                <Grid size={{ xs: 12, md: 6 }}>
+              <Stack spacing={2}>
+                <Grid container spacing={2}>
+                  <Grid size={{ xs: 12, md: 6 }}>
+                    <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
+                      <CardContent>
+                        <Typography variant="h4" sx={{ fontWeight: 800, mb: 1.5 }}>
+                          بيانات الحساب
+                        </Typography>
+                        <Stack spacing={1}>
+                          <Stack direction="row" justifyContent="space-between">
+                            <Typography color="text.secondary">المقاول</Typography>
+                            <Typography fontWeight={700}>{contractor.name}</Typography>
+                          </Stack>
+                          <Stack direction="row" justifyContent="space-between">
+                            <Typography color="text.secondary">الهاتف</Typography>
+                            <Typography fontWeight={600}>{contractor.phone || '—'}</Typography>
+                          </Stack>
+                          <Stack direction="row" justifyContent="space-between">
+                            <Typography color="text.secondary">عدد العقود</Typography>
+                            <Typography fontWeight={700}>{cContracts.length}</Typography>
+                          </Stack>
+                          <Stack direction="row" justifyContent="space-between">
+                            <Typography color="text.secondary">عدد الكشوف المسجلة</Typography>
+                            <Typography fontWeight={700}>{cStatements.length}</Typography>
+                          </Stack>
+                        </Stack>
+                      </CardContent>
+                    </Card>
+                  </Grid>
+                  <Grid size={{ xs: 12, md: 6 }}>
+                    <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
+                      <CardContent>
+                        <Typography variant="h4" sx={{ fontWeight: 800, mb: 1.5 }}>
+                          المشروعات المرتبطة
+                        </Typography>
+                        {selectedAccount.projectNames.length === 0 ? (
+                          <Typography color="text.secondary">لا توجد مشروعات مرتبطة بعد. ابدأ بإنشاء عقد أو تسجيل حركة للمقاول.</Typography>
+                        ) : (
+                          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                            {selectedAccount.projectNames.map((name) => (
+                              <Chip key={name} icon={<IconBuilding size={15} />} label={name} variant="outlined" sx={{ fontWeight: 700 }} />
+                            ))}
+                          </Stack>
+                        )}
+                      </CardContent>
+                    </Card>
+                  </Grid>
+                </Grid>
+
+                {selectedAccount.accountSources.length > 0 && (
                   <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
                     <CardContent>
                       <Typography variant="h4" sx={{ fontWeight: 800, mb: 1.5 }}>
-                        بيانات الحساب
+                        المصادر التشغيلية المستحقة (حركات الموقع المباشرة والكشوف)
                       </Typography>
-                      <Stack spacing={1}>
-                        <Stack direction="row" justifyContent="space-between">
-                          <Typography color="text.secondary">المقاول</Typography>
-                          <Typography fontWeight={700}>{contractor.name}</Typography>
-                        </Stack>
-                        <Stack direction="row" justifyContent="space-between">
-                          <Typography color="text.secondary">الهاتف</Typography>
-                          <Typography fontWeight={600}>{contractor.phone || '—'}</Typography>
-                        </Stack>
-                        <Stack direction="row" justifyContent="space-between">
-                          <Typography color="text.secondary">عدد العقود</Typography>
-                          <Typography fontWeight={700}>{cContracts.length}</Typography>
-                        </Stack>
-                        <Stack direction="row" justifyContent="space-between">
-                          <Typography color="text.secondary">عدد الكشوف المسجلة</Typography>
-                          <Typography fontWeight={700}>{cStatements.length}</Typography>
-                        </Stack>
-                      </Stack>
+                      <TableContainer sx={{ overflowX: 'auto' }}>
+                        <Table size="small">
+                          <TableHead>
+                            <TableRow>
+                              <TableCell sx={{ fontWeight: 800 }}>المصدر والوصف</TableCell>
+                              <TableCell sx={{ fontWeight: 800 }}>المشروع</TableCell>
+                              <TableCell sx={{ fontWeight: 800 }}>العملة</TableCell>
+                              <TableCell align="right" sx={{ fontWeight: 800 }}>المستحق</TableCell>
+                              <TableCell align="right" sx={{ fontWeight: 800 }}>المدفوع</TableCell>
+                              <TableCell align="right" sx={{ fontWeight: 800 }}>المتبقي</TableCell>
+                              <TableCell align="center" sx={{ fontWeight: 800 }}>الإجراء</TableCell>
+                            </TableRow>
+                          </TableHead>
+                          <TableBody>
+                            {selectedAccount.accountSources.map((src) => {
+                              const mv = src.movementId != null ? movementDetailsMap[src.movementId] : undefined;
+                              const projName = projectNameById.get(src.projectId) || `مشروع #${src.projectId}`;
+                              return (
+                                <TableRow key={`${src.sourceType}-${src.sourceId}`} hover>
+                                  <TableCell>
+                                    <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                                      {src.statementId != null
+                                        ? `كشف مقاول #${src.statementId}`
+                                        : mv?.description || `حركة موقع مباشرة #${src.movementId ?? src.sourceId}`}
+                                    </Typography>
+                                    <Typography variant="caption" color="text.secondary">
+                                      {src.statementId != null
+                                        ? 'كشف مستخلص'
+                                        : `حركة موقع #${src.movementId ?? src.sourceId}${mv?.reference ? ` · مرجع: ${mv.reference}` : ''}`}
+                                    </Typography>
+                                  </TableCell>
+                                  <TableCell>{projName}</TableCell>
+                                  <TableCell>{src.currency}</TableCell>
+                                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>
+                                    {formatEmgMoney(src.obligation, src.currency)}
+                                  </TableCell>
+                                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', color: 'success.main', fontWeight: 700 }}>
+                                    {formatEmgMoney(src.paid, src.currency)}
+                                  </TableCell>
+                                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', color: src.outstanding > 0 ? 'error.main' : 'text.secondary', fontWeight: 800 }}>
+                                    {formatEmgMoney(src.outstanding, src.currency)}
+                                  </TableCell>
+                                  <TableCell align="center">
+                                    {src.outstanding > 0 && canPay ? (
+                                      <Button size="small" variant="outlined" color="success" onClick={() => openPayment(src)} sx={{ borderRadius: 2, fontWeight: 700 }}>
+                                        سداد
+                                      </Button>
+                                    ) : (
+                                      <Chip size="small" label="مسدد" color="success" variant="outlined" />
+                                    )}
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
+                          </TableBody>
+                        </Table>
+                      </TableContainer>
                     </CardContent>
                   </Card>
-                </Grid>
-                <Grid size={{ xs: 12, md: 6 }}>
-                  <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
-                    <CardContent>
-                      <Typography variant="h4" sx={{ fontWeight: 800, mb: 1.5 }}>
-                        المشروعات المرتبطة
-                      </Typography>
-                      {selectedAccount.projectNames.length === 0 ? (
-                        <Typography color="text.secondary">لا توجد مشروعات مرتبطة بعد. ابدأ بإنشاء عقد للمقاول.</Typography>
-                      ) : (
-                        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                          {selectedAccount.projectNames.map((name) => (
-                            <Chip key={name} icon={<IconBuilding size={15} />} label={name} variant="outlined" sx={{ fontWeight: 700 }} />
-                          ))}
-                        </Stack>
-                      )}
-                    </CardContent>
-                  </Card>
-                </Grid>
-              </Grid>
+                )}
+              </Stack>
             )}
 
             {detailTab === 0 && <HistoricalAccountDetails type="contractors" id={contractor.id} projectId={projectFilter || undefined} kind="works" />}
@@ -720,6 +1061,9 @@ export default function ContractorStatements() {
                             {stmt.status === 'للمراجعة' && <Button size="small" variant="outlined" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'اعتماد')} sx={{ borderRadius: 2, fontWeight: 700 }}>اعتماد</Button>}
                             {stmt.status === 'معتمد' && <Button size="small" variant="outlined" color="success" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'ترحيل')} sx={{ borderRadius: 2, fontWeight: 700 }}>ترحيل</Button>}
                             {['مسودة', 'للمراجعة', 'معتمد'].includes(stmt.status) && <Button size="small" variant="text" color="error" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'إلغاء')} sx={{ borderRadius: 2, fontWeight: 700 }}>إلغاء</Button>}
+                            <Button size="small" variant="outlined" startIcon={<IconPaperclip size={16} />} onClick={() => void openAttachments('contractor-statement', stmt.id, `مرفقات كشف المقاول #${stmt.id}`)} sx={{ borderRadius: 2, fontWeight: 700 }}>
+                              المرفقات
+                            </Button>
                             <Button size="small" variant="outlined" startIcon={<IconDownload size={16} />} disabled={!canExport} onClick={() => void downloadStatement(stmt.id).catch(() => setError('تعذر تصدير الكشف.'))} sx={{ borderRadius: 2, fontWeight: 700 }}>
                               تصدير Excel
                             </Button>
@@ -842,9 +1186,9 @@ export default function ContractorStatements() {
                       <TableHead>
                         <TableRow>
                           <TableCell sx={{ fontWeight: 800 }}>المشروع</TableCell>
-                          <TableCell sx={{ fontWeight: 800 }}>الكشف</TableCell>
+                          <TableCell sx={{ fontWeight: 800 }}>المصدر المالي</TableCell>
                           <TableCell sx={{ fontWeight: 800 }}>التاريخ والمرجع</TableCell>
-                          <TableCell sx={{ fontWeight: 800 }}>المصدر</TableCell>
+                          <TableCell sx={{ fontWeight: 800 }}>مصدر الدفع</TableCell>
                           <TableCell align="right" sx={{ fontWeight: 800 }}>
                             المبلغ
                           </TableCell>
@@ -856,19 +1200,33 @@ export default function ContractorStatements() {
                           <TableRow key={payment.id} hover>
                             <TableCell>{payment.projectName}</TableCell>
                             <TableCell>
-                              <Typography variant="body2">{payment.contractorStatementId ? `كشف #${payment.contractorStatementId}` : 'غير مرتبط'}</Typography>
-                              <Typography variant="caption" color="text.secondary">{payment.paymentDate.slice(0, 10)} · {payment.reference || 'بدون مرجع'}</Typography>
+                              <Typography variant="body2" fontWeight={700}>
+                                {payment.contractorStatementId
+                                  ? `كشف #${payment.contractorStatementId}`
+                                  : payment.siteMovementId
+                                    ? `حركة موقع #${payment.siteMovementId}`
+                                    : 'غير مرتبط'}
+                              </Typography>
+                            </TableCell>
+                            <TableCell>
+                              <Typography variant="body2">{payment.paymentDate.slice(0, 10)}</Typography>
+                              <Typography variant="caption" color="text.secondary">{payment.reference || 'بدون مرجع'}</Typography>
                             </TableCell>
                             <TableCell>
                               <Chip size="small" label={payment.paymentSource} color={payment.paymentSource === 'مالك مباشر' ? 'secondary' : 'primary'} variant="outlined" />
                               {payment.status === 'ملغى' && <Chip size="small" label="ملغاة" color="error" variant="outlined" sx={{ ml: 0.5 }} />}
                             </TableCell>
-                            <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>
                               {formatEmgMoney(payment.amount, payment.currency)}
                             </TableCell>
                             <TableCell align="center">
-                              {payment.status !== 'ملغى' && canCorrectPayment && <IconButton size="small" aria-label="تصحيح الدفعة" onClick={() => openPaymentCorrection(payment)}><IconEdit size={16} /></IconButton>}
-                              {payment.status !== 'ملغى' && canCancelPayment && <Button size="small" color="error" onClick={() => void cancelPayment(payment)}>إلغاء</Button>}
+                              <Stack direction="row" spacing={0.5} justifyContent="center" alignItems="center">
+                                <IconButton size="small" aria-label="مرفقات الدفعة" onClick={() => void openAttachments('contractor-payment', payment.id, `مرفقات دفعة المقاول #${payment.id}`)}>
+                                  <IconPaperclip size={16} />
+                                </IconButton>
+                                {payment.status !== 'ملغى' && canCorrectPayment && <IconButton size="small" aria-label="تصحيح الدفعة" onClick={() => openPaymentCorrection(payment)}><IconEdit size={16} /></IconButton>}
+                                {payment.status !== 'ملغى' && canCancelPayment && <Button size="small" color="error" onClick={() => cancelPayment(payment)}>إلغاء</Button>}
+                              </Stack>
                             </TableCell>
                           </TableRow>
                         ))}
@@ -884,42 +1242,171 @@ export default function ContractorStatements() {
       <Dialog open={paymentOpen} onClose={() => !paymentLock.current && setPaymentOpen(false)} fullWidth maxWidth="xs" fullScreen={downSM}>
         <DialogTitle>تسجيل دفعة مقاول</DialogTitle>
         <DialogContent dividers>
-          {error && <Alert severity="error">{error}</Alert>}
+          {error && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
           <Stack spacing={2} sx={{ pt: 1 }}>
             <FormControl fullWidth size="small">
               <InputLabel>المشروع</InputLabel>
-              <Select value={paymentProjectId} label="المشروع" onChange={(e) => { setPaymentProjectId(Number(e.target.value)); setPaymentStatementId(''); setPaymentAmount(''); }}>
-                {allContracts.filter((contract) => contract.contractorId === selectedContractorId).map((contract) => <MenuItem key={contract.projectId} value={contract.projectId}>{contract.projectName}</MenuItem>)}
+              <Select
+                value={paymentProjectId}
+                label="المشروع"
+                onChange={(e) => {
+                  const nextProj = Number(e.target.value);
+                  setPaymentProjectId(nextProj);
+                  const firstInProj = payableSources.find((s) => s.projectId === nextProj);
+                  setPaymentSourceKey(firstInProj?.key ?? '');
+                  setPaymentAmount('');
+                }}
+              >
+                {payableProjects.map((proj) => (
+                  <MenuItem key={proj.id} value={proj.id}>{proj.name}</MenuItem>
+                ))}
               </Select>
             </FormControl>
             <FormControl fullWidth size="small">
-              <InputLabel>كشف المقاول</InputLabel>
-              <Select value={paymentStatementId} label="كشف المقاول" onChange={(e) => { setPaymentStatementId(e.target.value ? Number(e.target.value) : ''); setPaymentAmount(''); }}>
-                <MenuItem value="">اختر كشف المقاول</MenuItem>
-                {statements.filter((statement) => statement.contractorId === selectedContractorId && isFinanciallyEffectiveStatement(statement.status) && statement.netAmount > 0 && (!paymentProjectId || statement.projectId === paymentProjectId)).map((statement) => <MenuItem key={statement.id} value={statement.id}>كشف #{statement.id} — {statement.projectName}</MenuItem>)}
+              <InputLabel>المصدر المستحق (كشف أو حركة موقع)</InputLabel>
+              <Select
+                value={paymentSourceKey}
+                label="المصدر المستحق (كشف أو حركة موقع)"
+                onChange={(e) => {
+                  setPaymentSourceKey(String(e.target.value));
+                  setPaymentAmount('');
+                }}
+              >
+                <MenuItem value="">اختر الكشف أو حركة الموقع</MenuItem>
+                {payableSources
+                  .filter((src) => !paymentProjectId || src.projectId === paymentProjectId)
+                  .map((src) => (
+                    <MenuItem key={src.key} value={src.key}>{src.label}</MenuItem>
+                  ))}
               </Select>
             </FormControl>
             <FormControl fullWidth size="small">
               <InputLabel>مصدر الدفع</InputLabel>
-              <Select value={paymentSource} label="مصدر الدفع" onChange={(e) => setPaymentSource(e.target.value as 'مكتب' | 'مالك مباشر')}>
+              <Select value={paymentSource} label="مصدر الدفع" onChange={(e) => setPaymentSource(e.target.value as 'مكتب' | 'مالك مباشر' | 'مهندس')}>
                 <MenuItem value="مكتب">المكتب</MenuItem>
                 <MenuItem value="مالك مباشر">المالك مباشرة</MenuItem>
                 <MenuItem value="مهندس">عهدة مهندس</MenuItem>
               </Select>
             </FormControl>
             {paymentSource === 'مهندس' && <PayingCustodian projectId={Number(paymentProjectId)} value={payingId} change={setPayingId} />}
-            <TextField fullWidth required size="small" type="number" label={paymentStatement ? `المبلغ (${paymentStatement.currency})` : 'المبلغ'} value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} />
+            <TextField
+              fullWidth
+              required
+              size="small"
+              type="number"
+              label={selectedPayableSource ? `المبلغ (${selectedPayableSource.currency})` : 'المبلغ'}
+              helperText={selectedPayableSource ? `الحد الأقصى المتبقي: ${formatEmgMoney(selectedPayableSource.outstanding, selectedPayableSource.currency)}` : undefined}
+              value={paymentAmount}
+              onChange={(e) => setPaymentAmount(e.target.value)}
+              inputProps={{ min: 0, step: 0.01 }}
+            />
             <TextField fullWidth size="small" type="date" label="تاريخ الدفع" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} InputLabelProps={{ shrink: true }} />
             <TextField fullWidth size="small" label="المرجع" value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} />
             <TextField fullWidth size="small" label="طريقة الدفع" value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} />
-            <Alert severity="info">{paymentSource === 'مالك مباشر' ? 'الدفع المباشر يزيد تمويل المشروع ولا يخصم من النقدية المكتبية.' : 'الدفع من المكتب يخصم من النقدية المكتبية ولا يزيد تمويل المالك.'}</Alert>
+            <Alert severity="info">
+              {paymentSource === 'مالك مباشر'
+                ? 'الدفع المباشر من المالك يُحتسب كتمويل مالك ولا يخصم من النقدية المكتبية.'
+                : paymentSource === 'مهندس'
+                  ? 'الدفع من عهدة المهندس يخصم من رصيد عهدة المهندس ولا يزيد تمويل المالك.'
+                  : 'الدفع من المكتب يخصم من النقدية المكتبية ولا يزيد تمويل المالك.'}
+            </Alert>
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button disabled={saving} onClick={() => setPaymentOpen(false)}>إلغاء</Button>
-          <Button variant="contained" color="success" disabled={saving || !paymentProjectId || !paymentStatement || !paymentAmount} onClick={() => void handlePayment()}>حفظ الدفع</Button>
+          <Button variant="contained" color="success" disabled={saving || !paymentProjectId || !selectedPayableSource || !paymentAmount} onClick={() => void handlePayment()}>حفظ الدفع</Button>
         </DialogActions>
       </Dialog>
+
+      <Dialog open={Boolean(attachmentsTarget)} onClose={() => !attachmentUploading && setAttachmentsTarget(null)} fullWidth maxWidth="sm" fullScreen={downSM}>
+        <DialogTitle>{attachmentsTarget?.title || 'المرفقات'}</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={1.5}>
+            {attachmentError && (
+              <Alert
+                severity="error"
+                action={
+                  failedAttachmentFile ? (
+                    <Button color="inherit" size="small" disabled={attachmentUploading} onClick={() => void uploadEntityAttachment(failedAttachmentFile)}>
+                      إعادة المحاولة
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {attachmentError}
+              </Alert>
+            )}
+            <Box>
+              <Button component="label" variant="contained" size="small" disabled={attachmentUploading}>
+                {attachmentUploading ? 'جاري الرفع...' : 'إضافة مرفق'}
+                <input
+                  hidden
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.doc,.docx"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void uploadEntityAttachment(file);
+                    e.target.value = '';
+                  }}
+                />
+              </Button>
+            </Box>
+            {attachmentsLoading ? (
+              <Skeleton variant="rounded" height={60} />
+            ) : entityAttachments.length === 0 ? (
+              <Typography color="text.secondary">لا توجد مرفقات مسجلة حتى الآن.</Typography>
+            ) : (
+              entityAttachments.map((file) => (
+                <Card key={file.id} variant="outlined">
+                  <CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                      <Box minWidth={0}>
+                        <Typography variant="body2" fontWeight={700} noWrap>{file.originalFileName}</Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {Math.ceil(file.sizeInBytes / 1024)} ك.ب · {new Date(file.uploadedAtUtc).toLocaleString('ar-EG-u-nu-latn')}
+                        </Typography>
+                      </Box>
+                      <Stack direction="row" spacing={0.5}>
+                        <Button size="small" variant="outlined" startIcon={<IconEye size={14} />} onClick={() => void openAttachmentPreview(file)}>عرض</Button>
+                        <Button size="small" startIcon={<IconDownload size={14} />} onClick={() => void handleAttachmentDownload(file)}>تحميل</Button>
+                      </Stack>
+                    </Stack>
+                  </CardContent>
+                </Card>
+              ))
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setAttachmentsTarget(null)}>إغلاق</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(previewAttachment)} onClose={closeAttachmentPreview} fullWidth maxWidth="md">
+        <DialogTitle>{previewAttachment?.file.originalFileName}</DialogTitle>
+        <DialogContent dividers sx={{ display: 'grid', placeItems: 'center', minHeight: 360 }}>
+          {previewAttachment && (previewAttachment.file.contentType?.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(previewAttachment.file.originalFileName)) ? (
+            <Box component="img" src={previewAttachment.url} alt={previewAttachment.file.originalFileName} sx={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain' }} />
+          ) : previewAttachment && (previewAttachment.file.contentType === 'application/pdf' || previewAttachment.file.originalFileName.toLowerCase().endsWith('.pdf')) ? (
+            <Box component="iframe" src={previewAttachment.url} title={previewAttachment.file.originalFileName} sx={{ width: '100%', height: '70vh', border: 0 }} />
+          ) : (
+            <Button variant="contained" startIcon={<IconDownload size={16} />} onClick={() => previewAttachment && void handleAttachmentDownload(previewAttachment.file)}>
+              تحميل الملف
+            </Button>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={closeAttachmentPreview}>إغلاق</Button>
+        </DialogActions>
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(pendingCancelPayment)}
+        title="تأكيد إلغاء دفعة المقاول"
+        message="سيتم تنفيذ إلغاء مالي مدقق لهذه الدفعة وإعادة احتساب رصيد المقاول والمشروع مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟"
+        onCancel={() => setPendingCancelPayment(null)}
+        onConfirm={() => void confirmCancelPayment()}
+      />
 
       <Dialog open={!!editPayment} onClose={() => !saving && setEditPayment(null)} fullWidth maxWidth="xs" fullScreen={downSM}>
         <DialogTitle>تصحيح دفعة المقاول</DialogTitle>

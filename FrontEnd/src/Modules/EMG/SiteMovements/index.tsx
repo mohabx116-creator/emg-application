@@ -114,6 +114,9 @@ export default function EmgSiteMovements() {
   const downMD = useMediaQuery(theme.breakpoints.down('md'));
   const { user } = useAuth();
   const canCreate = Boolean(user?.permissions?.includes('site-movements.create'));
+  const canDelete = Boolean(
+    user?.permissions?.includes('transactions.cancel') || user?.permissions?.includes('site-movements.delete')
+  );
   const canCreateSupplier = Boolean(user?.permissions?.includes('suppliers.create') || user?.permissions?.includes('suppliers.manage'));
   const id = Number(projectId);
 
@@ -129,6 +132,12 @@ export default function EmgSiteMovements() {
   const draft = useAttachmentPreparation(`${id}:${createOpen}:${header.supplierId}:${header.contractorId}`);
   const attachments = draft.entries.map(entry => entry.result?.file ?? entry.original);
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
+  const [failedUploadBatch, setFailedUploadBatch] = useState<{
+    entityType: string;
+    entityId: number;
+    files: Array<{ file: File; error: string }>;
+  } | null>(null);
+  const [retryingUploads, setRetryingUploads] = useState(false);
   const [suggestion, setSuggestion] = useState<EmgEntrySuggestion | null>(null);
   const [suggesting, setSuggesting] = useState(false);
 
@@ -300,14 +309,52 @@ export default function EmgSiteMovements() {
     const matchedSupplier = suggestion.matchedSupplierName
       ? activeSuppliers.find((item) => item.name === suggestion.matchedSupplierName)
       : undefined;
-    setHeader((current) => ({
-      ...current,
-      movementType: suggestion.suggestedMovementType || current.movementType,
-      expenseCategory: suggestion.suggestedExpenseCategory || current.expenseCategory,
-      supplierId: matchedSupplier ? String(matchedSupplier.id) : current.supplierId
-    }));
+    setHeader((current) => {
+      // Never silently flip an expense into incoming funding, and never restore a stale supplier ID when not in supplier mode.
+      const nextMovementType =
+        suggestion.suggestedMovementType && !(current.movementType === 'مصروفات' && suggestion.suggestedMovementType === 'وارد')
+          ? suggestion.suggestedMovementType
+          : current.movementType;
+      const nextCategory = suggestion.suggestedExpenseCategory || current.expenseCategory;
+      return {
+        ...current,
+        movementType: nextMovementType,
+        expenseCategory: nextCategory,
+        workCategory: current.workCategory || nextCategory,
+        supplierId: current.counterpartyType === 'مورد' && matchedSupplier ? String(matchedSupplier.id) : current.supplierId
+      };
+    });
     if (suggestion.suggestedUnit) {
       setLines((prev) => prev.map((l, idx) => (idx === 0 && !l.unit ? { ...l, unit: suggestion.suggestedUnit } : l)));
+    }
+  };
+
+  const retryFailedUploads = async () => {
+    if (!failedUploadBatch || retryingUploads) return;
+    setRetryingUploads(true);
+    const remaining: Array<{ file: File; error: string }> = [];
+    for (const item of failedUploadBatch.files) {
+      try {
+        await uploadEmgAttachment(failedUploadBatch.entityType, failedUploadBatch.entityId, item.file, { prepared: true });
+      } catch (error: any) {
+        remaining.push({
+          file: item.file,
+          error: error?.response?.data?.message || error?.message || 'تعذر رفع المرفق.'
+        });
+      }
+    }
+    setRetryingUploads(false);
+    if (remaining.length === 0) {
+      setFailedUploadBatch(null);
+      setMessage({ severity: 'success', text: 'تمت إعادة رفع جميع المرفقات بنجاح دون تكرار الحركة المالية.' });
+      await invalidateEmgFinancialCaches().catch(() => undefined);
+      load();
+    } else {
+      setFailedUploadBatch({ ...failedUploadBatch, files: remaining });
+      setMessage({
+        severity: 'warning',
+        text: `لا يزال تعذر رفع ${remaining.length} مرفق (${remaining[0].error}). يمكنك إعادة المحاولة.`
+      });
     }
   };
 
@@ -329,13 +376,22 @@ export default function EmgSiteMovements() {
       setMessage({ severity: 'error', text: 'يجب أن يكون الدفع الجزئي أكبر من صفر ولا يتجاوز إجمالي الفاتورة.' });
       return;
     }
+    if (header.counterpartyType === 'مورد' && !header.supplierId) {
+      setMessage({ severity: 'error', text: 'يرجى اختيار المورد أو تغيير نوع الطرف إلى «بدون طرف».' });
+      return;
+    }
+    if (header.counterpartyType === 'مقاول' && !header.contractorId) {
+      setMessage({ severity: 'error', text: 'يرجى اختيار المقاول أو تغيير نوع الطرف إلى «بدون طرف».' });
+      return;
+    }
     if (header.counterpartyType === 'مقاول' && header.contractorId && header.paymentMode !== 'credit') {
-      setMessage({ severity: 'error', text: 'الحركة المرتبطة بمقاول تُسجل أولاً كآجل. لا يمكن ترحيل النقدي أو الجزئي هنا قبل إنشاء كشف مقاول واعتماده؛ غيّر طريقة الدفع إلى «آجل» ثم استخدم مسار دفعات المقاولين حتى لا تُفقد الدفعة المدخلة.' });
+      setMessage({ severity: 'error', text: 'الحركة المرتبطة بمقاول تُسجل أولاً كآجل، ثم تُسدَّد مباشرة أو عبر كشوف المقاول من «كشوف وحسابات المقاولين».' });
       return;
     }
     if (!draft.beginSubmit()) return;
     setSaving(true);
     setMessage(null);
+    setFailedUploadBatch(null);
     try {
       const paymentDetailsSuffix =
         header.paymentMode === 'partial' && header.partialPaidAmount
@@ -349,7 +405,7 @@ export default function EmgSiteMovements() {
       const createdMovements: EmgSiteMovement[] = [];
       let attachmentEntityType = 'site-movement';
       let attachmentEntityId: number | null = null;
-      if (header.supplierId) {
+      if (header.counterpartyType === 'مورد' && header.supplierId) {
         const total = validLines.reduce((sum, line) => sum + computeLineTotal(line), 0);
         if (header.currency !== 'EGP') {
           setMessage({ severity: 'error', text: 'فواتير الموردين مدعومة بالجنيه المصري فقط.' });
@@ -407,25 +463,33 @@ export default function EmgSiteMovements() {
         attachmentEntityId = created[0]?.id ?? null;
       }
 
-      let uploadFailures = 0;
+      const failedUploads: Array<{ file: File; error: string }> = [];
       if (attachments.length > 0 && attachmentEntityId) {
         for (const file of attachments) {
           try {
             await uploadEmgAttachment(attachmentEntityType, attachmentEntityId, file, { prepared: true });
-          } catch {
-            uploadFailures += 1;
+          } catch (uploadError: any) {
+            failedUploads.push({
+              file,
+              error: uploadError?.response?.data?.message || uploadError?.message || 'تعذر رفع المرفق.'
+            });
           }
         }
       }
 
-      void invalidateEmgFinancialCaches().catch(() => undefined);
+      await invalidateEmgFinancialCaches().catch(() => undefined);
 
       const countLabel = createdMovements.length > 1 ? `تم تسجيل ${createdMovements.length} بنود وترحيلها مباشرة بنجاح.` : 'تم تسجيل حركة الموقع وترحيلها مباشرة بنجاح.';
-      setMessage(
-        uploadFailures > 0
-          ? { severity: 'warning', text: `${countLabel} تعذر رفع ${uploadFailures} مرفق؛ يمكنك إعادة الرفع من تفاصيل الحركة.` }
-          : { severity: 'success', text: countLabel }
-      );
+      if (failedUploads.length > 0 && attachmentEntityId) {
+        setFailedUploadBatch({ entityType: attachmentEntityType, entityId: attachmentEntityId, files: failedUploads });
+        setMessage({
+          severity: 'warning',
+          text: `${countLabel} تعذر رفع ${failedUploads.length} مرفق (${failedUploads[0].error}). يمكنك إعادة المحاولة دون تكرار الحركة المالية.`
+        });
+      } else {
+        setFailedUploadBatch(null);
+        setMessage({ severity: 'success', text: countLabel });
+      }
 
       setLines([createEmptyLine()]);
       draft.reset();
@@ -466,11 +530,16 @@ export default function EmgSiteMovements() {
       if (movement.invoiceId) await deleteEmgSupplierInvoice(movement.invoiceId);
       else await deleteEmgTransaction('site-movement', movement.id);
       await invalidateEmgFinancialCaches();
-      setMessage({ severity: 'success', text: 'تم حذف الحركة نهائيًا.' });
+      setMessage({
+        severity: 'success',
+        text: movement.invoiceId
+          ? 'تم إلغاء فاتورة المورد المرتبطة وتحديث الأرصدة مع الاحتفاظ بسجل التدقيق.'
+          : 'تم تنفيذ الإلغاء المالي المدقق للحركة وتحديث الأرصدة مع الاحتفاظ بالمرفقات وسجل التدقيق.'
+      });
       if (drawerMovement?.id === movement.id) setDrawerMovement(null);
       load();
     } catch (error: any) {
-      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر حذف الحركة.' });
+      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر إلغاء الحركة.' });
     }
   };
 
@@ -623,7 +692,8 @@ export default function EmgSiteMovements() {
 
                         <Stack direction="row" justifyContent="space-between" alignItems="center">
                           <Typography variant="caption" color="text.secondary">
-                            {new Date(movement.movementDate).toLocaleDateString('ar-EG-u-nu-latn')} · {movement.supplierName || 'بدون مورد'} ·{' '}
+                            {new Date(movement.movementDate).toLocaleDateString('ar-EG-u-nu-latn')} ·{' '}
+                            {movement.contractorName ? `مقاول: ${movement.contractorName}` : movement.supplierName || 'بدون طرف'} ·{' '}
                             {paymentStateLabel(movement)}
                           </Typography>
                           <WorkStatusChip status={movement.status} />
@@ -716,7 +786,9 @@ export default function EmgSiteMovements() {
                         <Chip size="small" variant="outlined" label={movement.movementType} sx={{ fontWeight: 600 }} />
                       </TableCell>
                       <TableCell>
-                        <Typography variant="body2">{movement.supplierName || 'بدون مورد'}</Typography>
+                        <Typography variant="body2">
+                          {movement.contractorName ? `مقاول: ${movement.contractorName}` : movement.supplierName || 'بدون طرف'}
+                        </Typography>
                         <Typography variant="caption" color="text.secondary">
                           {paymentStateLabel(movement)}
                         </Typography>
@@ -732,9 +804,11 @@ export default function EmgSiteMovements() {
                           <Button component={Link} to={`/emg/site-movements/${movement.id}`} size="small" startIcon={<IconEye size={14} />}>
                             التفاصيل
                           </Button>
-                          <Button size="small" color="error" onClick={() => void deleteMovement(movement)} startIcon={<IconTrash size={14} />}>
-                            حذف
-                          </Button>
+                          {canDelete && movement.status !== 'ملغى' && movement.status !== 'محذوف' && (
+                            <Button size="small" color="error" onClick={() => void deleteMovement(movement)} startIcon={<IconTrash size={14} />}>
+                              إلغاء
+                            </Button>
+                          )}
                         </Stack>
                       </TableCell>
                     </TableRow>
@@ -796,7 +870,7 @@ export default function EmgSiteMovements() {
               {[
                 ['الوصف', drawerMovement.description],
                 ['البند', drawerMovement.expenseCategory || '—'],
-                ['المورد', drawerMovement.supplierName || 'بدون مورد'],
+                ['الطرف', drawerMovement.contractorName ? `مقاول: ${drawerMovement.contractorName}` : drawerMovement.supplierName || 'بدون طرف'],
                 ['التاريخ', new Date(drawerMovement.movementDate).toLocaleDateString('ar-EG-u-nu-latn')],
                 ['الكمية × السعر', drawerMovement.quantity ? `${drawerMovement.quantity} ${drawerMovement.unit || ''} × ${drawerMovement.unitPrice ?? 0}` : 'مبلغ مباشر'],
                 ['دُفع إلى', drawerMovement.paidTo || '—'],
@@ -826,22 +900,41 @@ export default function EmgSiteMovements() {
               >
                 فتح الصفحة الكاملة والتصحيح
               </Button>
-              <Button
-                variant="outlined"
-                color="error"
-                onClick={() => void deleteMovement(drawerMovement)}
-                sx={{ borderRadius: 2, minHeight: 44, fontWeight: 700 }}
-              >
-                حذف
-              </Button>
+              {canDelete && drawerMovement.status !== 'ملغى' && drawerMovement.status !== 'محذوف' && (
+                <Button
+                  variant="outlined"
+                  color="error"
+                  onClick={() => void deleteMovement(drawerMovement)}
+                  sx={{ borderRadius: 2, minHeight: 44, fontWeight: 700 }}
+                >
+                  إلغاء
+                </Button>
+              )}
             </Stack>
           </Stack>
         )}
       </Drawer>
+      {failedUploadBatch && (
+        <Alert
+          severity="warning"
+          sx={{ mt: 2 }}
+          action={
+            <Button color="inherit" size="small" disabled={retryingUploads} onClick={() => void retryFailedUploads()}>
+              {retryingUploads ? 'جاري إعادة الرفع...' : `إعادة رفع (${failedUploadBatch.files.length})`}
+            </Button>
+          }
+        >
+          فشل رفع {failedUploadBatch.files.length} مرفق بعد حفظ الحركة المالية: {failedUploadBatch.files[0]?.error}
+        </Alert>
+      )}
       <ConfirmDialog
         open={Boolean(pendingDelete)}
-        title="تأكيد حذف الحركة"
-        message="هل تريد حذف هذه الحركة نهائيًا؟"
+        title={pendingDelete?.invoiceId ? 'تأكيد إلغاء فاتورة المورد المرتبطة' : 'تأكيد إلغاء الحركة المالية'}
+        message={
+          pendingDelete?.invoiceId
+            ? `هذه الحركة مرتبطة بفاتورة مورد رقم #${pendingDelete.invoiceId}. سيؤدي هذا الإجراء إلى إلغاء الفاتورة بالكامل بكل بنودها (إن لم توجد دفعات تمنع ذلك). لتعديل بند واحد فقط، افتح التفاصيل لتسجيل تصحيح محاسبي.`
+            : 'سيتم تنفيذ إلغاء/عكس مالي مدقق لهذه الحركة وإخراجها من الأرصدة المرحّلة مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟'
+        }
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => void confirmDeleteMovement()}
       />

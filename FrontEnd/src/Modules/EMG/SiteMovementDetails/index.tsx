@@ -1,4 +1,5 @@
 import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
+import { invalidateEmgFinancialCaches } from 'hooks/useEmgData';
 import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -174,21 +175,45 @@ export default function EmgSiteMovementDetails() {
   const isImage = previewFile?.contentType.startsWith('image/') ?? false;
   const isPdf = previewFile?.contentType === 'application/pdf' || previewFile?.originalFileName.toLowerCase().endsWith('.pdf');
 
-  const uploadAttachment = async (file: File) => {
+  const [failedAttachment, setFailedAttachment] = useState<{ file: File; error: string } | null>(null);
+  const [pendingSettlementCancel, setPendingSettlementCancel] = useState<EmgSiteMovementSettlement | null>(null);
+
+  const uploadAttachment = async (file: File, alreadyPrepared = false) => {
     const currentMovement = movement;
     if (!currentMovement) return;
     setUploading(true);
     setMessage(null);
     try {
-      const [prepared] = await draft.select([file]);
-      if (!prepared) return;
-      await uploadEmgAttachment(currentMovement.invoiceId ? 'supplier-invoice' : 'site-movement', currentMovement.invoiceId ?? id, prepared.file, { prepared: true });
+      let uploadFile = file;
+      if (!alreadyPrepared) {
+        const [prepared] = await draft.select([file]);
+        if (!prepared) return;
+        uploadFile = prepared.file;
+      }
+      await uploadEmgAttachment(
+        currentMovement.invoiceId ? 'supplier-invoice' : 'site-movement',
+        currentMovement.invoiceId ?? id,
+        uploadFile,
+        { prepared: true }
+      );
+      setFailedAttachment(null);
       setMessage({ severity: 'success', text: 'تم رفع المرفق بنجاح.' });
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       await load();
     } catch (error: any) {
-      setMessage({ severity: 'error', text: error?.message || 'تعذر رفع المرفق.' });
+      const errText = error?.response?.data?.message || error?.message || 'تعذر رفع المرفق.';
+      setFailedAttachment({ file, error: errText });
+      setMessage({ severity: 'error', text: errText });
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleDownload = async (file: EmgAttachment) => {
+    try {
+      await downloadEmgAttachment(file.id, file.originalFileName);
+    } catch (error: any) {
+      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر تحميل المرفق.' });
     }
   };
 
@@ -226,10 +251,11 @@ export default function EmgSiteMovementDetails() {
         isPaid: movement.isPaid
       });
       setEditOpen(false);
-      setMessage({ severity: 'success', text: 'تم تعديل الحركة بنجاح.' });
+      setMessage({ severity: 'success', text: 'تم تعديل الحركة وتحديث الأرصدة بنجاح.' });
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       await load();
     } catch (error: any) {
-      setMessage({ severity: 'error', text: error?.message || 'تعذر تعديل الحركة.' });
+      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر تعديل الحركة.' });
     } finally {
       setBusy(false);
     }
@@ -263,9 +289,10 @@ export default function EmgSiteMovementDetails() {
     try {
       if (movement.invoiceId) await deleteEmgSupplierInvoice(movement.invoiceId);
       else await deleteEmgTransaction('site-movement', movement.id);
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       navigate(`/emg/projects/${movement.projectId}/movements`);
     } catch (error: any) {
-      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر حذف الحركة.' });
+      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر إلغاء الحركة.' });
     } finally {
       setBusy(false);
     }
@@ -307,7 +334,8 @@ export default function EmgSiteMovementDetails() {
       if (settlementEditId) await correctEmgTransaction('site-settlement', settlementEditId, values, 'تصحيح تسوية حركة الموقع');
       else await createEmgSiteMovementSettlement(movement.id, values);
       setSettlementOpen(false);
-      setMessage({ severity: 'success', text: settlementEditId ? 'تم تصحيح التسوية بنجاح.' : 'تم تسجيل التسوية بنجاح.' });
+      setMessage({ severity: 'success', text: settlementEditId ? 'تم تصحيح التسوية وتحديث الأرصدة بنجاح.' : 'تم تسجيل التسوية وتحديث الأرصدة بنجاح.' });
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       await load();
     } catch (error: any) {
       setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر حفظ التسوية.' });
@@ -316,13 +344,21 @@ export default function EmgSiteMovementDetails() {
     }
   };
 
-  const cancelSettlement = async (settlement: EmgSiteMovementSettlement) => {
-    if (!canDelete || !window.confirm('سيؤدي إلغاء هذه التسوية إلى إعادة احتساب الرصيد المستحق. هل تريد المتابعة؟')) return;
+  const cancelSettlement = (settlement: EmgSiteMovementSettlement) => {
+    if (!canDelete) return;
+    setPendingSettlementCancel(settlement);
+  };
+
+  const confirmCancelSettlement = async () => {
+    const settlement = pendingSettlementCancel;
+    setPendingSettlementCancel(null);
+    if (!canDelete || !settlement) return;
     setBusy(true);
     setMessage(null);
     try {
       await deleteEmgTransaction('site-settlement', settlement.id);
       setMessage({ severity: 'success', text: 'تم إلغاء التسوية وإعادة احتساب الرصيد.' });
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       await load();
     } catch (error: any) {
       setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر إلغاء التسوية.' });
@@ -391,7 +427,7 @@ export default function EmgSiteMovementDetails() {
           {[
             ['نوع الحركة', movement.movementType],
             ['البند', movement.expenseCategory || '—'],
-            ['المورد أو المقاول', movement.supplierName || '—'],
+            ['المورد أو المقاول', movement.contractorName ? `مقاول: ${movement.contractorName}` : movement.supplierName || 'بدون طرف'],
             ['تاريخ الحركة', new Date(movement.movementDate).toLocaleDateString('ar-EG-u-nu-latn')],
             ['الكمية', movement.quantity == null ? '—' : `${movement.quantity} ${movement.unit || ''}`],
             ['سعر الوحدة', movement.unitPrice == null ? '—' : formatMoney(movement.unitPrice, movement.currency)],
@@ -449,14 +485,27 @@ export default function EmgSiteMovementDetails() {
           {settlements.length === 0 && <Typography color="text.secondary">لا توجد تسويات مسجلة حتى الآن.</Typography>}
         </Stack>
         <Divider sx={{ my: 2 }} />
-        {canUpdate && movement.status !== 'محذوف' && (
+        {(canUpdate || canDelete) && movement.status !== 'محذوف' && movement.status !== 'ملغى' && (
           <>
             <Divider sx={{ my: 2 }} />
-            <Stack direction="row" spacing={1}>
-              <Button disabled={busy} onClick={() => { setMessage(null); setEditOpen(true); }} startIcon={<IconEdit size={16} />}>
-                تصحيح
-              </Button>
-              <Button color="error" disabled={busy} onClick={removePermanently} startIcon={<IconTrash size={16} />}>حذف</Button>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              {canUpdate && (
+                <Button
+                  disabled={busy}
+                  onClick={() => {
+                    setMessage(null);
+                    setEditOpen(true);
+                  }}
+                  startIcon={<IconEdit size={16} />}
+                >
+                  تصحيح
+                </Button>
+              )}
+              {canDelete && (
+                <Button color="error" disabled={busy} onClick={removePermanently} startIcon={<IconTrash size={16} />}>
+                  {movement.invoiceId ? 'إلغاء فاتورة المورد المرتبطة' : 'إلغاء الحركة'}
+                </Button>
+              )}
             </Stack>
           </>
         )}
@@ -486,6 +535,19 @@ export default function EmgSiteMovementDetails() {
             }
           >
             <EmgAttachmentQualityControl preserveOriginal={draft.originalQuality} onChange={draft.changeQuality} attachment={draft.entries[0]?.result} disabled={uploading} />
+            {failedAttachment && (
+              <Alert
+                severity="error"
+                sx={{ mb: 1.5 }}
+                action={
+                  <Button color="inherit" size="small" disabled={uploading} onClick={() => void uploadAttachment(failedAttachment.file, true)}>
+                    إعادة المحاولة
+                  </Button>
+                }
+              >
+                فشل رفع «{failedAttachment.file.name}»: {failedAttachment.error}
+              </Alert>
+            )}
             <Stack spacing={1.25}>
               {attachments.map((file) => (
                 <Card key={file.id} sx={{ border: '1px solid', borderColor: 'divider', boxShadow: 1 }}>
@@ -513,7 +575,7 @@ export default function EmgSiteMovementDetails() {
                         </Button>
                         <Button
                           size="small"
-                          onClick={() => downloadEmgAttachment(file.id, file.originalFileName)}
+                          onClick={() => void handleDownload(file)}
                           startIcon={<IconDownload size={15} />}
                         >
                           تحميل
@@ -669,7 +731,24 @@ export default function EmgSiteMovementDetails() {
           )}
         </DialogContent>
       </Dialog>
-      <ConfirmDialog open={confirmRemoveOpen} title="تأكيد حذف الحركة" message="هل تريد حذف الحركة نهائيًا؟" onCancel={() => setConfirmRemoveOpen(false)} onConfirm={() => void confirmRemovePermanently()} />
+      <ConfirmDialog
+        open={confirmRemoveOpen}
+        title={movement.invoiceId ? 'تأكيد إلغاء فاتورة المورد المرتبطة' : 'تأكيد إلغاء الحركة المالية'}
+        message={
+          movement.invoiceId
+            ? `هذه الحركة مرتبطة بفاتورة مورد رقم #${movement.invoiceId}. سيؤدي هذا الإجراء إلى إلغاء الفاتورة بالكامل بكل بنودها (إن لم توجد دفعات تمنع ذلك).`
+            : 'سيتم تنفيذ إلغاء/عكس مالي مدقق لهذه الحركة وإخراجها من الأرصدة المرحّلة مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟'
+        }
+        onCancel={() => setConfirmRemoveOpen(false)}
+        onConfirm={() => void confirmRemovePermanently()}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingSettlementCancel)}
+        title="تأكيد إلغاء التسوية"
+        message="سيؤدي إلغاء هذه التسوية إلى إعادة احتساب الرصيد المستحق للحركة وتحديث الأرصدة. هل تريد المتابعة؟"
+        onCancel={() => setPendingSettlementCancel(null)}
+        onConfirm={() => void confirmCancelSettlement()}
+      />
     </Box>
   );
 }

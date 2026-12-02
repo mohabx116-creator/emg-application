@@ -18,7 +18,7 @@ installAuthInterceptors(axiosServices);
 axiosServices.interceptors.response.use(response => {
   const { method, url = '' } = response.config;
   if (['post', 'put', 'patch', 'delete'].includes(method ?? '') &&
-      /^\/api\/(projects|site-movements|excavation|concrete|steel|finishing|advances|suppliers|contractors|attendance|transactions|workflow)(\/|$)/.test(url)) {
+      /^\/api\/(projects|site-movements|excavation|concrete|steel|finishing|advances|suppliers|contractors|attendance|transactions|workflow|imports|attachments)(\/|$)/.test(url)) {
     void mutate(key => Array.isArray(key) && String(key[0]).startsWith('emg/'), undefined, { revalidate: true }).catch(() => undefined);
   }
   return response;
