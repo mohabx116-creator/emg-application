@@ -289,7 +289,9 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(item => item.Contractor).WithMany().HasForeignKey(item => item.ContractorId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(item => item.ContractorStatement).WithMany().HasForeignKey(item => item.ContractorStatementId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(item => item.SiteMovement).WithMany().HasForeignKey(item => item.SiteMovementId).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(item => new { item.ProjectId, item.ContractorId, item.PaymentDate });
+            entity.HasIndex(item => item.SiteMovementId);
         });
 
         modelBuilder.Entity<Attachment>(entity =>

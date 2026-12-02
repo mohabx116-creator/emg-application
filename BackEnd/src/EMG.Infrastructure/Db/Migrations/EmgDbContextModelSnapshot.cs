@@ -445,6 +445,9 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<int?>("ContractorStatementId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("SiteMovementId")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -508,6 +511,8 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.HasIndex("ContractorId");
 
                     b.HasIndex("ContractorStatementId");
+
+                    b.HasIndex("SiteMovementId");
 
                     b.HasIndex("ProjectId", "ContractorId", "PaymentDate");
 
@@ -2693,6 +2698,11 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasForeignKey("ContractorStatementId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("EMG.Domain.Entities.SiteMovement", "SiteMovement")
+                        .WithMany()
+                        .HasForeignKey("SiteMovementId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("EMG.Domain.Entities.Project", "Project")
                         .WithMany()
                         .HasForeignKey("ProjectId")
@@ -2702,6 +2712,8 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Navigation("Contractor");
 
                     b.Navigation("ContractorStatement");
+
+                    b.Navigation("SiteMovement");
 
                     b.Navigation("Project");
                 });

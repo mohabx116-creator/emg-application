@@ -131,8 +131,12 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
         var settled = await db.SiteMovementSettlementAllocations
             .Where(a => a.SiteMovementId == id && (a.Settlement.Status == "معتمد" || a.Settlement.Status == "مرحّل"))
             .SumAsync(a => (decimal?)a.Amount, cancellationToken) ?? 0m;
+        var contractorPaid = await db.ContractorPayments
+            .Where(item => item.SiteMovementId == id && item.Status != "ملغى")
+            .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
         if (allocated is > 0 && (currency != movement.Currency || decimal.Round(amount, 2) < allocated.Value)) return null;
         if (currency != movement.Currency || decimal.Round(amount, 2) < settled) return null;
+        if (contractorPaid > 0 && (currency != movement.Currency || request.ContractorId != movement.ContractorId || decimal.Round(amount, 2) < contractorPaid)) return null;
         if (currency != movement.Currency && await db.ContractorStatementLines.AnyAsync(
             line => line.SourceEntityType == "site-movement" && line.SourceEntityId == id, cancellationToken)) return null;
         var previousStatus = movement.Status;
@@ -173,7 +177,8 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
         if (movement is null || (!isAdmin && (userId is null || !await CanManageAsync(movement, userId.Value, hasOverridePermission, cancellationToken)))) return false;
         if (await db.AdvanceAllocations.AnyAsync(item => item.SiteMovementId == id, cancellationToken) ||
             await db.SiteMovementSettlementAllocations.AnyAsync(item => item.SiteMovementId == id, cancellationToken) ||
-            await db.ContractorStatementLines.AnyAsync(item => item.SourceEntityType == "site-movement" && item.SourceEntityId == id, cancellationToken)) return false;
+            await db.ContractorStatementLines.AnyAsync(item => item.SourceEntityType == "site-movement" && item.SourceEntityId == id, cancellationToken) ||
+            await db.ContractorPayments.AnyAsync(item => item.SiteMovementId == id && item.Status != "ملغى", cancellationToken)) return false;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.WorkflowActions.Where(item => item.EntityType == "site-movement" && item.EntityId == id).ExecuteDeleteAsync(cancellationToken);
         await db.Attachments.Where(item => item.EntityType == "site-movement" && item.EntityId == id).ExecuteDeleteAsync(cancellationToken);

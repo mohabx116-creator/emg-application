@@ -90,6 +90,8 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
             "supplier-invoice" => await db.SupplierInvoices.Where(item => item.Id == entityId)
                 .Select(item => (int?)item.ProjectId).FirstOrDefaultAsync(cancellationToken),
             "site-movement" => await db.SiteMovements.Where(item => item.Id == entityId).Select(item => (int?)item.ProjectId).FirstOrDefaultAsync(cancellationToken),
+            "contractor-payment" => await db.ContractorPayments.Where(item => item.Id == entityId).Select(item => (int?)item.ProjectId).FirstOrDefaultAsync(cancellationToken),
+            "contractor-statement" => await db.ContractorStatements.Where(item => item.Id == entityId).Select(item => (int?)item.ProjectId).FirstOrDefaultAsync(cancellationToken),
             "excavation" => await db.ExcavationRecords.Where(item => item.Id == entityId).Select(item => (int?)item.ProjectId).FirstOrDefaultAsync(cancellationToken),
             "concrete" => await db.ConcreteRecords.Where(item => item.Id == entityId).Select(item => (int?)item.ProjectId).FirstOrDefaultAsync(cancellationToken),
             "steel" => await db.SteelRecords.Where(item => item.Id == entityId).Select(item => (int?)item.ProjectId).FirstOrDefaultAsync(cancellationToken),

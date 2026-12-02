@@ -19,7 +19,8 @@ public sealed class AttachmentsController(IAttachmentsService attachmentsService
 
     [HttpPost("{entityType}/{entityId:int}")]
     [PermissionAuthorize("attachments.upload")]
-    [RequestSizeLimit(20 * 1024 * 1024)]
+    [RequestSizeLimit(21 * 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 21 * 1024 * 1024)]
     public async Task<ActionResult<AttachmentSummary>> Upload(string entityType, int entityId, IFormFile file, CancellationToken cancellationToken)
     {
         if (file is null) return BadRequest(new { message = "الملف مطلوب." });
