@@ -95,7 +95,7 @@ public sealed class DirectPostingTests
     }
 
     [Fact]
-    public async Task CreatorCanCorrectAndPermanentlyDeleteWithoutExtraPermission()
+    public async Task CreatorCanCorrectAndReverseMovementWithAuditTrail()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -119,10 +119,10 @@ public sealed class DirectPostingTests
         Assert.Equal("تصحيح", corrected!.Action);
         Assert.Equal(125m, await db.SiteMovements.Where(x => x.Id == movement.Id).Select(x => x.TotalAmount).SingleAsync());
         var deleted = await service.DeleteAsync("site-movement", movement.Id, 7, false, false, CancellationToken.None);
-        Assert.Equal("حذف", deleted!.Action);
-        Assert.Null(await db.SiteMovements.SingleOrDefaultAsync(x => x.Id == movement.Id));
-        Assert.DoesNotContain(await db.WorkflowActions.ToListAsync(), x => x.EntityType == "site-movement" && x.EntityId == movement.Id);
-        Assert.Contains(await db.SecurityAuditLogs.ToListAsync(), x => x.Action == "transaction.deleted" && x.EntityType == "site-movement" && x.EntityId == movement.Id);
+        Assert.Equal("إلغاء", deleted!.Action);
+        Assert.Equal("ملغى", (await db.SiteMovements.SingleAsync(x => x.Id == movement.Id)).Status);
+        Assert.Contains(await db.WorkflowActions.ToListAsync(), x => x.EntityType == "site-movement" && x.EntityId == movement.Id);
+        Assert.Contains(await db.SecurityAuditLogs.ToListAsync(), x => x.Action == "transaction.cancelled" && x.EntityType == "site-movement" && x.EntityId == movement.Id);
     }
 
     [Fact]

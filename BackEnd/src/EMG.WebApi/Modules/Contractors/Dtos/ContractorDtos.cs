@@ -3,7 +3,20 @@ namespace EMG.Api.Modules.Contractors.Dtos;
 public sealed record CreateContractorRequest(string Name, string? Phone, string? TaxNumber, string? Notes);
 public sealed record ContractorSummary(int Id, string Name, string Phone, string TaxNumber, string Notes, bool IsActive)
 {
+    public IReadOnlyList<ContractorAccountSource> AccountSources { get; init; } = [];
+    public IEnumerable<ContractorAccountBalance> AccountBalances => AccountSources
+        .GroupBy(row => (row.ProjectId, row.Currency))
+        .Select(group => new ContractorAccountBalance(group.Key.ProjectId, group.Key.Currency,
+            group.Sum(row => row.Obligation), group.Sum(row => row.Paid)));
     public IReadOnlyList<ContractorHistoricalBalance> HistoricalBalances { get; init; } = [];
+}
+public sealed record ContractorAccountBalance(int ProjectId, string Currency, decimal Obligation, decimal Paid)
+{
+    public decimal Outstanding => Obligation - Paid;
+}
+public sealed record ContractorAccountSource(int ContractorId, int ProjectId, string Currency, string SourceType, long SourceId, decimal Obligation, decimal Paid, int? StatementId = null, int? MovementId = null)
+{
+    public decimal Outstanding => Obligation - Paid;
 }
 public sealed record ContractorHistoricalBalance(int ProjectId, string ProjectName, string Currency, decimal Works, decimal Settlements);
 public sealed record CreateContractRequest(int ProjectId, string ContractNumber, string Currency, DateTime? StartsOn, DateTime? EndsOn, string? Terms);

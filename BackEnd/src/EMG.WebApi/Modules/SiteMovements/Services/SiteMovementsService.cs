@@ -114,6 +114,7 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
     public async Task<SiteMovementSummary?> UpdateAsync(int id, CreateSiteMovementRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken, bool hasOverridePermission)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        await Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, request.ProjectId, cancellationToken);
         if (db.Database.IsNpgsql())
             await db.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT pg_advisory_xact_lock(hashtext('emg.advance-allocation'), {request.ProjectId})", cancellationToken);
@@ -121,7 +122,7 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
             await db.SupplierInvoices.AnyAsync(item => item.SiteMovementId == id, cancellationToken)) return null;
         var movement = await db.SiteMovements.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (movement is null || (!isAdmin && (userId is null || !await CanManageAsync(movement, userId.Value, hasOverridePermission, cancellationToken)))) return null;
-        if (movement.Status == "محذوف" || request.ProjectId != movement.ProjectId) return null;
+        if (movement.Status is "محذوف" or "ملغى" || request.ProjectId != movement.ProjectId) return null;
         if (!await ValidateCounterpartyAsync(request, cancellationToken)) return null;
 
         var amount = request.Amount ?? (request.Quantity ?? 0) * (request.UnitPrice ?? 0);
@@ -135,9 +136,9 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
             .Where(item => item.SiteMovementId == id && item.Status != "ملغى")
             .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
         if (allocated is > 0 && (currency != movement.Currency || decimal.Round(amount, 2) < allocated.Value)) return null;
-        if (currency != movement.Currency || decimal.Round(amount, 2) < settled) return null;
+        if ((settled > 0 || contractorPaid > 0 || allocated > 0) && (currency != movement.Currency || request.SupplierId != movement.SupplierId || request.ContractorId != movement.ContractorId || request.MovementType.Trim() != movement.MovementType) || decimal.Round(amount, 2) < settled) return null;
         if (contractorPaid > 0 && (currency != movement.Currency || request.ContractorId != movement.ContractorId || decimal.Round(amount, 2) < contractorPaid)) return null;
-        if (currency != movement.Currency && await db.ContractorStatementLines.AnyAsync(
+        if ((currency != movement.Currency || request.ContractorId != movement.ContractorId || request.SupplierId != movement.SupplierId || movement.TotalAmount != decimal.Round(amount, 2) || movement.Quantity != request.Quantity || movement.UnitPrice != request.UnitPrice || movement.Unit != request.Unit?.Trim() || movement.MovementType != request.MovementType.Trim()) && await db.ContractorStatementLines.AnyAsync(
             line => line.SourceEntityType == "site-movement" && line.SourceEntityId == id, cancellationToken)) return null;
         var previousStatus = movement.Status;
         var previousValues = JsonSerializer.Serialize(new { movement.Description, movement.Quantity, movement.UnitPrice, movement.TotalAmount, movement.MovementDate, movement.SupplierId });
@@ -170,24 +171,7 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
     }
 
     public async Task<bool> DeleteAsync(int id, int? userId, bool isAdmin, CancellationToken cancellationToken, bool hasOverridePermission)
-    {
-        if (await HistoricalWorkReader.IsLinkedAsync(db, "site-movement", id, cancellationToken) ||
-            await db.SupplierInvoices.AnyAsync(item => item.SiteMovementId == id, cancellationToken)) return false;
-        var movement = await db.SiteMovements.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
-        if (movement is null || (!isAdmin && (userId is null || !await CanManageAsync(movement, userId.Value, hasOverridePermission, cancellationToken)))) return false;
-        if (await db.AdvanceAllocations.AnyAsync(item => item.SiteMovementId == id, cancellationToken) ||
-            await db.SiteMovementSettlementAllocations.AnyAsync(item => item.SiteMovementId == id, cancellationToken) ||
-            await db.ContractorStatementLines.AnyAsync(item => item.SourceEntityType == "site-movement" && item.SourceEntityId == id, cancellationToken) ||
-            await db.ContractorPayments.AnyAsync(item => item.SiteMovementId == id && item.Status != "ملغى", cancellationToken)) return false;
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        await db.WorkflowActions.Where(item => item.EntityType == "site-movement" && item.EntityId == id).ExecuteDeleteAsync(cancellationToken);
-        await db.Attachments.Where(item => item.EntityType == "site-movement" && item.EntityId == id).ExecuteDeleteAsync(cancellationToken);
-        db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog { UserId = userId, Action = "transaction.deleted", EntityType = "site-movement", EntityId = id, Details = "حذف دائم لحركة الموقع." });
-        db.SiteMovements.Remove(movement);
-        await db.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return true;
-    }
+        => await new Transactions.Services.TransactionCorrectionService(db).DeleteAsync("site-movement", id, userId, isAdmin, hasOverridePermission, cancellationToken) != null;
 
     private async Task<bool> HasProjectAccessAsync(int projectId, int userId, CancellationToken cancellationToken) =>
         await db.UserProjectAssignments.AnyAsync(item => item.ProjectId == projectId && item.UserId == userId && item.IsActive, cancellationToken);
@@ -201,6 +185,7 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
         if (request.Currency is not null && NormalizeCurrency(request.Currency) is not ("EGP" or "USD")) return false;
         if (request.SupplierId is not null && request.ContractorId is not null) return false;
         var type = NormalizeCounterparty(request);
+        if (type == "بدون طرف" && (request.SupplierId.HasValue || request.ContractorId.HasValue)) return false;
         if (type == "مورد" && request.SupplierId is null || type == "مقاول" && request.ContractorId is null) return false;
         if (type == "مورد" && !await db.Suppliers.AnyAsync(item => item.Id == request.SupplierId && item.IsActive, cancellationToken)) return false;
         if (type == "مقاول" && !await db.Contractors.AnyAsync(item => item.Id == request.ContractorId && item.IsActive, cancellationToken)) return false;
@@ -223,15 +208,26 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
             : await db.SupplierPayments.Where(item => item.InvoiceId.HasValue && invoiceIds.Contains(item.InvoiceId.Value) && (item.Status == "معتمد" || item.Status == "مرحّل"))
                 .GroupBy(item => item.InvoiceId!.Value).Select(group => new { InvoiceId = group.Key, Paid = group.Sum(item => item.Amount) })
                 .ToDictionaryAsync(item => item.InvoiceId, item => decimal.Round(item.Paid, 2), cancellationToken);
+        var movementIds = rows.Where(r => r.ContractorId.HasValue).Select(r => r.Id).ToArray();
+        var contractorPaid = await db.ContractorPayments.Where(p => p.SiteMovementId.HasValue && movementIds.Contains(p.SiteMovementId.Value) && p.Status != "ملغى")
+            .GroupBy(p => p.SiteMovementId!.Value).Select(g => new { Id = g.Key, Paid = g.Sum(p => p.Amount) }).ToDictionaryAsync(x => x.Id, x => x.Paid, cancellationToken);
+        // A statement payment has a provable movement attribution only on a single-line statement.
+        var statementPaid = await db.ContractorStatementLines.Where(l => l.SourceEntityType == "site-movement" &&
+                movementIds.Contains(l.SourceEntityId) && l.Statement.Lines.Count == 1 &&
+                (l.Statement.Status == "مرحّل" || l.Statement.Status == "معتمد"))
+            .Select(l => new { Id = l.SourceEntityId, Paid = db.ContractorPayments.Where(p => p.ContractorStatementId == l.StatementId &&
+                p.Status != "ملغى").Sum(p => (decimal?)p.Amount) ?? 0 }).ToListAsync(cancellationToken);
+        foreach (var source in statementPaid)
+            contractorPaid[source.Id] = contractorPaid.GetValueOrDefault(source.Id) + source.Paid;
         return rows.Select(row =>
         {
             var hasInvoice = row.InvoiceId is int;
             var fact = facts.GetValueOrDefault(row.Id);
             var paid = hasInvoice
                 ? invoicePaid.GetValueOrDefault(row.InvoiceId!.Value)
-                : fact?.PaidAmount ?? (row.IsPaid ? row.TotalAmount : 0m);
+                : contractorPaid.TryGetValue(row.Id, out var contractorAmount) ? contractorAmount : fact?.PaidAmount ?? (row.IsPaid ? row.TotalAmount : 0m);
             var outstanding = Math.Max(0m, decimal.Round(row.TotalAmount - paid, 2));
-            var paymentState = hasInvoice || fact is not null
+            var paymentState = hasInvoice || fact is not null || row.ContractorId.HasValue
                 ? outstanding == 0m && row.TotalAmount > 0m ? "مسدد بالكامل" : paid > 0m ? "مسدد جزئيًا" : "غير مسدد"
                 : row.IsPaid ? "مسدد بالكامل" : row.SupplierId.HasValue || row.ContractorId.HasValue ? "غير معلوم" : "غير مسدد";
             return row with

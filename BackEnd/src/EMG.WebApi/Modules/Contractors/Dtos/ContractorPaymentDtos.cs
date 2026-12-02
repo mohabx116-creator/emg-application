@@ -26,4 +26,5 @@ public sealed record ContractorPaymentSummary(
     string PaymentMethod,
     string PaymentSource,
     string Reference,
-    string Notes);
+    string Notes,
+    int? SiteMovementId = null);

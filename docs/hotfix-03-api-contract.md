@@ -2,7 +2,7 @@
 
 ## Scope
 
-Backend-only transaction lifecycle and contractor-account correction. Frontend contracts remain compatible; no production or database was accessed by this change.
+Backend-only transaction lifecycle and contractor-account correction. Production was not accessed. Acceptance used a disposable PostgreSQL 16 database on a loopback port.
 
 ## Root causes fixed
 
@@ -13,7 +13,7 @@ Backend-only transaction lifecycle and contractor-account correction. Frontend c
 
 ## Contractor account contract
 
-`GET /api/contractors` now includes effective posted site movements linked by `ContractorId`, scoped to the caller's assigned projects. The response keeps the existing balance shape and reports the movement as project work.
+`GET /api/contractors` preserves `historicalBalances` for historical rows. Operational and statement rows are returned once under `accountSources`, with `sourceType`, `sourceId`, `obligation`, `paid`, `outstanding`, `statementId`, and `movementId`. `accountBalances` is an operational aggregate by project and currency. Historical operational links suppress the duplicate operational source while preserving the historical evidence.
 
 `POST /api/contractors/{contractorId}/payments` accepts the existing payload plus optional `siteMovementId`:
 
@@ -30,17 +30,17 @@ Backend-only transaction lifecycle and contractor-account correction. Frontend c
 }
 ```
 
-Exactly one source is allowed: an effective contractor statement or a direct contractor-linked site movement. The movement must be posted, belong to the same project and contractor, be an expense (not `وارد`), and not be supplier-invoiced or already statement-linked. Payments cannot exceed the source movement total; successive payments therefore produce 20,000 work, then 12,000 settled, then 8,000 outstanding.
+Exactly one source is allowed: an effective contractor statement or a direct contractor-linked site movement. A supplied `siteMovementId` that does not resolve to an eligible movement is rejected. The movement must be posted, belong to the same project and contractor, use the same currency, be an expense, and avoid supplier invoice or settlement ownership. Payments cannot exceed the source movement total. The response from `GET /api/contractors/payments` and the create-payment response include `siteMovementId`.
 
-The service deduplicates a movement when an effective contractor statement line references that same movement, using the statement source identity rather than counting both records.
+The service deduplicates a movement when an effective contractor statement line references that same movement. A statement may represent the unpaid remainder of a partially paid movement. A fully paid movement cannot be posted through a second statement path. Statement deductions reduce the canonical obligation and do not create another work row.
 
 ## No-counterparty validation
 
-For a no-counterparty movement, use `counterpartyType: "بدون طرف"`, `supplierId: null`, and `contractorId: null`. Supplier and contractor identifiers are mutually exclusive. Supported currencies are EGP, USD, and EUR where the endpoint already supports EUR; amount/quantity validation remains unchanged.
+For a no-counterparty movement, use `counterpartyType: "بدون طرف"`, `supplierId: null`, and `contractorId: null`. Supplier and contractor identifiers are mutually exclusive. Site movements accept EGP and USD. Contractor statements and contractor payments accept EGP, USD, and EUR. Invalid counterparties, missing projects, unsupported currencies, and denied project access receive distinct Arabic validation responses.
 
 ## Correction and cancellation
 
-Movement correction remains project-scoped and permission-checked. A movement with effective advance allocation, settlement allocation, supplier invoice, contractor statement line, or contractor payment cannot be deleted. A linked contractor payment also prevents changing the movement's contractor, currency, or amount below the amount already paid. These failures return the existing endpoint's non-success response without mutating financial rows.
+Movement correction remains project-scoped and permission-checked. Both `DELETE /api/site-movements/{id}` and `DELETE /api/transactions/site-movement/{id}` use the same dependency checks. A movement with an effective advance allocation, supplier invoice, or historical link remains protected. Operational contractor and settlement links use a financial reversal path that marks the movement cancelled, keeps attachments, workflow history, and security audit evidence, and removes it from posted balances. Amount, currency, counterparty, measurement, and payment corrections are limited by allocations, settlements, contractor payments, supplier invoices, and statement links. Contractor payment correction and cancellation use the same source limits and statement synchronization.
 
 ## Attachments
 
@@ -52,8 +52,12 @@ Ordinary posted expense movements increase recognized project works only. Owner-
 
 ## Cache and permissions
 
-Contractor reads and payment writes retain the existing authorization and project-assignment checks. Existing service/controller cache invalidation paths are unchanged; the new source identity is persisted so subsequent reads and reports can reconcile the same movement without duplicate recognition.
+Contractor reads and payment writes retain the existing authorization and project-assignment checks. The persisted source identity lets subsequent reads and reports reconcile the same movement without duplicate recognition. Project and source advisory locks serialize custody, movement, statement, and contractor-payment operations.
 
 ## Migration
 
-`20261202130000_ContractorSiteMovementAttribution` adds nullable `contractor_payments.SiteMovementId`, an index, and a restrict foreign key to `site_movements`. It is intentionally not applied by this task.
+`20261202130000_ContractorSiteMovementAttribution` adds nullable `contractor_payments.SiteMovementId`, an index, a restrict foreign key to `site_movements`, and a generated migration Designer. Disposable PostgreSQL verification listed it as pending, upgraded from `20261201120411_ProjectTypes`, preserved an existing payment row, confirmed the index and foreign key, and reported no pending model changes.
+
+## Acceptance evidence
+
+`BackEnd/tests/hotfix03-acceptance.mjs` runs the disposable PostgreSQL upgrade and authenticated HTTP acceptance flow. The tested scenario began with 100,000 EGP funding and 60,000 EGP works. The contractor movement produced 80,000 EGP works, 100,000 EGP funding, and a 20,000 EGP client balance. A 12,000 EGP office payment produced 12,000 EGP paid and 8,000 EGP outstanding. The same flow verified source validation, statement linkage, deductions, concurrency, correction and reversal, attachment upload/download, and Structural, Finishing, and legacy account checks.
