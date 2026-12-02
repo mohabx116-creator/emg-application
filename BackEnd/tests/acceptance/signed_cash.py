@@ -411,13 +411,15 @@ def verify(api, container, database, browser):
             assert exc.code in (400,403,404,409,422), exc.code
         else:
             raise AssertionError("Invalid payment accepted")
+    mid = post("/site-movements", projectId=project, amount=3000, currency="EGP", movementType="مصروفات",
+               description="Correction QA", expenseCategory="تشغيل", isPaid=False)["id"]
+    cmid = post("/site-movements", projectId=project, contractorId=contractor, counterpartyType="مقاول", amount=3000, currency="EGP", movementType="مصروفات",
+                description="Contractor Correction QA", expenseCategory="تشغيل", isPaid=False)["id"]
     for module in ("site-settlement","contractor-payment","supplier-payment"):
         if module == "site-settlement":
-            mid = post("/site-movements", projectId=project, amount=6000, currency="EGP", movementType="مصروفات",
-                       description="Correction QA", expenseCategory="تشغيل", isPaid=False)["id"]
             path, fields = f"/site-movements/{mid}/settlements", {}
         elif module == "contractor-payment":
-            path, fields = f"/contractors/{contractor}/payments", dict(projectId=project, currency="EGP")
+            path, fields = f"/contractors/{contractor}/payments", dict(projectId=project, currency="EGP", siteMovementId=cmid)
         else:
             path, fields = supplier_path, dict(projectId=project)
         for invalid in [dict(payingCustodianId=reviewer), dict(custody, financedAmount=1)]:
