@@ -1,0 +1,750 @@
+{
+  "purpose": "Independent expected-value fixture, NOT evidence of API execution. Map each action to supported canonical API routes. Do not insert balancing entries or force unsupported returns. Report unsupported behavior explicitly. No production data. Values in decimal strings; separate from historical and unknown balances. Structural excavation/concrete/steel recognition is not a cash settlement. Finishing correction/cancellation targets the separate plastering work.",
+  "scenarios": [
+    {
+      "project": "Structural",
+      "currency": "EGP",
+      "office_fee_percent": 5,
+      "checkpoints": [
+        {
+          "step": "Create project",
+          "delta": {},
+          "expected": {
+            "works": "0.00",
+            "funding": "0.00",
+            "office_custody": "0.00",
+            "engineer_custody": "0.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "0.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "0.00",
+            "combined_custody": "0.00",
+            "fee_outstanding": "0.00"
+          }
+        },
+        {
+          "step": "Owner receipt into office",
+          "delta": {
+            "funding": 100000,
+            "office_custody": 100000
+          },
+          "expected": {
+            "works": "0.00",
+            "funding": "100000.00",
+            "office_custody": "100000.00",
+            "engineer_custody": "0.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "100000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "0.00",
+            "combined_custody": "100000.00",
+            "fee_outstanding": "0.00"
+          }
+        },
+        {
+          "step": "Owner receipt into designated engineer custody",
+          "delta": {
+            "funding": 30000,
+            "engineer_custody": 30000
+          },
+          "expected": {
+            "works": "0.00",
+            "funding": "130000.00",
+            "office_custody": "100000.00",
+            "engineer_custody": "30000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "130000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "0.00",
+            "combined_custody": "130000.00",
+            "fee_outstanding": "0.00"
+          }
+        },
+        {
+          "step": "Transfer office to engineer",
+          "delta": {
+            "office_custody": -20000,
+            "engineer_custody": 20000
+          },
+          "expected": {
+            "works": "0.00",
+            "funding": "130000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "50000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "130000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "0.00",
+            "combined_custody": "130000.00",
+            "fee_outstanding": "0.00"
+          }
+        },
+        {
+          "step": "No-party site work",
+          "delta": {
+            "works": 10000
+          },
+          "expected": {
+            "works": "10000.00",
+            "funding": "130000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "50000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "120000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "500.00",
+            "combined_custody": "130000.00",
+            "fee_outstanding": "500.00"
+          }
+        },
+        {
+          "step": "Settle site work from engineer",
+          "delta": {
+            "engineer_custody": -10000
+          },
+          "expected": {
+            "works": "10000.00",
+            "funding": "130000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "40000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "120000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "500.00",
+            "combined_custody": "120000.00",
+            "fee_outstanding": "500.00"
+          }
+        },
+        {
+          "step": "Contractor site work on credit",
+          "delta": {
+            "works": 20000,
+            "contractor_obligation": 20000
+          },
+          "expected": {
+            "works": "30000.00",
+            "funding": "130000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "40000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "20000.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "100000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "20000.00",
+            "fee_accrued": "1500.00",
+            "combined_custody": "120000.00",
+            "fee_outstanding": "1500.00"
+          }
+        },
+        {
+          "step": "Excavation work recognition",
+          "delta": {
+            "works": 10000
+          },
+          "expected": {
+            "works": "40000.00",
+            "funding": "130000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "40000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "20000.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "90000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "20000.00",
+            "fee_accrued": "2000.00",
+            "combined_custody": "120000.00",
+            "fee_outstanding": "2000.00"
+          }
+        },
+        {
+          "step": "Concrete work recognition",
+          "delta": {
+            "works": 30000
+          },
+          "expected": {
+            "works": "70000.00",
+            "funding": "130000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "40000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "20000.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "60000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "20000.00",
+            "fee_accrued": "3500.00",
+            "combined_custody": "120000.00",
+            "fee_outstanding": "3500.00"
+          }
+        },
+        {
+          "step": "Steel work recognition",
+          "delta": {
+            "works": 20000
+          },
+          "expected": {
+            "works": "90000.00",
+            "funding": "130000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "40000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "20000.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "40000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "20000.00",
+            "fee_accrued": "4500.00",
+            "combined_custody": "120000.00",
+            "fee_outstanding": "4500.00"
+          }
+        },
+        {
+          "step": "Separate supplier invoice on credit",
+          "delta": {
+            "works": 25000,
+            "supplier_obligation": 25000
+          },
+          "expected": {
+            "works": "115000.00",
+            "funding": "130000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "40000.00",
+            "supplier_obligation": "25000.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "20000.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "15000.00",
+            "supplier_outstanding": "25000.00",
+            "contractor_outstanding": "20000.00",
+            "fee_accrued": "5750.00",
+            "combined_custody": "120000.00",
+            "fee_outstanding": "5750.00"
+          }
+        },
+        {
+          "step": "Owner pays supplier directly",
+          "delta": {
+            "funding": 15000,
+            "supplier_paid": 15000
+          },
+          "expected": {
+            "works": "115000.00",
+            "funding": "145000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "40000.00",
+            "supplier_obligation": "25000.00",
+            "supplier_paid": "15000.00",
+            "contractor_obligation": "20000.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "30000.00",
+            "supplier_outstanding": "10000.00",
+            "contractor_outstanding": "20000.00",
+            "fee_accrued": "5750.00",
+            "combined_custody": "120000.00",
+            "fee_outstanding": "5750.00"
+          }
+        },
+        {
+          "step": "Office pays remaining supplier balance",
+          "delta": {
+            "office_custody": -10000,
+            "supplier_paid": 10000
+          },
+          "expected": {
+            "works": "115000.00",
+            "funding": "145000.00",
+            "office_custody": "70000.00",
+            "engineer_custody": "40000.00",
+            "supplier_obligation": "25000.00",
+            "supplier_paid": "25000.00",
+            "contractor_obligation": "20000.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "30000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "20000.00",
+            "fee_accrued": "5750.00",
+            "combined_custody": "110000.00",
+            "fee_outstanding": "5750.00"
+          }
+        },
+        {
+          "step": "Office pays contractor partially",
+          "delta": {
+            "office_custody": -12000,
+            "contractor_paid": 12000
+          },
+          "expected": {
+            "works": "115000.00",
+            "funding": "145000.00",
+            "office_custody": "58000.00",
+            "engineer_custody": "40000.00",
+            "supplier_obligation": "25000.00",
+            "supplier_paid": "25000.00",
+            "contractor_obligation": "20000.00",
+            "contractor_paid": "12000.00",
+            "fee_paid": "0.00",
+            "client_balance": "30000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "8000.00",
+            "fee_accrued": "5750.00",
+            "combined_custody": "98000.00",
+            "fee_outstanding": "5750.00"
+          }
+        },
+        {
+          "step": "Engineer pays contractor remainder",
+          "delta": {
+            "engineer_custody": -8000,
+            "contractor_paid": 8000
+          },
+          "expected": {
+            "works": "115000.00",
+            "funding": "145000.00",
+            "office_custody": "58000.00",
+            "engineer_custody": "32000.00",
+            "supplier_obligation": "25000.00",
+            "supplier_paid": "25000.00",
+            "contractor_obligation": "20000.00",
+            "contractor_paid": "20000.00",
+            "fee_paid": "0.00",
+            "client_balance": "30000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "5750.00",
+            "combined_custody": "90000.00",
+            "fee_outstanding": "5750.00"
+          }
+        },
+        {
+          "step": "Engineer returns custody",
+          "delta": {
+            "office_custody": 10000,
+            "engineer_custody": -10000
+          },
+          "expected": {
+            "works": "115000.00",
+            "funding": "145000.00",
+            "office_custody": "68000.00",
+            "engineer_custody": "22000.00",
+            "supplier_obligation": "25000.00",
+            "supplier_paid": "25000.00",
+            "contractor_obligation": "20000.00",
+            "contractor_paid": "20000.00",
+            "fee_paid": "0.00",
+            "client_balance": "30000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "5750.00",
+            "combined_custody": "90000.00",
+            "fee_outstanding": "5750.00"
+          }
+        },
+        {
+          "step": "Pay office fee from office custody",
+          "delta": {
+            "office_custody": -5750,
+            "fee_paid": 5750
+          },
+          "expected": {
+            "works": "115000.00",
+            "funding": "145000.00",
+            "office_custody": "62250.00",
+            "engineer_custody": "22000.00",
+            "supplier_obligation": "25000.00",
+            "supplier_paid": "25000.00",
+            "contractor_obligation": "20000.00",
+            "contractor_paid": "20000.00",
+            "fee_paid": "5750.00",
+            "client_balance": "30000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "5750.00",
+            "combined_custody": "84250.00",
+            "fee_outstanding": "0.00"
+          }
+        }
+      ]
+    },
+    {
+      "project": "Finishing",
+      "currency": "EGP",
+      "office_fee_percent": 5,
+      "checkpoints": [
+        {
+          "step": "Create project",
+          "delta": {},
+          "expected": {
+            "works": "0.00",
+            "funding": "0.00",
+            "office_custody": "0.00",
+            "engineer_custody": "0.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "0.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "0.00",
+            "combined_custody": "0.00",
+            "fee_outstanding": "0.00"
+          }
+        },
+        {
+          "step": "Owner receipt into office",
+          "delta": {
+            "funding": 80000,
+            "office_custody": 80000
+          },
+          "expected": {
+            "works": "0.00",
+            "funding": "80000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "0.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "80000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "0.00",
+            "combined_custody": "80000.00",
+            "fee_outstanding": "0.00"
+          }
+        },
+        {
+          "step": "Owner receipt into engineer custody",
+          "delta": {
+            "funding": 20000,
+            "engineer_custody": 20000
+          },
+          "expected": {
+            "works": "0.00",
+            "funding": "100000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "20000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "100000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "0.00",
+            "combined_custody": "100000.00",
+            "fee_outstanding": "0.00"
+          }
+        },
+        {
+          "step": "Site work",
+          "delta": {
+            "works": 6000
+          },
+          "expected": {
+            "works": "6000.00",
+            "funding": "100000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "20000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "94000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "300.00",
+            "combined_custody": "100000.00",
+            "fee_outstanding": "300.00"
+          }
+        },
+        {
+          "step": "Gypsum work",
+          "delta": {
+            "works": 12000
+          },
+          "expected": {
+            "works": "18000.00",
+            "funding": "100000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "20000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "82000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "900.00",
+            "combined_custody": "100000.00",
+            "fee_outstanding": "900.00"
+          }
+        },
+        {
+          "step": "Plumbing work",
+          "delta": {
+            "works": 18000
+          },
+          "expected": {
+            "works": "36000.00",
+            "funding": "100000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "20000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "64000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "1800.00",
+            "combined_custody": "100000.00",
+            "fee_outstanding": "1800.00"
+          }
+        },
+        {
+          "step": "Electrical work",
+          "delta": {
+            "works": 9000
+          },
+          "expected": {
+            "works": "45000.00",
+            "funding": "100000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "20000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "55000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "2250.00",
+            "combined_custody": "100000.00",
+            "fee_outstanding": "2250.00"
+          }
+        },
+        {
+          "step": "Plastering work",
+          "delta": {
+            "works": 5000
+          },
+          "expected": {
+            "works": "50000.00",
+            "funding": "100000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "20000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "50000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "2500.00",
+            "combined_custody": "100000.00",
+            "fee_outstanding": "2500.00"
+          }
+        },
+        {
+          "step": "Flooring work",
+          "delta": {
+            "works": 20000
+          },
+          "expected": {
+            "works": "70000.00",
+            "funding": "100000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "20000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "30000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "3500.00",
+            "combined_custody": "100000.00",
+            "fee_outstanding": "3500.00"
+          }
+        },
+        {
+          "step": "Separate quantity series: 100 units at 100",
+          "delta": {
+            "works": 10000
+          },
+          "expected": {
+            "works": "80000.00",
+            "funding": "100000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "20000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "20000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "4000.00",
+            "combined_custody": "100000.00",
+            "fee_outstanding": "4000.00"
+          }
+        },
+        {
+          "step": "Next period: 50 units at 120",
+          "delta": {
+            "works": 6000
+          },
+          "expected": {
+            "works": "86000.00",
+            "funding": "100000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "20000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "14000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "4300.00",
+            "combined_custody": "100000.00",
+            "fee_outstanding": "4300.00"
+          }
+        },
+        {
+          "step": "Traceable return: 10 units of original rate 100",
+          "delta": {
+            "works": -1000
+          },
+          "expected": {
+            "works": "85000.00",
+            "funding": "100000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "20000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "15000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "4250.00",
+            "combined_custody": "100000.00",
+            "fee_outstanding": "4250.00"
+          }
+        },
+        {
+          "step": "Correct separate work by increasing amount 500",
+          "delta": {
+            "works": 500
+          },
+          "expected": {
+            "works": "85500.00",
+            "funding": "100000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "20000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "14500.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "4275.00",
+            "combined_custody": "100000.00",
+            "fee_outstanding": "4275.00"
+          }
+        },
+        {
+          "step": "Cancel corrected isolated work (original 5000 + 500)",
+          "delta": {
+            "works": -5500
+          },
+          "expected": {
+            "works": "80000.00",
+            "funding": "100000.00",
+            "office_custody": "80000.00",
+            "engineer_custody": "20000.00",
+            "supplier_obligation": "0.00",
+            "supplier_paid": "0.00",
+            "contractor_obligation": "0.00",
+            "contractor_paid": "0.00",
+            "fee_paid": "0.00",
+            "client_balance": "20000.00",
+            "supplier_outstanding": "0.00",
+            "contractor_outstanding": "0.00",
+            "fee_accrued": "4000.00",
+            "combined_custody": "100000.00",
+            "fee_outstanding": "4000.00"
+          }
+        }
+      ]
+    }
+  ],
+  "quantity_oracle": {
+    "previous_quantity": "100",
+    "new_quantity": "50",
+    "returned_original_quantity": "10",
+    "net_cumulative_quantity": "140",
+    "recognized_total": "15000.00",
+    "original_rate": "100",
+    "next_rate": "120"
+  }
+}
