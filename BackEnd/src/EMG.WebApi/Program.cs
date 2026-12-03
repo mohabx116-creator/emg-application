@@ -24,6 +24,7 @@ using EMG.Api.Modules.ReportBuilder;
 using EMG.Api.Modules.UniversalImports;
 using EMG.Api.Modules.Contractors;
 using EMG.Api.Modules.Transactions;
+using EMG.Api.Modules.ExecutionMonitoring;
 using EMG.Infrastructure;
 using EMG.Infrastructure.Db;
 using Microsoft.AspNetCore.Authentication;
@@ -93,6 +94,7 @@ builder.Services.AddUniversalImportModule();
 builder.Services.AddContractorsModule();
 builder.Services.AddIntelligenceModule();
 builder.Services.AddTransactionCorrections();
+builder.Services.AddExecutionMonitoringModule();
 builder.Services.AddEmgInfrastructure(builder.Configuration);
 builder.Services.AddAuthentication(SessionAuthenticationHandler.Scheme)
     .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(SessionAuthenticationHandler.Scheme, _ => { });

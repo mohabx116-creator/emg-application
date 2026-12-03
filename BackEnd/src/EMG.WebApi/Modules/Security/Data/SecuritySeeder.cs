@@ -45,6 +45,14 @@ public static class SecuritySeeder
             new Permission { Code = "transactions.cancel", DisplayName = "إلغاء أو عكس المعاملات" },
             new Permission { Code = "transactions.history", DisplayName = "عرض تاريخ تعديلات المعاملات" },
             new Permission { Code = "search.view", DisplayName = "استخدام البحث" },
+            new Permission { Code = "execution-monitoring.view", DisplayName = "View project execution monitoring" },
+            new Permission { Code = "execution-monitoring.updates-create", DisplayName = "Create execution updates" },
+            new Permission { Code = "execution-monitoring.updates-edit-own", DisplayName = "Edit own execution updates" },
+            new Permission { Code = "execution-monitoring.updates-manage", DisplayName = "Manage and hide execution updates" },
+            new Permission { Code = "execution-monitoring.progress-record", DisplayName = "Record execution progress" },
+            new Permission { Code = "execution-monitoring.weights-manage", DisplayName = "Manage execution weights" },
+            new Permission { Code = "execution-monitoring.cameras-view", DisplayName = "View project cameras" },
+            new Permission { Code = "execution-monitoring.cameras-manage", DisplayName = "Manage project cameras" },
 
             // الصلاحيات التفصيلية الجديدة: كل إجراء حساس له صلاحية مستقلة.
             // البنود العامة أعلاه تظل موجودة للتوافق مع الأدوار القديمة.
@@ -198,7 +206,7 @@ public static class SecuritySeeder
                 "projects.view", "suppliers.view", "suppliers.supplies-create", "suppliers.payments-create", "suppliers.submit", "site-movements.view", "site-movements.create", "site-movements.update", "site-movements.submit",
                 "excavation.view", "excavation.create", "excavation.update", "excavation.submit", "concrete.view", "concrete.create", "concrete.update", "concrete.submit",
                 "steel.view", "steel.create", "steel.update", "steel.submit", "finishing.view", "finishing.create", "finishing.update", "finishing.submit",
-                "attachments.view", "attachments.upload", "notifications.view", "attendance.view", "attendance.check-in", "attendance.check-out", "search.view"
+                "attachments.view", "attachments.upload", "execution-monitoring.view", "execution-monitoring.updates-create", "execution-monitoring.updates-edit-own", "execution-monitoring.progress-record", "execution-monitoring.cameras-view", "notifications.view", "attendance.view", "attendance.check-in", "attendance.check-out", "search.view"
             ],
             ["project_manager"] =
             [
@@ -211,7 +219,7 @@ public static class SecuritySeeder
                 "steel.view", "steel.submit", "steel.approve", "steel.reject", "steel.post",
                 "finishing.view", "finishing.submit", "finishing.approve", "finishing.reject", "finishing.post",
                 "final-accounts.view", "final-accounts.approve",
-                "attachments.view", "workflow.execute", "notifications.view", "attendance.view", "attendance.check-in", "attendance.check-out", "search.view"
+                "attachments.view", "execution-monitoring.view", "execution-monitoring.updates-create", "execution-monitoring.updates-edit-own", "execution-monitoring.updates-manage", "execution-monitoring.progress-record", "execution-monitoring.weights-manage", "execution-monitoring.cameras-view", "execution-monitoring.cameras-manage", "workflow.execute", "notifications.view", "attendance.view", "attendance.check-in", "attendance.check-out", "search.view"
             ],
             ["director"] =
             [
@@ -225,7 +233,7 @@ public static class SecuritySeeder
                 "steel.view", "steel.submit", "steel.approve", "steel.reject", "steel.post",
                 "finishing.view", "finishing.submit", "finishing.approve", "finishing.reject", "finishing.post",
                 "final-accounts.view", "final-accounts.approve", "final-accounts.export",
-                "attachments.view", "workflow.execute", "transactions.correct", "transactions.cancel", "transactions.history", "notifications.view", "attendance.view", "attendance.check-in", "attendance.check-out", "search.view"
+                "attachments.view", "execution-monitoring.view", "execution-monitoring.updates-create", "execution-monitoring.updates-edit-own", "execution-monitoring.updates-manage", "execution-monitoring.progress-record", "execution-monitoring.weights-manage", "execution-monitoring.cameras-view", "execution-monitoring.cameras-manage", "workflow.execute", "transactions.correct", "transactions.cancel", "transactions.history", "notifications.view", "attendance.view", "attendance.check-in", "attendance.check-out", "search.view"
             ],
             ["accountant"] =
             [
@@ -233,7 +241,7 @@ public static class SecuritySeeder
                 "projects.view", "reports.view", "reports.export", "suppliers.view", "suppliers.supplies-create", "suppliers.payments-create", "suppliers.submit", "suppliers.approve", "suppliers.reject", "suppliers.post", "suppliers.export",
                 "suppliers.supplies-approve-financial",
                 "advances.view", "advances.create", "advances.allocate", "advances.submit", "advances.approve", "advances.reject", "advances.post", "advances.export", "final-accounts.view", "final-accounts.approve", "final-accounts.export",
-                "attachments.view", "attachments.upload", "transactions.correct", "transactions.cancel", "transactions.history", "notifications.view", "attendance.view", "attendance.check-in", "attendance.check-out", "search.view"
+                "attachments.view", "attachments.upload", "execution-monitoring.view", "execution-monitoring.updates-manage", "execution-monitoring.weights-manage", "execution-monitoring.cameras-view", "execution-monitoring.cameras-manage", "transactions.correct", "transactions.cancel", "transactions.history", "notifications.view", "attendance.view", "attendance.check-in", "attendance.check-out", "search.view"
             ],
             ["user"] = ["notifications.view", "attendance.view", "attendance.check-in", "attendance.check-out"]
         };

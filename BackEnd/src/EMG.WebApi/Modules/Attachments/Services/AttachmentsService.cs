@@ -9,6 +9,7 @@ namespace EMG.Api.Modules.Attachments.Services;
 public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment environment) : IAttachmentsService
 {
     private static readonly HashSet<string> AllowedExtensions = [".pdf", ".jpg", ".jpeg", ".png", ".webp", ".xlsx", ".xls", ".docx", ".doc"];
+    private static readonly HashSet<string> ExecutionImageExtensions = [".jpg", ".jpeg", ".png", ".webp"];
     private const long MaxFileSize = 20 * 1024 * 1024;
     private const string ViewPermission = "attachments.view";
     private const string UploadPermission = "attachments.upload";
@@ -18,7 +19,7 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
     public async Task<IReadOnlyList<AttachmentSummary>> GetAsync(string entityType, int entityId, int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
         var normalizedType = Normalize(entityType);
-        var access = await GetAccessAsync(normalizedType, entityId, userId, isAdmin, ViewPermission, cancellationToken);
+        var access = await GetAccessAsync(normalizedType, entityId, userId, isAdmin, PermissionFor(normalizedType, ViewPermission), cancellationToken);
         if (access == AttachmentAccess.None) return [];
         return await db.Set<Attachment>().AsNoTracking()
             .Where(item => item.EntityType == normalizedType && item.EntityId == entityId &&
@@ -29,14 +30,15 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
     public async Task<AttachmentSummary?> UploadAsync(string entityType, int entityId, IFormFile file, int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
         var normalizedType = Normalize(entityType);
-        if (file.Length <= 0 || file.Length > MaxFileSize || !AllowedExtensions.Contains(Path.GetExtension(file.FileName).ToLowerInvariant()) ||
+        var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+        if (file.Length <= 0 || file.Length > MaxFileSize || !AllowedExtensions.Contains(extension) ||
+            (normalizedType == "execution-update" && (!ExecutionImageExtensions.Contains(extension) || !await HasImageSignatureAsync(file, extension, cancellationToken))) ||
             normalizedType == "project-import" ||
-            (await GetAccessAsync(normalizedType, entityId, userId, isAdmin, UploadPermission, cancellationToken)) == AttachmentAccess.None)
+            (await GetAccessAsync(normalizedType, entityId, userId, isAdmin, PermissionFor(normalizedType, UploadPermission), cancellationToken)) == AttachmentAccess.None)
             return null;
 
         var uploadsRoot = Path.Combine(environment.ContentRootPath, "uploads", normalizedType, entityId.ToString());
         Directory.CreateDirectory(uploadsRoot);
-        var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
         var storedName = $"{Guid.NewGuid():N}{extension}";
         var fullPath = Path.Combine(uploadsRoot, storedName);
         await using (var stream = File.Create(fullPath)) await file.CopyToAsync(stream, cancellationToken);
@@ -65,7 +67,7 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
     {
         var attachment = await db.Set<Attachment>().AsNoTracking().FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (attachment is null) return null;
-        var access = await GetAccessAsync(attachment.EntityType, attachment.EntityId, userId, isAdmin, ViewPermission, cancellationToken);
+        var access = await GetAccessAsync(attachment.EntityType, attachment.EntityId, userId, isAdmin, PermissionFor(attachment.EntityType, ViewPermission), cancellationToken);
         if (access == AttachmentAccess.None || (access == AttachmentAccess.Own && attachment.UploadedByUserId != userId))
             return null;
         var uploadsRoot = Path.GetFullPath(Path.Combine(environment.ContentRootPath, "uploads"));
@@ -97,6 +99,7 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
             "steel" => await db.SteelRecords.Where(item => item.Id == entityId).Select(item => (int?)item.ProjectId).FirstOrDefaultAsync(cancellationToken),
             "finishing" => await db.FinishingRecords.Where(item => item.Id == entityId).Select(item => (int?)item.ProjectId).FirstOrDefaultAsync(cancellationToken),
             "advance-payment" => await db.AdvancePayments.Where(item => item.Id == entityId).Select(item => (int?)item.ProjectId).FirstOrDefaultAsync(cancellationToken),
+            "execution-update" => await db.ProjectExecutionUpdates.Where(item => item.Id == entityId).Select(item => (int?)item.ProjectId).FirstOrDefaultAsync(cancellationToken),
             _ => null
         };
         if (projectId is not int project || !await db.Projects.AnyAsync(item => item.Id == project, cancellationToken))
@@ -119,6 +122,17 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
     }
 
     private static string Normalize(string value) => value.Trim().ToLowerInvariant();
+    private static string PermissionFor(string entityType, string ordinaryPermission) => entityType == "execution-update"
+        ? ordinaryPermission == UploadPermission ? "execution-monitoring.updates-create" : "execution-monitoring.view"
+        : ordinaryPermission;
+    private static async Task<bool> HasImageSignatureAsync(IFormFile file, string extension, CancellationToken ct)
+    {
+        await using var stream = file.OpenReadStream();
+        var header = new byte[12]; var read = await stream.ReadAsync(header.AsMemory(0, header.Length), ct);
+        if (extension is ".jpg" or ".jpeg") return read >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF;
+        if (extension == ".png") return read >= 8 && header.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
+        return read >= 12 && header.AsSpan(0, 4).SequenceEqual("RIFF"u8) && header.AsSpan(8, 4).SequenceEqual("WEBP"u8);
+    }
     private static System.Linq.Expressions.Expression<Func<Attachment, AttachmentSummary>> ToSummary() => item => new AttachmentSummary(
         item.Id, item.EntityType, item.EntityId, item.OriginalFileName, item.ContentType, item.SizeInBytes, item.UploadedByUserId, item.UploadedAtUtc);
     private static AttachmentSummary ToSummary(Attachment item) => new(item.Id, item.EntityType, item.EntityId, item.OriginalFileName, item.ContentType, item.SizeInBytes, item.UploadedByUserId, item.UploadedAtUtc);

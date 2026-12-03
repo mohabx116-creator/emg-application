@@ -51,6 +51,12 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
     public DbSet<ContractorStatement> ContractorStatements => Set<ContractorStatement>();
     public DbSet<ContractorStatementLine> ContractorStatementLines => Set<ContractorStatementLine>();
     public DbSet<ContractorPayment> ContractorPayments => Set<ContractorPayment>();
+    public DbSet<ProjectExecutionSection> ProjectExecutionSections => Set<ProjectExecutionSection>();
+    public DbSet<ProjectExecutionWeightConfiguration> ProjectExecutionWeightConfigurations => Set<ProjectExecutionWeightConfiguration>();
+    public DbSet<ProjectExecutionSectionWeight> ProjectExecutionSectionWeights => Set<ProjectExecutionSectionWeight>();
+    public DbSet<ProjectExecutionUpdate> ProjectExecutionUpdates => Set<ProjectExecutionUpdate>();
+    public DbSet<ProjectExecutionProgressEvent> ProjectExecutionProgressEvents => Set<ProjectExecutionProgressEvent>();
+    public DbSet<ProjectExecutionCamera> ProjectExecutionCameras => Set<ProjectExecutionCamera>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -69,6 +75,82 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(project => project.EngineerName).HasMaxLength(250);
             entity.Property(project => project.OfficeSharePercentage).HasPrecision(5, 2);
             entity.Property(project => project.ProjectType).HasMaxLength(40);
+        });
+
+        modelBuilder.Entity<ProjectExecutionSection>(entity =>
+        {
+            entity.ToTable("project_execution_sections");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.StableKey).HasMaxLength(80).IsRequired();
+            entity.Property(item => item.Name).HasMaxLength(150).IsRequired();
+            entity.Property(item => item.Classification).HasMaxLength(80).IsRequired();
+            entity.HasIndex(item => new { item.ProjectId, item.StableKey }).IsUnique();
+            entity.HasIndex(item => new { item.ProjectId, item.SourceWorkCategoryId }).IsUnique().HasFilter("\"SourceWorkCategoryId\" IS NOT NULL");
+            entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ProjectExecutionWeightConfiguration>(entity =>
+        {
+            entity.ToTable("project_execution_weight_configurations");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Reason).HasMaxLength(1000);
+            entity.HasIndex(item => new { item.ProjectId, item.Version }).IsUnique();
+            entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ProjectExecutionSectionWeight>(entity =>
+        {
+            entity.ToTable("project_execution_section_weights");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.RawWeight).HasPrecision(8, 3);
+            entity.Property(item => item.NormalizedWeight).HasPrecision(8, 3);
+            entity.HasIndex(item => new { item.ConfigurationId, item.SectionId }).IsUnique();
+            entity.HasOne(item => item.Configuration).WithMany(item => item.Sections).HasForeignKey(item => item.ConfigurationId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(item => item.Section).WithMany().HasForeignKey(item => item.SectionId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<ProjectExecutionUpdate>(entity =>
+        {
+            entity.ToTable("project_execution_updates");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Title).HasMaxLength(250);
+            entity.Property(item => item.Description).HasMaxLength(10000);
+            entity.Property(item => item.ExternalVideoUrl).HasMaxLength(2000);
+            entity.Property(item => item.CompletionPercentage).HasPrecision(5, 2);
+            entity.Property(item => item.ConcurrencyVersion).IsConcurrencyToken();
+            entity.Property(item => item.AwaitingMedia).HasDefaultValue(false);
+            entity.HasIndex(item => new { item.ProjectId, item.IsHidden, item.ExecutionDate, item.CreatedAtUtc });
+            entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(item => item.Section).WithMany().HasForeignKey(item => item.SectionId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(item => item.Author).WithMany().HasForeignKey(item => item.AuthorId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<ProjectExecutionProgressEvent>(entity =>
+        {
+            entity.ToTable("project_execution_progress_events");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.PreviousPercentage).HasPrecision(5, 2);
+            entity.Property(item => item.NewPercentage).HasPrecision(5, 2);
+            entity.Property(item => item.CalculatedProjectProgress).HasPrecision(5, 2);
+            entity.Property(item => item.AssessmentCoverage).HasPrecision(5, 2);
+            entity.Property(item => item.CorrectionReason).HasMaxLength(1000);
+            entity.HasIndex(item => new { item.ProjectId, item.SectionId, item.RecordedAtUtc });
+            entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(item => item.Section).WithMany().HasForeignKey(item => item.SectionId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(item => item.RelatedUpdate).WithMany().HasForeignKey(item => item.RelatedUpdateId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(item => item.WeightConfiguration).WithMany().HasForeignKey(item => item.WeightConfigurationId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<ProjectExecutionCamera>(entity =>
+        {
+            entity.ToTable("project_execution_cameras");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.DisplayName).HasMaxLength(150).IsRequired();
+            entity.Property(item => item.ViewingUrl).HasMaxLength(2000).IsRequired();
+            entity.Property(item => item.Description).HasMaxLength(1000);
+            entity.Property(item => item.LocationLabel).HasMaxLength(250);
+            entity.HasIndex(item => new { item.ProjectId, item.IsActive });
+            entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<AppUser>(entity =>
