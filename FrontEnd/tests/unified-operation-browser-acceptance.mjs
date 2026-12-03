@@ -149,7 +149,7 @@ try {
   });
   const finishing = await apiReq('projects', 'POST', {
     name: 'فيلا تشطيبات CI', code: 'CI-FIN-01', clientName: 'CI Owner', projectType: 'Finishing',
-    workCategories: ['أعمال لاندسكيب'], officeSharePercentage: 0
+    enabledSections: ['أعمال الموقع', 'التشطيبات', 'أعمال لاندسكيب'], officeSharePercentage: 0
   });
   const supplier = await apiReq('suppliers', 'POST', { name: 'مورد خرسانة CI', supplierType: 'خرسانة' });
   const contractor = await apiReq('contractors', 'POST', { name: 'مقاول حديد CI' });
