@@ -41,7 +41,7 @@ If `valuationBasis` is omitted, the server infers `direct_amount` only when `amo
 
 ## Optional common fields
 
-`operationDate` defaults to the Egypt company-local business date. `currency` defaults to `EGP`; specialized records accept only `EGP`, while site movements accept the existing `EGP` and `USD` restrictions. `unit`, `supplierId`, `contractorId`, `counterpartyType`, `accountCategory`, `details`, `reference`, `notes`, and `expenseCategory` are optional.
+`operationDate` defaults to the Egypt company-local business date. `currency` defaults to `EGP`; specialized records accept only `EGP`, while site movements accept the existing `EGP` and `USD` restrictions. `unit`, `supplierId`, `contractorId`, `counterpartyType`, `accountCategory`, `notes`, and section-specific fields are optional. Site movements additionally preserve `fundingSource`, `recipient`, `workCategory`, `details`, `reference`, `expenseCategory`, `paidTo`, `paymentMethod`, and `initialSettlement`.
 
 At most one of `supplierId` and `contractorId` may be supplied. If either is supplied, it must reference an active canonical supplier or contractor. A missing counterparty creates a no-counterparty record; no artificial party is created.
 
@@ -51,7 +51,7 @@ At most one of `supplierId` and `contractorId` may be supplied. If either is sup
 
 ### Site movements (`movements`)
 
-Optional: `movementType` (defaults to `مصروفات`), `workCategory`, `expenseCategory`, `initialSettlement`.
+Optional: `movementType` (`مصروفات` or `وارد`, default `مصروفات`), `fundingSource`, `recipient`, `workCategory`, `expenseCategory`, `details`, `reference`, `paidTo`, `paymentMethod`, `initialSettlement`. Incoming movements keep their funding/source fields; incoming movements cannot receive an expense settlement.
 
 `initialSettlement` uses the existing site-movement settlement contract and is allowed only for a site movement. It preserves custody, currency, duplicate-reference, authorization and contractor/supplier settlement rules. Attachments are uploaded after creation using `POST /api/attachments/site-movement/{entityId}`.
 
@@ -59,7 +59,7 @@ Optional: `movementType` (defaults to `مصروفات`), `workCategory`, `expens
 
 Optional: `calculationMethod`, `length`, `width`, `depth`, `soilType`.
 
-The default method is `كمية مباشرة`, which needs quantity and unit price. `مساحة` requires positive length and width. `حجم` requires positive length, width and depth. For `direct_amount`, no dimensions, quantity or rate are accepted; the stored calculation method is `مبلغ مباشر`. Attachments use `POST /api/attachments/excavation/{entityId}`.
+The default method is `كمية مباشرة`, which needs quantity and unit price. `مساحة` requires positive length and width and derives quantity as `length * width`; `حجم` derives `length * width * depth`. A supplied quantity must equal the derived value after three-decimal rounding. For `direct_amount`, no dimensions, quantity or rate are accepted; the stored calculation method is `مبلغ مباشر`. Attachments use `POST /api/attachments/excavation/{entityId}`.
 
 ### Concrete (`concrete`)
 
@@ -177,11 +177,25 @@ Error responses use the API's normal problem response and include a stable `code
 {"code":"section_not_enabled","message":"القسم المستهدف غير مفعّل لهذا المشروع."}
 ```
 
-Other stable validation codes include `project_required`, `description_required`, `valuation_invalid`, `unit_invalid`, `counterparty_conflict`, `supplier_invalid`, `contractor_invalid`, `currency_unsupported`, and `settlement_unsupported`. Missing project/section authorization is `403`; an unknown project on options is `404`.
+Other stable validation codes include `project_required`, `description_required`, `valuation_invalid`, `valuation_conflict`, `unit_invalid`, `counterparty_conflict`, `counterparty_invalid`, `supplier_invalid`, `contractor_invalid`, `currency_unsupported`, `movement_type_unsupported`, `operation_fields_contradictory`, `excavation_measurement_required`, `excavation_measurement_conflict`, `excavation_quantity_conflict`, and `settlement_unsupported`. Missing project/section authorization is `403`; an unknown project on options is `404`.
 
 Units are project-scoped reusable labels. Matching is whitespace/case-insensitive; the first historical spelling is reused. A new normalized name is stored as supplied. No quantity conversion is performed, and the same normalized unit cannot silently represent different units.
 
-Only site movements accept `initialSettlement`, because that is the existing custody-backed settlement contract. Supplier attribution creates a supplier obligation and must be settled through the existing supplier invoice/payment services. Contractor attribution is visible in contractor balances; only measured rows with non-null quantity/rate can be selected for a quantity-based contractor statement. Direct-amount specialized obligations intentionally cannot be paid through a measured statement or generic site settlement, because there is no accountable measurement basis. This is an explicit unsupported operation, not a fabricated quantity/rate workaround. Specialized records are EGP-only.
+Only site movements accept `initialSettlement`, because that is the existing custody-backed settlement contract. Supplier attribution creates a supplier obligation. Supplier payments use `POST /api/suppliers/{supplierId}/payments`; for a specialized obligation send `sourceEntityType` (`excavation`, `concrete`, `steel`, or `finishing`) and its `sourceEntityId`, with `supplyId` omitted. Contractor payments use `POST /api/contractors/{contractorId}/payments` with the same source identity and both `contractorStatementId` and `siteMovementId` omitted. These canonical source identities support partial and full settlement and preserve `paymentSource` (`مكتب`, `مهندس`, or `مالك مباشر`) and the existing custody validation. Existing site-movement invoice, settlement and statement workflows are unchanged. Direct-amount specialized obligations are deliberately not converted into measured statements or duplicate site movements. Specialized records are EGP-only.
+
+Example specialized supplier settlement:
+
+```json
+{"projectId":84,"amount":20000,"currency":"EGP","paymentSource":"مكتب","sourceEntityType":"concrete","sourceEntityId":901,"reference":"CONCRETE-PART-1"}
+```
+
+Example specialized contractor settlement:
+
+```json
+{"projectId":84,"amount":30000,"currency":"EGP","paymentSource":"مالك مباشر","sourceEntityType":"steel","sourceEntityId":902,"reference":"STEEL-FULL-1"}
+```
+
+Payment requests reject mixed source identities, unsupported currencies, custody/source contradictions, and amounts above the canonical obligation after prior non-cancelled payments. An unsupported operation remains: a direct specialized obligation cannot be inserted into a measured contractor statement because it has no accountable quantity/rate; settle it through the canonical source payment route instead.
 
 Corrections/cancellation continue through the existing workflow/correction routes, and attachments are separate uploads to `/api/attachments/{entityType}/{entityId}`. The unified endpoint never creates a duplicate site movement, synthetic contractor statement, or unsupported payment.
 

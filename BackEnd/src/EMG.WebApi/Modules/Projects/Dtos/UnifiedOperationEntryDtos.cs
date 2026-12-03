@@ -17,7 +17,7 @@ public sealed record UnifiedOperationRequest(
     int? ContractorId = null,
     string? CounterpartyType = null,
     string? AccountCategory = null,
-    string? MovementType = "مصروفات",
+    string? MovementType = null,
     string? ExpenseCategory = null,
     string? WorkCategory = null,
     string? Details = null,
@@ -37,6 +37,11 @@ public sealed record UnifiedOperationRequest(
     string? Grade = null,
     string? AreaName = null,
     string? Notes = null,
+    string? FundingSource = null,
+    string? Recipient = null,
+    string? PaidTo = null,
+    string? PaymentMethod = null,
+    bool? IsPaid = null,
     SiteMovementSettlementRequest? InitialSettlement = null);
 
 public sealed record UnifiedOperationSection(

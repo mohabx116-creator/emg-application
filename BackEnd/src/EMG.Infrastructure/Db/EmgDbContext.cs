@@ -176,12 +176,14 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(item => item.Reference).HasMaxLength(150);
             entity.Property(item => item.Notes).HasMaxLength(2000);
             entity.Property(item => item.PaymentSource).HasMaxLength(40).IsRequired().HasDefaultValue("مكتب");
+            entity.Property(item => item.SourceEntityType).HasMaxLength(40);
             entity.Property(item => item.Status).HasMaxLength(80).IsRequired().HasDefaultValue("مسودة");
             entity.HasOne(item => item.Supplier).WithMany(supplier => supplier.Payments).HasForeignKey(item => item.SupplierId);
             entity.HasOne(item => item.Project).WithMany(project => project.SupplierPayments).HasForeignKey(item => item.ProjectId).OnDelete(DeleteBehavior.SetNull);
             entity.HasOne(item => item.Supply).WithMany(supply => supply.Payments).HasForeignKey(item => item.SupplyId).OnDelete(DeleteBehavior.SetNull);
             entity.HasOne(item => item.Invoice).WithMany(invoice => invoice.Payments).HasForeignKey(item => item.InvoiceId).OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(item => new { item.SupplierId, item.ProjectId, item.PaymentDate });
+            entity.HasIndex(item => new { item.SourceEntityType, item.SourceEntityId });
         });
 
         modelBuilder.Entity<SupplierInvoice>(entity =>
@@ -286,12 +288,14 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(item => item.PaymentSource).HasMaxLength(40).IsRequired().HasDefaultValue("مكتب");
             entity.Property(item => item.Reference).HasMaxLength(150);
             entity.Property(item => item.Notes).HasMaxLength(2000);
+            entity.Property(item => item.SourceEntityType).HasMaxLength(40);
             entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(item => item.Contractor).WithMany().HasForeignKey(item => item.ContractorId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(item => item.ContractorStatement).WithMany().HasForeignKey(item => item.ContractorStatementId).OnDelete(DeleteBehavior.SetNull);
             entity.HasOne(item => item.SiteMovement).WithMany().HasForeignKey(item => item.SiteMovementId).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(item => new { item.ProjectId, item.ContractorId, item.PaymentDate });
             entity.HasIndex(item => item.SiteMovementId);
+            entity.HasIndex(item => new { item.SourceEntityType, item.SourceEntityId });
         });
 
         modelBuilder.Entity<Attachment>(entity =>

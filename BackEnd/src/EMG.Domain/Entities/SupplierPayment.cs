@@ -11,6 +11,8 @@ public sealed class SupplierPayment
     public SupplierSupply? Supply { get; set; }
     public int? InvoiceId { get; set; }
     public SupplierInvoice? Invoice { get; set; }
+    public string? SourceEntityType { get; set; }
+    public int? SourceEntityId { get; set; }
     public decimal Amount { get; set; }
     public DateTime PaymentDate { get; set; } = DateTime.UtcNow.Date;
     public string PaymentMethod { get; set; } = "نقدي";

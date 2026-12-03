@@ -12,4 +12,6 @@ public sealed record PaymentSummary(
     string Reference,
     string Notes,
     string Status,
-    string PaymentSource = "مكتب");
+    string PaymentSource = "مكتب",
+    string? SourceEntityType = null,
+    int? SourceEntityId = null);

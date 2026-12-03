@@ -42,9 +42,11 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             .Select(item => new { SupplierId = item.SupplierId!.Value, item.TotalAmount }).ToListAsync(cancellationToken))
             .Select(item => (item.SupplierId, item.TotalAmount)));
 
-        var historicalWorks = await db.HistoricalWorkLines.Where(w => w.SupplierId != null && w.Currency == "EGP" &&
-            (globalAccess || projectIds.Contains(w.Batch.ProjectId))).GroupBy(w => w.SupplierId!.Value)
-            .Select(g => new { Id = g.Key, Count = g.Count(), Amount = g.Sum(w => w.Amount) }).ToDictionaryAsync(g => g.Id,cancellationToken);
+        var historicalRows = await db.HistoricalWorkLines.Where(w => w.SupplierId != null && w.Currency == "EGP" &&
+            (globalAccess || projectIds.Contains(w.Batch.ProjectId))).ToListAsync(cancellationToken);
+        var historicalWorks = historicalRows.Where(w => !w.OperationalId.HasValue || !IsKnownOperationalTable(w.OperationalTable))
+            .GroupBy(w => w.SupplierId!.Value)
+            .ToDictionary(g => g.Key, g => new { Id = g.Key, Count = g.Count(), Amount = g.Sum(w => w.Amount) });
         var settled = await db.HistoricalSettlements.Where(w => w.SupplierId != null && w.Currency == "EGP" &&
             (globalAccess || projectIds.Contains(w.Batch.ProjectId))).GroupBy(w => w.SupplierId!.Value)
             .Select(g => new { Id = g.Key, Amount = g.Sum(w => w.Amount) }).ToDictionaryAsync(g => g.Id,g => g.Amount,cancellationToken);
@@ -166,6 +168,8 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             .Replace("_", string.Empty).Replace("/", string.Empty);
     }
 
+    private static bool IsKnownOperationalTable(string? table) => table is "SiteMovement" or "ExcavationRecord" or "ConcreteRecord" or "SteelRecord" or "FinishingRecord";
+
     private static string NormalizeDigits(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return string.Empty;
@@ -224,13 +228,33 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
     public async Task<PaymentSummary?> AddPaymentAsync(int supplierId, CreateSupplierPaymentRequest request, int? userId, bool globalAccess, CancellationToken cancellationToken)
     {
         if (request.Currency is not null && !string.Equals(request.Currency.Trim(), "EGP", StringComparison.OrdinalIgnoreCase)) return null;
-        if (request.Amount <= 0 || !await db.Suppliers.AnyAsync(item => item.Id == supplierId && item.IsActive, cancellationToken)) return null;
+        if (request.Amount <= 0 || request.Amount != decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero) || !await db.Suppliers.AnyAsync(item => item.Id == supplierId && item.IsActive, cancellationToken)) return null;
         if (request.ProjectId is not null && (!await db.Projects.AnyAsync(item => item.Id == request.ProjectId, cancellationToken) ||
             !globalAccess && (!userId.HasValue || !await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == request.ProjectId && a.UserId == userId && a.IsActive, cancellationToken)))) return null;
         await using var paymentTransaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         int? invoiceId = null;
         var effectiveProjectId = request.ProjectId;
-        if (request.SupplyId is not null)
+        var sourceType = NormalizeSpecializedSourceType(request.SourceEntityType);
+        if (sourceType is not null)
+        {
+            if (request.SourceEntityId is not int sourceId || request.SupplyId is not null)
+                throw new InvalidOperationException("دفعة السجل المتخصص تحتاج هوية مصدر واحدة ولا تقبل توريدة أو فاتورة معها.");
+            var source = await ReadSpecializedSupplierSourceAsync(sourceType, sourceId, supplierId, cancellationToken)
+                ?? throw new InvalidOperationException("الالتزام المتخصص غير موجود أو غير قابل للسداد لهذا المورد.");
+            if (request.ProjectId is not null && source.ProjectId != request.ProjectId)
+                throw new DuplicateSupplierTransactionException("المشروع المحدد لا يطابق مشروع الالتزام المتخصص.");
+            effectiveProjectId = source.ProjectId;
+            if (!globalAccess && (!userId.HasValue || !await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == effectiveProjectId && a.UserId == userId && a.IsActive, cancellationToken))) return null;
+            var settled = await db.SupplierPayments.Where(item => item.SourceEntityType == sourceType && item.SourceEntityId == sourceId && (item.Status == "معتمد" || item.Status == "مرحّل"))
+                .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
+            if (request.Amount > source.Amount - settled)
+                throw new DuplicateSupplierTransactionException("قيمة الدفع تتجاوز المتبقي على الالتزام المتخصص.");
+        }
+        else if (request.SourceEntityId is not null)
+        {
+            throw new InvalidOperationException("نوع مصدر الالتزام المتخصص مطلوب مع معرّف المصدر.");
+        }
+        else if (request.SupplyId is not null)
         {
             var supply = await db.SupplierSupplies.FirstOrDefaultAsync(item => item.Id == request.SupplyId && item.SupplierId == supplierId, cancellationToken);
             if (supply is null) return null;
@@ -277,6 +301,7 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         var payment = new SupplierPayment
         {
             SupplierId = supplierId, ProjectId = effectiveProjectId, SupplyId = request.SupplyId, InvoiceId = invoiceId, Amount = request.Amount,
+            SourceEntityType = sourceType, SourceEntityId = request.SourceEntityId,
             PaymentDate = request.PaymentDate is null ? DateTime.UtcNow.Date : DateTime.SpecifyKind(request.PaymentDate.Value.Date, DateTimeKind.Utc),
             PaymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod) ? "نقدي" : request.PaymentMethod.Trim(),
             Reference = request.Reference?.Trim(), Notes = NormalizePaymentNotes(request.Notes, request.PaymentSource), PaymentSource = normalizedSource,
@@ -291,6 +316,25 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         await paymentTransaction.CommitAsync(cancellationToken);
         return await db.SupplierPayments.AsNoTracking().Where(item => item.Id == payment.Id).Select(ToPaymentSummary()).FirstAsync(cancellationToken);
     }
+
+    private async Task<SupplierSpecializedSource?> ReadSpecializedSupplierSourceAsync(string sourceType, int sourceId, int supplierId, CancellationToken ct) => sourceType switch
+    {
+        "excavation" => await db.ExcavationRecords.AsNoTracking().Where(item => item.Id == sourceId && item.SupplierId == supplierId && FinanciallyEffectiveStatuses.Contains(item.Status)).Select(item => new SupplierSpecializedSource(item.ProjectId, item.TotalAmount)).SingleOrDefaultAsync(ct),
+        "concrete" => await db.ConcreteRecords.AsNoTracking().Where(item => item.Id == sourceId && item.SupplierId == supplierId && FinanciallyEffectiveStatuses.Contains(item.Status)).Select(item => new SupplierSpecializedSource(item.ProjectId, item.TotalAmount)).SingleOrDefaultAsync(ct),
+        "steel" => await db.SteelRecords.AsNoTracking().Where(item => item.Id == sourceId && item.SupplierId == supplierId && FinanciallyEffectiveStatuses.Contains(item.Status)).Select(item => new SupplierSpecializedSource(item.ProjectId, item.TotalAmount)).SingleOrDefaultAsync(ct),
+        "finishing" => await db.FinishingRecords.AsNoTracking().Where(item => item.Id == sourceId && item.SupplierId == supplierId && FinanciallyEffectiveStatuses.Contains(item.Status)).Select(item => new SupplierSpecializedSource(item.ProjectId, item.TotalAmount)).SingleOrDefaultAsync(ct),
+        _ => null
+    };
+
+    private static readonly string[] FinanciallyEffectiveStatuses = ["معتمد", "مرحّل"];
+    private static string? NormalizeSpecializedSourceType(string? sourceType)
+    {
+        if (string.IsNullOrWhiteSpace(sourceType)) return null;
+        var normalized = sourceType.Trim().ToLowerInvariant();
+        return normalized is "excavation" or "concrete" or "steel" or "finishing" ? normalized : throw new InvalidOperationException("مصدر الالتزام المتخصص غير مدعوم.");
+    }
+
+    private sealed record SupplierSpecializedSource(int ProjectId, decimal Amount);
 
     private static string GenerateInvoiceNumber(int projectId, int supplierId)
     {
@@ -315,5 +359,6 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
 
     private static System.Linq.Expressions.Expression<Func<SupplierPayment, PaymentSummary>> ToPaymentSummary() => item => new PaymentSummary(
         item.Id, item.SupplierId, item.ProjectId, item.Project == null ? string.Empty : item.Project.Name, item.SupplyId,
-        item.Amount, item.PaymentDate, item.PaymentMethod, item.Reference ?? string.Empty, item.Notes ?? string.Empty, item.Status, item.PaymentSource);
+        item.Amount, item.PaymentDate, item.PaymentMethod, item.Reference ?? string.Empty, item.Notes ?? string.Empty, item.Status, item.PaymentSource,
+        item.SourceEntityType, item.SourceEntityId);
 }

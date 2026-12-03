@@ -59,8 +59,6 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
         var target = ResolveTarget(request.TargetSection, sections)
             ?? throw Invalid("section_not_enabled", "القسم المستهدف غير مفعّل لهذا المشروع.");
         var permission = PermissionFor(target.OperationType);
-        if (!isAdmin && !await db.GrantedAsync(userId, permission, project.Id, ct))
-            throw new UnifiedOperationAccessException("لا تملك صلاحية تسجيل هذا النوع من الأعمال.");
 
         var counterparty = NormalizeCounterparty(request);
         if (request.SupplierId is not null && request.ContractorId is not null)
@@ -76,12 +74,19 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
 
         var operationType = target.OperationType;
         var currency = NormalizeCurrency(request.Currency);
+        ValidateOperationFields(request, operationType);
+        if (operationType == "movements" && request.MovementType is not (null or "مصروفات" or "وارد"))
+            throw Invalid("movement_type_unsupported", "نوع حركة الموقع يجب أن يكون مصروفات أو وارد.");
+        if (operationType == "movements" && request.IsPaid is true)
+            throw Invalid("settlement_unsupported", "حالة السداد لا تُفرض على حركة جديدة؛ استخدم التسوية المدعومة.");
         if (request.InitialSettlement is not null && request.SupplierId is not null)
             throw Invalid("settlement_unsupported", "تسوية المورد يجب أن تمر عبر فاتورة ودفعة المورد، لا عبر التسوية العامة.");
         if (operationType != "movements" && currency != "EGP")
             throw Invalid("currency_unsupported", "السجلات المتخصصة مدعومة بالجنيه المصري فقط.");
 
-        var valuation = ResolveValuation(request, operationType);
+        var valuation = operationType == "excavation" ? ResolveExcavationValuation(request) : ResolveValuation(request, operationType);
+        if (!isAdmin && !await db.GrantedAsync(userId, permission, project.Id, ct, valuation.Amount))
+            throw new UnifiedOperationAccessException("لا تملك صلاحية تسجيل هذا النوع من الأعمال أو تتجاوز السقف المالي.");
         var operationDate = NormalizeBusinessDate(request.OperationDate);
         var unit = await ResolveUnitAsync(project.Id, request.Unit,
             valuation.Basis == "direct_amount" && string.IsNullOrWhiteSpace(request.Unit) ? "مقطوعية" : DefaultUnit(operationType), ct);
@@ -108,10 +113,11 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
             ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
             CounterpartyType = NormalizeCounterparty(request), Currency = currency,
             MovementType = string.IsNullOrWhiteSpace(request.MovementType) ? "مصروفات" : request.MovementType.Trim(),
+            FundingSource = request.FundingSource?.Trim(), Recipient = request.Recipient?.Trim(), PaidTo = request.PaidTo?.Trim(), PaymentMethod = request.PaymentMethod?.Trim(),
             Description = request.Description.Trim(), Unit = unit, Quantity = valuation.Quantity, UnitPrice = valuation.UnitPrice,
             TotalAmount = valuation.Amount, MovementDate = date, Status = "مرحّل", Reference = request.Reference?.Trim(),
-            Details = request.Details?.Trim(), WorkCategory = string.IsNullOrWhiteSpace(request.WorkCategory) ? target.Name : request.WorkCategory.Trim(),
-            ExpenseCategory = request.ExpenseCategory?.Trim(), CreatedByUserId = userId
+            Details = (request.Details ?? request.Notes)?.Trim(), WorkCategory = string.IsNullOrWhiteSpace(request.WorkCategory) ? target.Name : request.WorkCategory.Trim(),
+            ExpenseCategory = request.ExpenseCategory?.Trim(), IsPaid = false, CreatedByUserId = userId
         };
         db.SiteMovements.Add(movement);
         await db.SaveChangesAsync(ct);
@@ -295,13 +301,75 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
             if (request.Amount is not > 0 || request.Quantity is not null || request.UnitPrice is not null ||
                 operationType is not ("movements" or "excavation" or "concrete" or "steel" or "finishing"))
                 throw Invalid("direct_amount_unsupported", "المبلغ المباشر يحتاج مبلغاً موجباً فقط، دون قياسات كمية مصطنعة.");
-            return new Valuation("direct_amount", null, null, decimal.Round(request.Amount.Value, 2, MidpointRounding.AwayFromZero));
+            var directAmount = decimal.Round(request.Amount.Value, 2, MidpointRounding.AwayFromZero);
+            if (directAmount <= 0) throw Invalid("valuation_invalid", "القيمة المالية المباشرة يجب أن تكون أكبر من صفر بعد التقريب.");
+            return new Valuation("direct_amount", null, null, directAmount);
         }
+        if (request.Amount is not null) throw Invalid("valuation_conflict", "لا تجمع المبلغ المباشر مع أساس كمية.");
         if (basis != "quantity" || request.Quantity is not > 0 || request.UnitPrice is null || request.UnitPrice < 0)
             throw Invalid("valuation_invalid", "أدخل كمية موجبة وسعر وحدة غير سالبين.");
         var amount = decimal.Round(request.Quantity.Value * request.UnitPrice.Value, 2, MidpointRounding.AwayFromZero);
         if (amount <= 0) throw Invalid("valuation_invalid", "القيمة المالية يجب أن تكون أكبر من صفر.");
         return new Valuation("quantity", request.Quantity.Value, request.UnitPrice.Value, amount);
+    }
+
+    private static Valuation ResolveExcavationValuation(UnifiedOperationRequest request)
+    {
+        var basis = string.IsNullOrWhiteSpace(request.ValuationBasis) ? request.Amount.HasValue ? "direct_amount" : "quantity" : request.ValuationBasis.Trim().ToLowerInvariant();
+        if (basis is "direct" or "amount") basis = "direct_amount";
+        if (basis == "direct_amount")
+        {
+            if (request.CalculationMethod is not null || request.Length is not null || request.Width is not null || request.Depth is not null)
+                throw Invalid("valuation_conflict", "المبلغ المباشر لا يقبل أبعاد الحفر أو طريقة قياس.");
+            return ResolveValuation(request, "excavation");
+        }
+        if (basis != "quantity" || request.UnitPrice is null || request.UnitPrice < 0 || request.Amount is not null)
+            throw Invalid("valuation_invalid", "أدخل سعر وحدة غير سالب، أو استخدم مبلغاً مباشراً دون قياسات.");
+        var method = string.IsNullOrWhiteSpace(request.CalculationMethod) ? "كمية مباشرة" : request.CalculationMethod.Trim();
+        decimal quantity;
+        if (method == "مساحة")
+        {
+            if (request.Length is not > 0 || request.Width is not > 0 || request.Depth is not null) throw Invalid("excavation_measurement_required", "حساب المساحة يحتاج طولاً وعرضاً فقط.");
+            quantity = request.Length!.Value * request.Width!.Value;
+        }
+        else if (method == "حجم")
+        {
+            if (request.Length is not > 0 || request.Width is not > 0 || request.Depth is not > 0) throw Invalid("excavation_measurement_required", "حساب الحجم يحتاج طولاً وعرضاً وعمقاً موجبة.");
+            quantity = request.Length!.Value * request.Width!.Value * request.Depth!.Value;
+        }
+        else if (method == "كمية مباشرة")
+        {
+            if (request.Length is not null || request.Width is not null || request.Depth is not null || request.Quantity is not > 0) throw Invalid("excavation_measurement_conflict", "الكمية المباشرة لا تقبل أبعاداً وتحتاج كمية موجبة.");
+            quantity = request.Quantity!.Value;
+        }
+        else throw Invalid("excavation_measurement_required", "طريقة حساب الحفر غير مدعومة.");
+        if (request.Quantity is not null && decimal.Round(request.Quantity.Value, 3) != decimal.Round(quantity, 3))
+            throw Invalid("excavation_quantity_conflict", "الكمية المرسلة لا تطابق الكمية المشتقة من الأبعاد.");
+        var amount = decimal.Round(quantity * request.UnitPrice.Value, 2, MidpointRounding.AwayFromZero);
+        if (amount <= 0) throw Invalid("valuation_invalid", "القيمة المالية يجب أن تكون أكبر من صفر.");
+        return new Valuation("quantity", decimal.Round(quantity, 3), request.UnitPrice.Value, amount);
+    }
+
+    private static void ValidateOperationFields(UnifiedOperationRequest request, string operationType)
+    {
+        if (operationType == "movements")
+        {
+            if (request.AccountCategory is not null || request.CalculationMethod is not null || request.Length is not null || request.Width is not null || request.Depth is not null || request.SoilType is not null || request.ConcreteType is not null || request.ElementType is not null || request.MixGrade is not null || request.DeliveryNoteNumber is not null || request.OperationType is not null || request.SteelType is not null || request.BarDiameter is not null || request.Grade is not null || request.AreaName is not null)
+                throw Invalid("operation_fields_contradictory", "حقول القسم المتخصص لا تقبل مع حركة الموقع.");
+            return;
+        }
+        if (request.MovementType is not null || request.ExpenseCategory is not null || request.WorkCategory is not null || request.Details is not null || request.Reference is not null || request.FundingSource is not null || request.Recipient is not null || request.PaidTo is not null || request.PaymentMethod is not null || request.IsPaid is not null || request.InitialSettlement is not null)
+            throw Invalid("operation_fields_contradictory", "حقول حركة الموقع لا تقبل مع السجل المتخصص.");
+        if (operationType != "excavation" && (request.CalculationMethod is not null || request.Length is not null || request.Width is not null || request.Depth is not null || request.SoilType is not null))
+            throw Invalid("operation_fields_contradictory", "حقول الحفر لا تقبل مع هذا القسم.");
+        if (operationType != "concrete" && (request.ConcreteType is not null || request.ElementType is not null || request.MixGrade is not null))
+            throw Invalid("operation_fields_contradictory", "حقول الخرسانة لا تقبل مع هذا القسم.");
+        if (operationType != "steel" && (request.OperationType is not null || request.SteelType is not null || request.BarDiameter is not null || request.Grade is not null))
+            throw Invalid("operation_fields_contradictory", "حقول الحديد لا تقبل مع هذا القسم.");
+        if (operationType is not ("concrete" or "steel") && request.DeliveryNoteNumber is not null)
+            throw Invalid("operation_fields_contradictory", "رقم مستند التسليم لا يقبل مع هذا القسم.");
+        if (operationType != "finishing" && request.AreaName is not null)
+            throw Invalid("operation_fields_contradictory", "حقل منطقة التشطيب لا يقبل مع هذا القسم.");
     }
 
     private static UnifiedOperationResult Result(string entityType, int entityId, int projectId, ResolvedSection target,

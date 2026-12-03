@@ -30,6 +30,6 @@ public sealed class UnifiedOperationEntryController(UnifiedOperationEntryService
     }
 
     private int? CurrentUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
-    private bool IsCanonicalAdmin() => User.IsInRole("admin") || User.IsInRole("director");
-    private bool IsGlobalProjectAccess() => IsCanonicalAdmin() || User.IsInRole("accountant");
+    private bool IsCanonicalAdmin() => User.IsInRole("admin");
+    private bool IsGlobalProjectAccess() => User.IsInRole("admin") || User.IsInRole("director") || User.IsInRole("accountant");
 }

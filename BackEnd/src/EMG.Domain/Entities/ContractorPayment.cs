@@ -11,6 +11,8 @@ public sealed class ContractorPayment
     public ContractorStatement? ContractorStatement { get; set; }
     public int? SiteMovementId { get; set; }
     public SiteMovement? SiteMovement { get; set; }
+    public string? SourceEntityType { get; set; }
+    public int? SourceEntityId { get; set; }
     public decimal Amount { get; set; }
     public string Currency { get; set; } = "EGP";
     public string Status { get; set; } = "مرحّل";

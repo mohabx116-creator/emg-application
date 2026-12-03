@@ -3,18 +3,99 @@ using EMG.Api.Modules.Attachments.Services;
 using EMG.Api.Modules.Contractors.Services;
 using EMG.Api.Modules.FinalAccounts.Services;
 using EMG.Api.Modules.Projects.Services;
+using EMG.Api.Modules.Projects.Controllers;
 using EMG.Api.Modules.Projects.Dtos;
+using EMG.Api.Modules.SiteMovements.Services;
 using EMG.Api.Modules.Suppliers.Services;
 using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
+using System.Net.Http.Json;
+using System.Net;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
+using System.Text.Encodings.Web;
 
 namespace EMG.WebApi.Tests;
 
 public sealed class UnifiedOperationEntryPostgresTests
 {
+    [Fact]
+    public async Task PostgreSqlConcurrentUnifiedSubmissionsRemainFinanciallyDistinct()
+    {
+        var connection = Environment.GetEnvironmentVariable("EMG_UNIFIED_OPERATION_PG_CONNECTION");
+        if (string.IsNullOrWhiteSpace(connection)) return;
+        await using var setup = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseNpgsql(connection).Options);
+        var project = new Project { Name = "Unified concurrency QA", Code = $"UNIFIED-CON-{Guid.NewGuid():N}"[..24], ProjectType = ProjectTypeCatalog.Structural };
+        setup.Projects.Add(project);
+        await setup.SaveChangesAsync();
+        var first = Task.Run(async () =>
+        {
+            await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseNpgsql(connection).Options);
+            return await new UnifiedOperationEntryService(db, new EMG.Api.Modules.SiteMovements.Services.SiteMovementSettlementsService(db))
+                .CreateAsync(new UnifiedOperationRequest(project.Id, "الخرسانة", "تقديم متزامن 1", ValuationBasis: "direct_amount", Amount: 100m), 1, true, true, default);
+        });
+        var second = Task.Run(async () =>
+        {
+            await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseNpgsql(connection).Options);
+            return await new UnifiedOperationEntryService(db, new EMG.Api.Modules.SiteMovements.Services.SiteMovementSettlementsService(db))
+                .CreateAsync(new UnifiedOperationRequest(project.Id, "الخرسانة", "تقديم متزامن 2", ValuationBasis: "direct_amount", Amount: 100m), 1, true, true, default);
+        });
+        var results = await Task.WhenAll(first, second);
+        Assert.Equal(2, results.Length);
+        await using var verify = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseNpgsql(connection).Options);
+        Assert.Equal(2, await verify.ConcreteRecords.CountAsync(item => item.ProjectId == project.Id));
+        Assert.Equal(200m, await verify.ConcreteRecords.Where(item => item.ProjectId == project.Id).SumAsync(item => item.TotalAmount));
+    }
+
+    [Fact]
+    public async Task PostgreSqlAuthenticatedHttpSeparatesGlobalVisibilityFromCreateAuthorization()
+    {
+        var connection = Environment.GetEnvironmentVariable("EMG_UNIFIED_OPERATION_PG_CONNECTION");
+        if (string.IsNullOrWhiteSpace(connection)) return;
+
+        await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseNpgsql(connection).Options);
+        var project = new Project { Name = "Unified HTTP QA", Code = $"UNIFIED-HTTP-{Guid.NewGuid():N}"[..24], ProjectType = ProjectTypeCatalog.Structural };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync();
+
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing", ApplicationName = typeof(UnifiedOperationEntryController).Assembly.GetName().Name });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddDbContext<EmgDbContext>(options => options.UseNpgsql(connection));
+        builder.Services.AddScoped<UnifiedOperationEntryService>();
+        builder.Services.AddScoped<ISiteMovementSettlementsService, EMG.Api.Modules.SiteMovements.Services.SiteMovementSettlementsService>();
+        builder.Services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, TestClaimsAuthenticationHandler>("Test", _ => { });
+        builder.Services.AddAuthorization();
+        builder.Services.AddControllers().AddApplicationPart(typeof(UnifiedOperationEntryController).Assembly);
+        await using var app = builder.Build();
+        app.UseRouting();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapControllers();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Test-User", "2");
+        client.DefaultRequestHeaders.Add("X-Test-Role", "director");
+        var request = new { projectId = project.Id, targetSection = "الخرسانة", description = "مرفوض بدون grant", valuationBasis = "direct_amount", amount = 100m };
+
+        var denied = await client.PostAsJsonAsync("/api/operations", request);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        client.DefaultRequestHeaders.Remove("X-Test-Role");
+        client.DefaultRequestHeaders.Add("X-Test-Role", "admin");
+        var accepted = await client.PostAsJsonAsync("/api/operations", new { projectId = project.Id, targetSection = "الخرسانة", description = "مقبول عبر admin", valuationBasis = "direct_amount", amount = 100m });
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        Assert.Equal(1, await db.ConcreteRecords.CountAsync(item => item.ProjectId == project.Id));
+    }
+
     [Fact]
     public async Task PostgreSqlDisposableAcceptanceCoversRoutingValuationBalancesAndAttachments()
     {
@@ -24,7 +105,10 @@ public sealed class UnifiedOperationEntryPostgresTests
         await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseNpgsql(connection).Options);
         await db.Database.MigrateAsync();
 
-        var project = new Project { Name = "Unified PostgreSQL QA", Code = $"UNIFIED-PG-{Guid.NewGuid():N}"[..24], ProjectType = ProjectTypeCatalog.Structural };
+        var legacy = await db.ConcreteRecords.SingleOrDefaultAsync(item => item.Description == "CI preexisting concrete");
+        Assert.NotNull(legacy);
+        var project = await db.Projects.SingleAsync(item => item.Id == legacy!.ProjectId);
+        project.ProjectType = ProjectTypeCatalog.Structural;
         var supplier = new Supplier { Name = $"PG Supplier {Guid.NewGuid():N}"[..18], IsActive = true };
         var contractor = new Contractor { Name = $"PG Contractor {Guid.NewGuid():N}"[..21], IsActive = true };
         db.AddRange(project, supplier, contractor);
@@ -37,14 +121,6 @@ public sealed class UnifiedOperationEntryPostgresTests
             new ProjectWorkCategory { ProjectId = project.Id, Name = "أعمال لاندسكيب", Classification = "التشطيبات", CreatedByUserId = 1 });
         await db.SaveChangesAsync();
 
-        // This row models an existing posted record and must remain unchanged while the new rows are added.
-        var legacy = new ConcreteRecord
-        {
-            ProjectId = project.Id, Description = "Existing posted concrete", ConcreteType = "خرسانة مسلحة", ElementType = "قاعدة",
-            Quantity = 1m, Unit = "م3", UnitPrice = 100m, TotalAmount = 100m, Status = "مرحّل", ValuationBasis = "quantity"
-        };
-        db.ConcreteRecords.Add(legacy);
-        await db.SaveChangesAsync();
         var legacyDescription = legacy.Description;
         var beforeConcrete = await db.ConcreteRecords.CountAsync();
 
@@ -57,10 +133,18 @@ public sealed class UnifiedOperationEntryPostgresTests
         Assert.Equal(beforeConcrete + 1, await db.ConcreteRecords.CountAsync());
         Assert.Equal(legacyDescription, await db.ConcreteRecords.Where(item => item.Id == legacy.Id).Select(item => item.Description).SingleAsync());
         Assert.Equal(50_000m, (await new SuppliersService(db).GetSupplierAsync(supplier.Id, null, true, CancellationToken.None))!.TotalSupplies);
+        var supplierAccounts = new SuppliersService(db);
+        Assert.NotNull(await supplierAccounts.AddPaymentAsync(supplier.Id, new EMG.Api.Modules.Suppliers.Dtos.CreateSupplierPaymentRequest(project.Id, null, 20_000m, null, null, "PG-SUP-PART", null, "مكتب", "EGP", null, "concrete", concrete.EntityId), 1, true, CancellationToken.None));
+        Assert.NotNull(await supplierAccounts.AddPaymentAsync(supplier.Id, new EMG.Api.Modules.Suppliers.Dtos.CreateSupplierPaymentRequest(project.Id, null, 30_000m, null, null, "PG-SUP-FULL", null, "مالك مباشر", "EGP", null, "concrete", concrete.EntityId), 1, true, CancellationToken.None));
+        await Assert.ThrowsAsync<DuplicateSupplierTransactionException>(() => supplierAccounts.AddPaymentAsync(supplier.Id, new EMG.Api.Modules.Suppliers.Dtos.CreateSupplierPaymentRequest(project.Id, null, 1m, null, null, "PG-SUP-OVER", null, "مكتب", "EGP", null, "concrete", concrete.EntityId), 1, true, CancellationToken.None));
 
         var excavation = await service.CreateAsync(new UnifiedOperationRequest(project.Id, "الحفر", "حفر أساس", Quantity: 10m, UnitPrice: 120m, Unit: "م3"), 1, true, true, CancellationToken.None);
         var steel = await service.CreateAsync(new UnifiedOperationRequest(project.Id, "الحديد", "توريد حديد", Quantity: 2m, UnitPrice: 25_000m, Unit: "طن", ContractorId: contractor.Id), 1, true, true, CancellationToken.None);
         var finishing = await service.CreateAsync(new UnifiedOperationRequest(project.Id, "أعمال لاندسكيب", "تنفيذ لاندسكيب", Quantity: 20m, UnitPrice: 100m, Unit: "وحدة مخصصة"), 1, true, true, CancellationToken.None);
+        var contractorAccounts = new ContractorStatementService(db);
+        Assert.NotNull(await contractorAccounts.AddPaymentAsync(contractor.Id, new EMG.Api.Modules.Contractors.Dtos.CreateContractorPaymentRequest(project.Id, null, 20_000m, "EGP", null, null, "PG-CON-PART", null, "مكتب", null, null, "steel", steel.EntityId), 1, true, CancellationToken.None));
+        Assert.NotNull(await contractorAccounts.AddPaymentAsync(contractor.Id, new EMG.Api.Modules.Contractors.Dtos.CreateContractorPaymentRequest(project.Id, null, 30_000m, "EGP", null, null, "PG-CON-FULL", null, "مالك مباشر", null, null, "steel", steel.EntityId), 1, true, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => contractorAccounts.AddPaymentAsync(contractor.Id, new EMG.Api.Modules.Contractors.Dtos.CreateContractorPaymentRequest(project.Id, null, 1m, "EGP", null, null, "PG-CON-OVER", null, "مكتب", null, null, "steel", steel.EntityId), 1, true, CancellationToken.None));
         var directExcavation = await service.CreateAsync(new UnifiedOperationRequest(project.Id, "الحفر", "حفر مقطوعية", ValuationBasis: "direct_amount", Amount: 750m), 1, true, true, CancellationToken.None);
         var directConcrete = await service.CreateAsync(new UnifiedOperationRequest(project.Id, "الخرسانة", "خرسانة مقطوعية", ValuationBasis: "direct_amount", Amount: 800m), 1, true, true, CancellationToken.None);
         var directSteel = await service.CreateAsync(new UnifiedOperationRequest(project.Id, "الحديد", "حديد مقطوعية", ValuationBasis: "direct_amount", Amount: 900m), 1, true, true, CancellationToken.None);
@@ -75,7 +159,9 @@ public sealed class UnifiedOperationEntryPostgresTests
         Assert.Equal(1, await db.ExcavationRecords.CountAsync(item => item.Id == excavation.EntityId));
         Assert.Equal(1, await db.SteelRecords.CountAsync(item => item.Id == steel.EntityId));
         Assert.Equal(1, await db.FinishingRecords.CountAsync(item => item.Id == finishing.EntityId));
-        Assert.Equal(50_000m, (await new ContractorStatementService(db).GetContractorsAsync(null, true, CancellationToken.None)).Single(item => item.Id == contractor.Id).AccountBalances.Single().Obligation);
+        var contractorBalance = (await new ContractorStatementService(db).GetContractorsAsync(null, true, CancellationToken.None)).Single(item => item.Id == contractor.Id).AccountBalances.Single();
+        Assert.Equal(50_000m, contractorBalance.Obligation);
+        Assert.Equal(50_000m, contractorBalance.Paid);
 
         await Assert.ThrowsAsync<UnifiedOperationAccessException>(() => service.CreateAsync(new UnifiedOperationRequest(project.Id, "الخرسانة", "لا صلاحية", Quantity: 1m, UnitPrice: 1m), 9999, false, false, CancellationToken.None));
         await Assert.ThrowsAsync<UnifiedOperationValidationException>(() => service.CreateAsync(new UnifiedOperationRequest(project.Id, "غير مفعّل", "قسم غير مسموح", Quantity: 1m, UnitPrice: 1m), 1, true, true, CancellationToken.None));
@@ -107,5 +193,18 @@ public sealed class UnifiedOperationEntryPostgresTests
         public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
         public string ContentRootPath { get; set; } = root;
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    private sealed class TestClaimsAuthenticationHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger,
+        UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            var id = Request.Headers["X-Test-User"].FirstOrDefault() ?? "2";
+            var role = Request.Headers["X-Test-Role"].FirstOrDefault() ?? "director";
+            var claims = new[] { new Claim(ClaimTypes.NameIdentifier, id), new Claim(ClaimTypes.Role, role) };
+            var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name));
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
+        }
     }
 }

@@ -512,6 +512,13 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<int?>("SiteMovementId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("SourceEntityId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SourceEntityType")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -526,6 +533,8 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.HasIndex("ContractorStatementId");
 
                     b.HasIndex("SiteMovementId");
+
+                    b.HasIndex("SourceEntityType", "SourceEntityId");
 
                     b.HasIndex("ProjectId", "ContractorId", "PaymentDate");
 
@@ -2134,6 +2143,13 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
 
+                    b.Property<int?>("SourceEntityId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SourceEntityType")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -2154,6 +2170,8 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.HasIndex("ProjectId");
 
                     b.HasIndex("SupplyId");
+
+                    b.HasIndex("SourceEntityType", "SourceEntityId");
 
                     b.HasIndex("SupplierId", "ProjectId", "PaymentDate");
 

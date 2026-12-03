@@ -11,7 +11,9 @@ public sealed record CreateContractorPaymentRequest(
     string? Notes,
     string? PaymentSource,
     EMG.Api.Modules.Advances.Dtos.PaymentCustody? Custody = null,
-    int? SiteMovementId = null);
+    int? SiteMovementId = null,
+    string? SourceEntityType = null,
+    int? SourceEntityId = null);
 
 public sealed record ContractorPaymentSummary(
     int Id,
@@ -27,4 +29,6 @@ public sealed record ContractorPaymentSummary(
     string PaymentSource,
     string Reference,
     string Notes,
-    int? SiteMovementId = null);
+    int? SiteMovementId = null,
+    string? SourceEntityType = null,
+    int? SourceEntityId = null);

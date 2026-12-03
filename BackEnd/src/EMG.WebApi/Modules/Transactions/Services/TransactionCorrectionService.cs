@@ -275,6 +275,14 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             if ((record.GetType().GetProperty("TotalAmount")?.GetValue(record) as decimal? ?? 0m) < allocated)
                 return "قيمة حركة الموقع لا يمكن أن تقل عن تخصيصاتها الحالية.";
         }
+        if (type is "excavation" or "concrete" or "steel" or "finishing")
+        {
+            var supplierPaid = await db.SupplierPayments.Where(p => p.SourceEntityType == type && p.SourceEntityId == id && (p.Status == "معتمد" || p.Status == "مرحّل"))
+                .SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
+            var contractorPaid = await db.ContractorPayments.Where(p => p.SourceEntityType == type && p.SourceEntityId == id && p.Status != "ملغى")
+                .SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
+            if ((total ?? 0m) < supplierPaid + contractorPaid) return "قيمة السجل المتخصص لا يمكن أن تقل عن دفعاته المسجلة.";
+        }
         if (type == "supplier-payment")
         {
             var allocated = await db.AdvanceAllocations.Where(x => x.SupplierPaymentId == id).SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
@@ -296,6 +304,14 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
                     return "قيمة الدفع تتجاوز المتبقي على التوريدة.";
                 }
             }
+            if (record is SupplierPayment { SourceEntityType: { } sourceType, SourceEntityId: int sourceId } specializedSupplierPayment)
+            {
+                var sourceTotal = await SpecializedAmountAsync(sourceType, sourceId, cancellationToken);
+                var otherPayments = await db.SupplierPayments.Where(p => p.Id != id && p.SourceEntityType == sourceType && p.SourceEntityId == sourceId && (p.Status == "معتمد" || p.Status == "مرحّل"))
+                    .SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
+                if (sourceTotal is null || specializedSupplierPayment.Amount <= 0 || specializedSupplierPayment.Amount + otherPayments > sourceTotal.Value)
+                    return "قيمة دفعة المورد المتخصصة تتجاوز المتبقي على الالتزام.";
+            }
         }
         if (type == "contractor-payment")
         {
@@ -309,7 +325,14 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
                 var other = await db.ContractorPayments.Where(p => p.Id != id && p.SiteMovementId == movementId && p.Status != "ملغى").SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0;
                 if (movement == null || payment.Amount + other > movement.TotalAmount) return "قيمة الدفعة تتجاوز المتبقي على حركة المقاول.";
             }
-            if (payment.PaymentSource == "مالك مباشر" && payment.ContractorStatementId is null && payment.SiteMovementId is null) return "الدفع المباشر من المالك يجب أن يرتبط بكشف مقاول مثبت.";
+            if (payment.SourceEntityType is { } sourceType && payment.SourceEntityId is int sourceId)
+            {
+                var sourceTotal = await SpecializedAmountAsync(sourceType, sourceId, cancellationToken);
+                var other = await db.ContractorPayments.Where(p => p.Id != id && p.SourceEntityType == sourceType && p.SourceEntityId == sourceId && p.Status != "ملغى")
+                    .SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
+                if (sourceTotal is null || payment.Amount + other > sourceTotal.Value) return "قيمة الدفعة تتجاوز المتبقي على الالتزام المتخصص.";
+            }
+            if (payment.PaymentSource == "مالك مباشر" && payment.ContractorStatementId is null && payment.SiteMovementId is null && payment.SourceEntityType is null) return "الدفع المباشر من المالك يجب أن يرتبط بكشف مقاول مثبت أو بالتزام متخصص.";
             if (await EffectiveStatementAsync(payment, cancellationToken) is int statementId)
             {
                 var statement = await db.ContractorStatements.SingleOrDefaultAsync(x => x.Id == statementId, cancellationToken);
@@ -452,6 +475,8 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         if (type == "excavation")
         {
             var method = record.GetType().GetProperty("CalculationMethod")?.GetValue(record) as string;
+            var basis = record.GetType().GetProperty("ValuationBasis")?.GetValue(record) as string;
+            if (basis == "direct_amount" || method == "مبلغ مباشر") return;
             var length = record.GetType().GetProperty("Length")?.GetValue(record) is decimal lengthValue ? lengthValue : 0m;
             var width = record.GetType().GetProperty("Width")?.GetValue(record) is decimal widthValue ? widthValue : 0m;
             var depth = record.GetType().GetProperty("Depth")?.GetValue(record) is decimal depthValue ? depthValue : 0m;
@@ -462,6 +487,15 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         var total = record.GetType().GetProperty("TotalAmount");
         if (quantity is not null && unitPrice is not null && total is not null && type is not "site-movement" && type is not "supplier-payment" && type is not "advance-payment") total.SetValue(record, decimal.Round(quantity.Value * unitPrice.Value, 2));
     }
+
+    private async Task<decimal?> SpecializedAmountAsync(string sourceType, int sourceId, CancellationToken ct) => sourceType.Trim().ToLowerInvariant() switch
+    {
+        "excavation" => await db.ExcavationRecords.Where(item => item.Id == sourceId).Select(item => (decimal?)item.TotalAmount).SingleOrDefaultAsync(ct),
+        "concrete" => await db.ConcreteRecords.Where(item => item.Id == sourceId).Select(item => (decimal?)item.TotalAmount).SingleOrDefaultAsync(ct),
+        "steel" => await db.SteelRecords.Where(item => item.Id == sourceId).Select(item => (decimal?)item.TotalAmount).SingleOrDefaultAsync(ct),
+        "finishing" => await db.FinishingRecords.Where(item => item.Id == sourceId).Select(item => (decimal?)item.TotalAmount).SingleOrDefaultAsync(ct),
+        _ => null
+    };
 
     private static string Normalize(string type) => type.Trim().ToLowerInvariant() switch { "site" or "site-movement" => "site-movement", "supplier" or "supplier-supply" => "supplier-supply", "payment" or "supplier-payment" => "supplier-payment", "contractor-payment" or "contractorpayment" => "contractor-payment", "site-settlement" or "settlement" => "site-settlement", "advance" or "advance-payment" => "advance-payment", _ => type.Trim().ToLowerInvariant() };
     private static string StatusOf(object record) => (string?)record.GetType().GetProperty("Status")?.GetValue(record) ?? "";

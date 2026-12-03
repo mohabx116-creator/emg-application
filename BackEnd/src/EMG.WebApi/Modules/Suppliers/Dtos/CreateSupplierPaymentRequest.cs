@@ -9,4 +9,5 @@ public sealed record CreateSupplierPaymentRequest(
     string? Reference,
     string? Notes,
     string? PaymentSource = null, string? Currency = null,
-    EMG.Api.Modules.Advances.Dtos.PaymentCustody? Custody = null);
+    EMG.Api.Modules.Advances.Dtos.PaymentCustody? Custody = null,
+    string? SourceEntityType = null, int? SourceEntityId = null);

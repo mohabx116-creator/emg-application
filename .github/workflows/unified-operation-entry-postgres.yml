@@ -49,9 +49,8 @@ jobs:
       - name: Build
         run: dotnet build EMG.slnx --no-restore --configuration Release
 
-      - name: Apply migrations and run PostgreSQL acceptance
+      - name: Upgrade a populated previous-schema database
         env:
-          EMG_UNIFIED_OPERATION_PG_CONNECTION: Host=127.0.0.1;Port=55434;Database=emg_unified_ci;Username=emg_unified_ci;Password=emg_unified_ci_password
           ConnectionStrings__EmgDb: Host=127.0.0.1;Port=55434;Database=emg_unified_ci;Username=emg_unified_ci;Password=emg_unified_ci_password
           EMG_MIGRATION_HOST: 127.0.0.1
           EMG_MIGRATION_PORT: 55434
@@ -60,6 +59,24 @@ jobs:
           dotnet tool install --global dotnet-ef --version 10.0.4
           --add-source https://api.nuget.org/v3/index.json
           && export PATH="$PATH:$HOME/.dotnet/tools"
+          && dotnet ef database update
+          20261203154548_UnifiedOperationEntryValuationBasis
+          --project src/EMG.Infrastructure/EMG.Infrastructure.csproj
+          --startup-project src/EMG.WebApi/EMG.WebApi.csproj
+          --configuration Release
+          && container=$(docker ps --filter 'ancestor=postgres:16.16' --format '{{.ID}}' | head -n 1)
+          && docker exec "$container" psql -v ON_ERROR_STOP=1 -U emg_unified_ci -d emg_unified_ci
+          -c "INSERT INTO projects (\"Name\",\"Code\",\"Status\",\"OfficeSharePercentage\",\"CreatedAtUtc\") VALUES ('CI preexisting project','CI-PREEXISTING-PROJECT','نشط',0,'2026-12-03T00:00:00Z'); INSERT INTO concrete_records (\"ProjectId\",\"AccountCategory\",\"ConcreteType\",\"Unit\",\"TotalAmount\",\"PourDate\",\"Description\",\"Status\",\"CreatedAtUtc\",\"ValuationBasis\") VALUES ((SELECT \"Id\" FROM projects WHERE \"Code\"='CI-PREEXISTING-PROJECT'),'المقاول','خرسانة مسلحة','م3',100,'2026-12-03T00:00:00Z','CI preexisting concrete','مرحّل','2026-12-03T00:00:00Z','quantity');"
+
+      - name: Apply latest migrations and run PostgreSQL acceptance
+        env:
+          EMG_UNIFIED_OPERATION_PG_CONNECTION: Host=127.0.0.1;Port=55434;Database=emg_unified_ci;Username=emg_unified_ci;Password=emg_unified_ci_password
+          ConnectionStrings__EmgDb: Host=127.0.0.1;Port=55434;Database=emg_unified_ci;Username=emg_unified_ci;Password=emg_unified_ci_password
+          EMG_MIGRATION_HOST: 127.0.0.1
+          EMG_MIGRATION_PORT: 55434
+          EMG_MIGRATION_DATABASE: emg_unified_ci
+        run: >-
+          export PATH="$PATH:$HOME/.dotnet/tools"
           && dotnet ef database update
           --project src/EMG.Infrastructure/EMG.Infrastructure.csproj
           --startup-project src/EMG.WebApi/EMG.WebApi.csproj
@@ -74,7 +91,7 @@ jobs:
           dotnet test tests/EMG.WebApi.Tests/EMG.WebApi.Tests.csproj
           --no-restore --no-build --configuration Release
           --logger "trx;LogFileName=unified-operation-entry-regression.trx"
-          --filter "FullyQualifiedName~UnifiedOperationEntryTests|FullyQualifiedName~AttachmentScopeTests|FullyQualifiedName~ProjectAccountingLifecycleTests"
+          --filter "FullyQualifiedName~UnifiedOperationEntryTests|FullyQualifiedName~UnifiedOperationIntegrityTests|FullyQualifiedName~AttachmentScopeTests|FullyQualifiedName~ProjectAccountingLifecycleTests"
 
       - name: Publish test results
         if: always()
