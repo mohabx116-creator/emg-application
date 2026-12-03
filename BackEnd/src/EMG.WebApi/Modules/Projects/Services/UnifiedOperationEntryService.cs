@@ -30,7 +30,7 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
                 section.OperationType,
                 isAdmin || await db.GrantedAsync(userId, permission, projectId, ct),
                 true,
-                section.OperationType == "movements",
+                true,
                 section.OperationType == "movements",
                 RequiredFieldsFor(section.OperationType)));
         }
@@ -83,7 +83,8 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
 
         var valuation = ResolveValuation(request, operationType);
         var operationDate = NormalizeBusinessDate(request.OperationDate);
-        var unit = await ResolveUnitAsync(project.Id, request.Unit, DefaultUnit(operationType), ct);
+        var unit = await ResolveUnitAsync(project.Id, request.Unit,
+            valuation.Basis == "direct_amount" && string.IsNullOrWhiteSpace(request.Unit) ? "مقطوعية" : DefaultUnit(operationType), ct);
 
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var result = operationType switch
@@ -125,6 +126,22 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
         Valuation valuation, string? unit, DateTime date, int? userId, CancellationToken ct)
     {
         if (request.InitialSettlement is not null) throw Invalid("settlement_unsupported", "التسوية الأولية مدعومة لمسار حركة الموقع فقط.");
+        if (valuation.Basis == "direct_amount")
+        {
+            var directRecord = new ExcavationRecord
+            {
+                ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
+                AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } directCategory ? directCategory : "العرب",
+                ValuationBasis = valuation.Basis, CalculationMethod = "مبلغ مباشر", Unit = unit!,
+                CalculatedQuantity = null, UnitPrice = null, TotalAmount = valuation.Amount,
+                SoilType = request.SoilType?.Trim(), Description = request.Description.Trim(), ExcavationDate = date,
+                Status = "مرحّل", Notes = request.Notes?.Trim(), CreatedByUserId = userId
+            };
+            db.ExcavationRecords.Add(directRecord);
+            await db.SaveChangesAsync(ct);
+            await AddWorkflowAsync("excavation", directRecord.Id, userId, ct);
+            return Result("excavation", directRecord.Id, project.Id, target, request, valuation, "EGP", unit, date, directRecord.Status);
+        }
         var method = string.IsNullOrWhiteSpace(request.CalculationMethod) ? "كمية مباشرة" : request.CalculationMethod.Trim();
         var quantity = method switch
         {
@@ -140,7 +157,7 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
             ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
             AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } category ? category : "العرب",
             CalculationMethod = method, Length = request.Length, Width = request.Width, Depth = request.Depth,
-            CalculatedQuantity = decimal.Round(quantity, 3), Unit = unit!, UnitPrice = valuation.UnitPrice!.Value,
+            ValuationBasis = valuation.Basis, CalculatedQuantity = decimal.Round(quantity, 3), Unit = unit!, UnitPrice = valuation.UnitPrice!.Value,
             TotalAmount = valuation.Amount, SoilType = request.SoilType?.Trim(), Description = request.Description.Trim(),
             ExcavationDate = date, Status = "مرحّل", Notes = request.Notes?.Trim(), CreatedByUserId = userId
         };
@@ -159,8 +176,8 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
             ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
             AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } category ? category : "المقاول",
             ConcreteType = string.IsNullOrWhiteSpace(request.ConcreteType) ? "خرسانة مسلحة" : request.ConcreteType.Trim(),
-            ElementType = request.ElementType?.Trim(), MixGrade = request.MixGrade?.Trim(), Quantity = valuation.Quantity!.Value,
-            Unit = unit!, UnitPrice = valuation.UnitPrice!.Value, TotalAmount = valuation.Amount, PourDate = date,
+            ElementType = request.ElementType?.Trim(), MixGrade = request.MixGrade?.Trim(), ValuationBasis = valuation.Basis,
+            Quantity = valuation.Quantity, Unit = unit!, UnitPrice = valuation.UnitPrice, TotalAmount = valuation.Amount, PourDate = date,
             DeliveryNoteNumber = request.DeliveryNoteNumber?.Trim(), Description = request.Description.Trim(), Status = "مرحّل",
             Notes = request.Notes?.Trim(), CreatedByUserId = userId
         };
@@ -180,7 +197,7 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
             AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } category ? category : "الحديد",
             OperationType = string.IsNullOrWhiteSpace(request.OperationType) ? "توريد حديد" : request.OperationType.Trim(),
             SteelType = request.SteelType?.Trim(), BarDiameter = request.BarDiameter?.Trim(), Grade = request.Grade?.Trim(),
-            Quantity = valuation.Quantity!.Value, Unit = unit!, UnitPrice = valuation.UnitPrice!.Value, TotalAmount = valuation.Amount,
+            ValuationBasis = valuation.Basis, Quantity = valuation.Quantity, Unit = unit!, UnitPrice = valuation.UnitPrice, TotalAmount = valuation.Amount,
             OperationDate = date, DeliveryNoteNumber = request.DeliveryNoteNumber?.Trim(), Description = request.Description.Trim(),
             Status = "مرحّل", Notes = request.Notes?.Trim(), CreatedByUserId = userId
         };
@@ -198,8 +215,8 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
         {
             ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
             AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } category ? category : target.Name,
-            WorkType = target.Name, AreaName = request.AreaName?.Trim(), Quantity = valuation.Quantity!.Value,
-            Unit = unit!, UnitPrice = valuation.UnitPrice!.Value, TotalAmount = valuation.Amount, WorkDate = date,
+            WorkType = target.Name, AreaName = request.AreaName?.Trim(), ValuationBasis = valuation.Basis,
+            Quantity = valuation.Quantity, Unit = unit!, UnitPrice = valuation.UnitPrice, TotalAmount = valuation.Amount, WorkDate = date,
             Description = request.Description.Trim(), Status = "مرحّل", Notes = request.Notes?.Trim(), CreatedByUserId = userId
         };
         db.FinishingRecords.Add(record);
@@ -273,8 +290,9 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
         if (basis is "direct" or "amount") basis = "direct_amount";
         if (basis == "direct_amount")
         {
-            if (operationType != "movements" || request.Amount is not > 0 || request.Quantity is not null || request.UnitPrice is not null)
-                throw Invalid("direct_amount_unsupported", "المبلغ المباشر مدعوم لحركة الموقع فقط، دون قياسات كمية مصطنعة.");
+            if (request.Amount is not > 0 || request.Quantity is not null || request.UnitPrice is not null ||
+                operationType is not ("movements" or "excavation" or "concrete" or "steel" or "finishing"))
+                throw Invalid("direct_amount_unsupported", "المبلغ المباشر يحتاج مبلغاً موجباً فقط، دون قياسات كمية مصطنعة.");
             return new Valuation("direct_amount", null, null, decimal.Round(request.Amount.Value, 2, MidpointRounding.AwayFromZero));
         }
         if (basis != "quantity" || request.Quantity is not > 0 || request.UnitPrice is null || request.UnitPrice < 0)
@@ -309,11 +327,8 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
     };
     private static IReadOnlyList<string> RequiredFieldsFor(string operationType) => operationType switch
     {
-        "movements" => ["projectId", "targetSection", "description", "amount أو quantity+unitPrice"],
-        "excavation" => ["projectId", "targetSection", "description", "quantity+unitPrice"],
-        "concrete" => ["projectId", "targetSection", "description", "quantity+unitPrice"],
-        "steel" => ["projectId", "targetSection", "description", "quantity+unitPrice"],
-        _ => ["projectId", "targetSection", "description", "quantity+unitPrice"]
+        "movements" or "excavation" or "concrete" or "steel" or "finishing" => ["projectId", "targetSection", "description", "amount أو quantity+unitPrice"],
+        _ => ["projectId", "targetSection", "description", "valuation"]
     };
     private static string DefaultUnit(string operationType) => operationType switch
     {

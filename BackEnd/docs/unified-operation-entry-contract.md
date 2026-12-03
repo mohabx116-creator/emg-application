@@ -35,7 +35,7 @@ The target must be one of the names returned by the options route. Canonical key
 Every operation also needs one valid valuation:
 
 - `valuationBasis: "quantity"` with `quantity > 0` and `unitPrice >= 0`; the rounded amount is `quantity * unitPrice` and must be greater than zero.
-- `valuationBasis: "direct_amount"` with `amount > 0`. This is supported only for `movements`, because specialized engineering records need real quantity/rate data for their existing controls and contractor source measurements. The API never invents quantity, rate or dimensions.
+- `valuationBasis: "direct_amount"` with `amount > 0`. This is supported for every canonical section when the work is financially meaningful as a lump-sum obligation. Specialized records store `ValuationBasis = "direct_amount"` and leave quantity/rate/dimensions null; the API never invents quantity, rate or dimensions. The default unit for an omitted direct-amount unit is `مقطوعية`.
 
 If `valuationBasis` is omitted, the server infers `direct_amount` only when `amount` is present without quantity/rate; otherwise it expects quantity valuation.
 
@@ -59,19 +59,19 @@ Optional: `movementType` (defaults to `مصروفات`), `workCategory`, `expens
 
 Optional: `calculationMethod`, `length`, `width`, `depth`, `soilType`.
 
-The default method is `كمية مباشرة`, which needs quantity and unit price. `مساحة` requires positive length and width. `حجم` requires positive length, width and depth. Dimensions are not fabricated for direct-quantity work. Attachments use `POST /api/attachments/excavation/{entityId}`.
+The default method is `كمية مباشرة`, which needs quantity and unit price. `مساحة` requires positive length and width. `حجم` requires positive length, width and depth. For `direct_amount`, no dimensions, quantity or rate are accepted; the stored calculation method is `مبلغ مباشر`. Attachments use `POST /api/attachments/excavation/{entityId}`.
 
 ### Concrete (`concrete`)
 
-Quantity and unit price are required. Optional classifications include `concreteType`, `elementType`, `mixGrade` and `deliveryNoteNumber`; `concreteType` keeps the existing default when omitted. Attachments use `POST /api/attachments/concrete/{entityId}`.
+For `quantity`, quantity and unit price are required. For `direct_amount`, both are omitted and stored as null. Optional classifications include `concreteType`, `elementType`, `mixGrade` and `deliveryNoteNumber`; `concreteType` keeps the existing default when omitted. Attachments use `POST /api/attachments/concrete/{entityId}`.
 
 ### Steel (`steel`)
 
-Quantity and unit price are required. Optional fields include `operationType`, `steelType`, `barDiameter`, `grade` and `deliveryNoteNumber`; `operationType` keeps the existing `توريد حديد` default when omitted. Attachments use `POST /api/attachments/steel/{entityId}`.
+For `quantity`, quantity and unit price are required. For `direct_amount`, both are omitted and stored as null. Optional fields include `operationType`, `steelType`, `barDiameter`, `grade` and `deliveryNoteNumber`; `operationType` keeps the existing `توريد حديد` default when omitted. Attachments use `POST /api/attachments/steel/{entityId}`.
 
 ### Finishing (`finishing`)
 
-Quantity and unit price are required. `workType` is derived from the explicitly selected enabled section. Optional fields are `areaName` and `accountCategory`. Attachments use `POST /api/attachments/finishing/{entityId}`.
+For `quantity`, quantity and unit price are required. For `direct_amount`, both are omitted and stored as null. `workType` is derived from the explicitly selected enabled section. Optional fields are `areaName` and `accountCategory`. Attachments use `POST /api/attachments/finishing/{entityId}`.
 
 ## Canonical routing and accounting
 
@@ -92,6 +92,98 @@ Legacy projects with no stored project type/categories receive a compatibility c
 ## Rejections
 
 The API returns `400` for missing/invalid valuation, disabled sections, conflicting counterparties, invalid custom units, unsupported currency or unsupported settlement mode. It returns `403` for missing project or section creation authorization and `404` when the project does not exist on the options route.
+
+## Exact request/response examples
+
+The following requests are independent examples; each creates exactly one canonical row.
+
+### Site movement, quantity
+
+```json
+{"projectId":84,"targetSection":"أعمال الموقع","description":"ردم","valuationBasis":"quantity","quantity":10,"unit":"م3","unitPrice":125}
+```
+
+### Site movement, direct amount
+
+```json
+{"projectId":84,"targetSection":"أعمال الموقع","description":"نقل مخلفات","valuationBasis":"direct_amount","amount":300}
+```
+
+### Excavation, measured volume
+
+```json
+{"projectId":84,"targetSection":"الحفر","description":"حفر أساس","valuationBasis":"quantity","calculationMethod":"حجم","quantity":24,"unit":"م3","unitPrice":120,"length":2,"width":3,"depth":4}
+```
+
+### Excavation, direct amount
+
+```json
+{"projectId":84,"targetSection":"الحفر","description":"حفر مقطوعية","valuationBasis":"direct_amount","amount":2880}
+```
+
+### Concrete, quantity and supplier
+
+```json
+{"projectId":84,"targetSection":"الخرسانة","description":"صب قاعدة المحور A","valuationBasis":"quantity","quantity":100,"unit":"م3","unitPrice":500,"supplierId":17,"concreteType":"خرسانة مسلحة"}
+```
+
+### Concrete, direct amount
+
+```json
+{"projectId":84,"targetSection":"الخرسانة","description":"خرسانة مقطوعية","valuationBasis":"direct_amount","amount":50000}
+```
+
+### Steel, quantity and contractor
+
+```json
+{"projectId":84,"targetSection":"الحديد","description":"توريد حديد","valuationBasis":"quantity","quantity":2,"unit":"طن","unitPrice":25000,"contractorId":23}
+```
+
+### Steel, direct amount
+
+```json
+{"projectId":84,"targetSection":"الحديد","description":"حديد مقطوعية","valuationBasis":"direct_amount","amount":12500}
+```
+
+### Finishing/custom enabled section
+
+```json
+{"projectId":84,"targetSection":"أعمال لاندسكيب","description":"تنفيذ لاندسكيب","valuationBasis":"quantity","quantity":20,"unit":"م2","unitPrice":100,"areaName":"الواجهة"}
+```
+
+### Finishing, direct amount
+
+```json
+{"projectId":84,"targetSection":"أعمال لاندسكيب","description":"لاندسكيب مقطوعية","valuationBasis":"direct_amount","amount":2000}
+```
+
+Successful response shape:
+
+```json
+{"entityType":"concrete","entityId":901,"projectId":84,"targetSection":"الخرسانة","operationType":"concrete","description":"صب قاعدة المحور A","currency":"EGP","valuationBasis":"quantity","quantity":100,"unitPrice":500,"totalAmount":50000,"unit":"م3","operationDate":"2026-12-03T00:00:00Z","status":"مرحّل","supplierId":17,"contractorId":null}
+```
+
+Direct-amount response shape:
+
+```json
+{"entityType":"concrete","entityId":902,"projectId":84,"targetSection":"الخرسانة","operationType":"concrete","description":"خرسانة مقطوعية","currency":"EGP","valuationBasis":"direct_amount","quantity":null,"unitPrice":null,"totalAmount":50000,"unit":"مقطوعية","operationDate":"2026-12-03T00:00:00Z","status":"مرحّل","supplierId":null,"contractorId":null}
+```
+
+## Validation errors and restrictions
+
+Error responses use the API's normal problem response and include a stable `code` and Arabic `message`, for example:
+
+```json
+{"code":"section_not_enabled","message":"القسم المستهدف غير مفعّل لهذا المشروع."}
+```
+
+Other stable validation codes include `project_required`, `description_required`, `valuation_invalid`, `unit_invalid`, `counterparty_conflict`, `supplier_invalid`, `contractor_invalid`, `currency_unsupported`, and `settlement_unsupported`. Missing project/section authorization is `403`; an unknown project on options is `404`.
+
+Units are project-scoped reusable labels. Matching is whitespace/case-insensitive; the first historical spelling is reused. A new normalized name is stored as supplied. No quantity conversion is performed, and the same normalized unit cannot silently represent different units.
+
+Only site movements accept `initialSettlement`, because that is the existing custody-backed settlement contract. Supplier attribution creates a supplier obligation and must be settled through the existing supplier invoice/payment services. Contractor attribution is visible in contractor balances; only measured rows with non-null quantity/rate can be selected for a quantity-based contractor statement. Direct-amount specialized obligations intentionally cannot be paid through a measured statement or generic site settlement, because there is no accountable measurement basis. This is an explicit unsupported operation, not a fabricated quantity/rate workaround. Specialized records are EGP-only.
+
+Corrections/cancellation continue through the existing workflow/correction routes, and attachments are separate uploads to `/api/attachments/{entityType}/{entityId}`. The unified endpoint never creates a duplicate site movement, synthetic contractor statement, or unsupported payment.
 
 ## Example: EGP 50,000 concrete
 

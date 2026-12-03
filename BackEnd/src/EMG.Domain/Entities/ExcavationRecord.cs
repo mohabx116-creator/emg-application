@@ -10,13 +10,14 @@ public sealed class ExcavationRecord
     public int? ContractorId { get; set; }
     public Contractor? Contractor { get; set; }
     public string AccountCategory { get; set; } = "العرب";
+    public string ValuationBasis { get; set; } = "quantity";
     public string CalculationMethod { get; set; } = "كمية مباشرة";
     public decimal? Length { get; set; }
     public decimal? Width { get; set; }
     public decimal? Depth { get; set; }
-    public decimal CalculatedQuantity { get; set; }
+    public decimal? CalculatedQuantity { get; set; }
     public string Unit { get; set; } = "م3";
-    public decimal UnitPrice { get; set; }
+    public decimal? UnitPrice { get; set; }
     public decimal TotalAmount { get; set; }
     public string? SoilType { get; set; }
     public string Description { get; set; } = string.Empty;

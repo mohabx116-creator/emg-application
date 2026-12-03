@@ -10,11 +10,12 @@ public sealed class FinishingRecord
     public int? ContractorId { get; set; }
     public Contractor? Contractor { get; set; }
     public string AccountCategory { get; set; } = "غير محدد";
+    public string ValuationBasis { get; set; } = "quantity";
     public string WorkType { get; set; } = string.Empty;
     public string? AreaName { get; set; }
-    public decimal Quantity { get; set; }
+    public decimal? Quantity { get; set; }
     public string Unit { get; set; } = "م2";
-    public decimal UnitPrice { get; set; }
+    public decimal? UnitPrice { get; set; }
     public decimal TotalAmount { get; set; }
     public DateTime WorkDate { get; set; } = DateTime.UtcNow.Date;
     public string Description { get; set; } = string.Empty;

@@ -84,6 +84,8 @@ public sealed class UnifiedOperationEntryTests
             project.Id, "أعمال لاندسكيب", "تنفيذ لاندسكيب", Quantity: 20m, UnitPrice: 100m, Unit: "م2"), 1, true, true, CancellationToken.None);
         var movement = await service.CreateAsync(new UnifiedOperationRequest(
             project.Id, "أعمال الموقع", "نقل مخلفات", ValuationBasis: "direct_amount", Amount: 300m), 1, true, true, CancellationToken.None);
+        var directConcrete = await service.CreateAsync(new UnifiedOperationRequest(
+            project.Id, "الخرسانة", "أعمال خرسانة مقطوعية", ValuationBasis: "direct_amount", Amount: 750m), 1, true, true, CancellationToken.None);
 
         Assert.Equal("concrete", concrete.EntityType);
         Assert.Equal(50_000m, concrete.TotalAmount);
@@ -94,8 +96,13 @@ public sealed class UnifiedOperationEntryTests
         Assert.Equal("site-movement", movement.EntityType);
         Assert.Null(movement.Quantity);
         Assert.Null(movement.UnitPrice);
+        Assert.Equal("direct_amount", directConcrete.ValuationBasis);
+        Assert.Null(directConcrete.Quantity);
+        Assert.Null(directConcrete.UnitPrice);
+        Assert.Equal(750m, await db.ConcreteRecords.Where(item => item.Id == directConcrete.EntityId).Select(item => item.TotalAmount).SingleAsync());
+        Assert.Null(await db.ConcreteRecords.Where(item => item.Id == directConcrete.EntityId).Select(item => item.Quantity).SingleAsync());
         Assert.Equal(1, await db.SiteMovements.CountAsync(item => item.ProjectId == project.Id));
-        Assert.Equal(1, await db.ConcreteRecords.CountAsync(item => item.ProjectId == project.Id));
+        Assert.Equal(2, await db.ConcreteRecords.CountAsync(item => item.ProjectId == project.Id));
         Assert.Equal(1, await db.ExcavationRecords.CountAsync(item => item.ProjectId == project.Id));
         Assert.Equal(1, await db.SteelRecords.CountAsync(item => item.ProjectId == project.Id));
         Assert.Equal(1, await db.FinishingRecords.CountAsync(item => item.ProjectId == project.Id));
@@ -103,7 +110,7 @@ public sealed class UnifiedOperationEntryTests
 
         var account = await new FinalAccountsService(db).GetAsync(project.Id, null, true, CancellationToken.None);
         Assert.NotNull(account);
-        Assert.Equal(50_000m + 1_200m + 50_000m + 2_000m + 300m, account!.TotalWorks);
+        Assert.Equal(50_000m + 750m + 1_200m + 50_000m + 2_000m + 300m, account!.TotalWorks);
     }
 
     [Fact]

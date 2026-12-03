@@ -254,28 +254,28 @@ public sealed partial class WorkbookImportService
         }
         foreach (var row in Rows<ExcavationRecord>())
         {
-            ValidateRate(row.CalculatedQuantity, row.UnitPrice, row.TotalAmount, row.Notes);
+            ValidateRate(row.CalculatedQuantity ?? 0m, row.UnitPrice ?? 0m, row.TotalAmount, row.Notes);
             Validate(("excavation", row.ExcavationDate, Name(row.Description), row.CalculatedQuantity, row.UnitPrice), row.TotalAmount,
                 row.ExcavationDate, row.Notes, row.CalculatedQuantity < 0 && HasHistoricalAdjustmentText(row.Description));
             row.Status = "معتمد";
         }
         foreach (var row in Rows<ConcreteRecord>())
         {
-            ValidateRate(row.Quantity, row.UnitPrice, row.TotalAmount, row.Notes);
+            ValidateRate(row.Quantity ?? 0m, row.UnitPrice ?? 0m, row.TotalAmount, row.Notes);
             Validate(("concrete", row.PourDate, Name(row.Description), row.Quantity, row.UnitPrice), row.TotalAmount,
                 row.PourDate, row.Notes, row.Quantity < 0 && HasHistoricalAdjustmentText(row.Description));
             row.Status = "معتمد";
         }
         foreach (var row in Rows<SteelRecord>())
         {
-            ValidateRate(row.Quantity, row.UnitPrice, row.TotalAmount, row.Notes);
+            ValidateRate(row.Quantity ?? 0m, row.UnitPrice ?? 0m, row.TotalAmount, row.Notes);
             Validate(("steel", row.OperationDate, Name(row.Supplier?.Name), Name(row.BarDiameter), row.Quantity, row.UnitPrice),
                 row.TotalAmount, row.OperationDate, row.Notes, row.Quantity < 0 && row.OperationType == "تسوية حديد");
             row.Status = "معتمد";
         }
         foreach (var row in Rows<FinishingRecord>())
         {
-            ValidateRate(row.Quantity, row.UnitPrice, row.TotalAmount, row.Notes);
+            ValidateRate(row.Quantity ?? 0m, row.UnitPrice ?? 0m, row.TotalAmount, row.Notes);
             Validate(("finishing", row.WorkDate, Name(row.Description), Name(row.Supplier?.Name), row.Quantity, row.UnitPrice),
                 row.TotalAmount, row.WorkDate, row.Notes, row.Quantity < 0 && HasHistoricalAdjustmentText(row.Description));
             row.Status = "معتمد";

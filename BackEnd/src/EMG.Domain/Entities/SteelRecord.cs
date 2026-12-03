@@ -10,13 +10,14 @@ public sealed class SteelRecord
     public int? ContractorId { get; set; }
     public Contractor? Contractor { get; set; }
     public string AccountCategory { get; set; } = "الحديد";
+    public string ValuationBasis { get; set; } = "quantity";
     public string OperationType { get; set; } = "توريد حديد";
     public string? SteelType { get; set; }
     public string? BarDiameter { get; set; }
     public string? Grade { get; set; }
-    public decimal Quantity { get; set; }
+    public decimal? Quantity { get; set; }
     public string Unit { get; set; } = "طن";
-    public decimal UnitPrice { get; set; }
+    public decimal? UnitPrice { get; set; }
     public decimal TotalAmount { get; set; }
     public DateTime OperationDate { get; set; } = DateTime.UtcNow.Date;
     public string? DeliveryNoteNumber { get; set; }

@@ -10,12 +10,13 @@ public sealed class ConcreteRecord
     public int? ContractorId { get; set; }
     public Contractor? Contractor { get; set; }
     public string AccountCategory { get; set; } = "المقاول";
+    public string ValuationBasis { get; set; } = "quantity";
     public string ConcreteType { get; set; } = "خرسانة مسلحة";
     public string? ElementType { get; set; }
     public string? MixGrade { get; set; }
-    public decimal Quantity { get; set; }
+    public decimal? Quantity { get; set; }
     public string Unit { get; set; } = "م3";
-    public decimal UnitPrice { get; set; }
+    public decimal? UnitPrice { get; set; }
     public decimal TotalAmount { get; set; }
     public DateTime PourDate { get; set; } = DateTime.UtcNow.Date;
     public string? DeliveryNoteNumber { get; set; }

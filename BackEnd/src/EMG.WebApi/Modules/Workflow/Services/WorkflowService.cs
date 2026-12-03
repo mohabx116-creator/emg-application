@@ -393,17 +393,24 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         else if (type == "excavation")
         {
             var record = await db.ExcavationRecords.AsNoTracking().Where(item => item.Id == id)
-                .Select(item => new { item.CalculationMethod, item.CalculatedQuantity, item.Unit, item.UnitPrice, item.TotalAmount, item.Description, item.AccountCategory }).FirstOrDefaultAsync(cancellationToken);
+                .Select(item => new { item.CalculationMethod, item.ValuationBasis, item.CalculatedQuantity, item.Unit, item.UnitPrice, item.TotalAmount, item.Description, item.AccountCategory }).FirstOrDefaultAsync(cancellationToken);
             if (record is null) checks.Add("سجل الحفر غير موجود.");
             else
             {
                 isSignedAdjustment = IsSignedAdjustment(record.Description, record.CalculatedQuantity, record.TotalAmount);
                 if (string.IsNullOrWhiteSpace(record.CalculationMethod)) checks.Add("طريقة حساب الحفر مطلوبة.");
-                if (!isSignedAdjustment && record.CalculatedQuantity <= 0) checks.Add("كمية الحفر المحسوبة يجب أن تكون أكبر من صفر.");
-                if (isSignedAdjustment && (record.CalculatedQuantity >= 0 || record.TotalAmount >= 0)) checks.Add("تسوية الحفر يجب أن تكون بكمية وقيمة سالبتين.");
+                if (record.ValuationBasis == "direct_amount")
+                {
+                    if (record.TotalAmount <= 0) checks.Add("المبلغ المباشر للحفر يجب أن يكون أكبر من صفر.");
+                }
+                else
+                {
+                    if (!isSignedAdjustment && record.CalculatedQuantity <= 0) checks.Add("كمية الحفر المحسوبة يجب أن تكون أكبر من صفر.");
+                    if (isSignedAdjustment && (record.CalculatedQuantity >= 0 || record.TotalAmount >= 0)) checks.Add("تسوية الحفر يجب أن تكون بكمية وقيمة سالبتين.");
+                    if (record.UnitPrice < 0) checks.Add("سعر الحفر لا يمكن أن يكون سالبًا.");
+                    if (decimal.Round((record.CalculatedQuantity ?? 0m) * (record.UnitPrice ?? 0m), 2) != decimal.Round(record.TotalAmount, 2)) checks.Add("إجمالي الحفر لا يساوي الكمية المحسوبة × السعر.");
+                }
                 if (string.IsNullOrWhiteSpace(record.Unit)) checks.Add("وحدة الحفر مطلوبة.");
-                if (record.UnitPrice < 0) checks.Add("سعر الحفر لا يمكن أن يكون سالبًا.");
-                if (decimal.Round(record.CalculatedQuantity * record.UnitPrice, 2) != decimal.Round(record.TotalAmount, 2)) checks.Add("إجمالي الحفر لا يساوي الكمية المحسوبة × السعر.");
                 if (string.IsNullOrWhiteSpace(record.Description)) checks.Add("بيان أعمال الحفر مطلوب.");
                 if (string.IsNullOrWhiteSpace(record.AccountCategory)) checks.Add("بند حساب الحفر مطلوب.");
             }
@@ -411,35 +418,49 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         else if (type == "concrete")
         {
             var record = await db.ConcreteRecords.AsNoTracking().Where(item => item.Id == id)
-                .Select(item => new { item.Quantity, item.Unit, item.UnitPrice, item.TotalAmount, item.Description, item.ConcreteType, item.ElementType }).FirstOrDefaultAsync(cancellationToken);
+                .Select(item => new { item.ValuationBasis, item.Quantity, item.Unit, item.UnitPrice, item.TotalAmount, item.Description, item.ConcreteType, item.ElementType }).FirstOrDefaultAsync(cancellationToken);
             if (record is null) checks.Add("سجل الخرسانات غير موجود.");
             else
             {
                 isSignedAdjustment = IsSignedAdjustment(record.Description, record.Quantity, record.TotalAmount);
-                if (!isSignedAdjustment && record.Quantity <= 0) checks.Add("كمية الخرسانة يجب أن تكون أكبر من صفر.");
-                if (isSignedAdjustment && (record.Quantity >= 0 || record.TotalAmount >= 0)) checks.Add("تسوية الخرسانة يجب أن تكون بكمية وقيمة سالبتين.");
+                if (record.ValuationBasis == "direct_amount")
+                {
+                    if (record.TotalAmount <= 0) checks.Add("المبلغ المباشر للخرسانة يجب أن يكون أكبر من صفر.");
+                }
+                else
+                {
+                    if (!isSignedAdjustment && record.Quantity <= 0) checks.Add("كمية الخرسانة يجب أن تكون أكبر من صفر.");
+                    if (isSignedAdjustment && (record.Quantity >= 0 || record.TotalAmount >= 0)) checks.Add("تسوية الخرسانة يجب أن تكون بكمية وقيمة سالبتين.");
+                    if (record.UnitPrice < 0) checks.Add("سعر الخرسانة لا يمكن أن يكون سالبًا.");
+                    if (decimal.Round((record.Quantity ?? 0m) * (record.UnitPrice ?? 0m), 2) != decimal.Round(record.TotalAmount, 2)) checks.Add("إجمالي الخرسانة لا يساوي الكمية × السعر.");
+                }
                 if (string.IsNullOrWhiteSpace(record.Unit)) checks.Add("وحدة الخرسانة مطلوبة.");
-                if (record.UnitPrice < 0) checks.Add("سعر الخرسانة لا يمكن أن يكون سالبًا.");
-                if (decimal.Round(record.Quantity * record.UnitPrice, 2) != decimal.Round(record.TotalAmount, 2)) checks.Add("إجمالي الخرسانة لا يساوي الكمية × السعر.");
                 if (string.IsNullOrWhiteSpace(record.ConcreteType)) checks.Add("نوع الخرسانة مطلوب.");
-                if (string.IsNullOrWhiteSpace(record.ElementType)) checks.Add("العنصر المنفذ للخرسانة مطلوب.");
+                if (record.ValuationBasis != "direct_amount" && string.IsNullOrWhiteSpace(record.ElementType)) checks.Add("العنصر المنفذ للخرسانة مطلوب.");
                 if (string.IsNullOrWhiteSpace(record.Description)) checks.Add("بيان أعمال الخرسانة مطلوب.");
             }
         }
         else if (type == "steel")
         {
             var record = await db.SteelRecords.AsNoTracking().Where(item => item.Id == id)
-                .Select(item => new { item.Quantity, item.Unit, item.UnitPrice, item.TotalAmount, item.Description, item.OperationType, item.AccountCategory }).FirstOrDefaultAsync(cancellationToken);
+                .Select(item => new { item.ValuationBasis, item.Quantity, item.Unit, item.UnitPrice, item.TotalAmount, item.Description, item.OperationType, item.AccountCategory }).FirstOrDefaultAsync(cancellationToken);
             if (record is null) checks.Add("سجل الحديد غير موجود.");
             else
             {
                 var isAdjustment = IsSteelAdjustment(record.OperationType);
                 isSignedAdjustment = isAdjustment;
-                if (!isAdjustment && record.Quantity <= 0) checks.Add("كمية الحديد يجب أن تكون أكبر من صفر.");
-                if (isAdjustment && (record.Quantity >= 0 || record.TotalAmount >= 0)) checks.Add("تسوية الحديد يجب أن تكون بكمية وقيمة سالبتين.");
+                if (record.ValuationBasis == "direct_amount")
+                {
+                    if (record.TotalAmount <= 0) checks.Add("المبلغ المباشر للحديد يجب أن يكون أكبر من صفر.");
+                }
+                else
+                {
+                    if (!isAdjustment && record.Quantity <= 0) checks.Add("كمية الحديد يجب أن تكون أكبر من صفر.");
+                    if (isAdjustment && (record.Quantity >= 0 || record.TotalAmount >= 0)) checks.Add("تسوية الحديد يجب أن تكون بكمية وقيمة سالبتين.");
+                    if (record.UnitPrice < 0) checks.Add("سعر الحديد لا يمكن أن يكون سالبًا.");
+                    if (decimal.Round((record.Quantity ?? 0m) * (record.UnitPrice ?? 0m), 2) != decimal.Round(record.TotalAmount, 2)) checks.Add("إجمالي الحديد لا يساوي الكمية × السعر.");
+                }
                 if (string.IsNullOrWhiteSpace(record.Unit)) checks.Add("وحدة الحديد مطلوبة.");
-                if (record.UnitPrice < 0) checks.Add("سعر الحديد لا يمكن أن يكون سالبًا.");
-                if (decimal.Round(record.Quantity * record.UnitPrice, 2) != decimal.Round(record.TotalAmount, 2)) checks.Add("إجمالي الحديد لا يساوي الكمية × السعر.");
                 if (string.IsNullOrWhiteSpace(record.OperationType)) checks.Add("نوع عملية الحديد مطلوب.");
                 if (string.IsNullOrWhiteSpace(record.Description)) checks.Add("بيان أعمال الحديد مطلوب.");
                 if (string.IsNullOrWhiteSpace(record.AccountCategory)) checks.Add("بند حساب الحديد مطلوب.");
@@ -448,16 +469,23 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         else if (type == "finishing")
         {
             var record = await db.FinishingRecords.AsNoTracking().Where(item => item.Id == id)
-                .Select(item => new { item.Quantity, item.Unit, item.UnitPrice, item.TotalAmount, item.Description, item.WorkType, item.AccountCategory }).FirstOrDefaultAsync(cancellationToken);
+                .Select(item => new { item.ValuationBasis, item.Quantity, item.Unit, item.UnitPrice, item.TotalAmount, item.Description, item.WorkType, item.AccountCategory }).FirstOrDefaultAsync(cancellationToken);
             if (record is null) checks.Add("سجل التشطيبات غير موجود.");
             else
             {
                 isSignedAdjustment = IsSignedAdjustment(record.Description, record.Quantity, record.TotalAmount);
-                if (!isSignedAdjustment && record.Quantity <= 0) checks.Add("كمية التشطيبات يجب أن تكون أكبر من صفر.");
-                if (isSignedAdjustment && (record.Quantity >= 0 || record.TotalAmount >= 0)) checks.Add("تسوية التشطيبات يجب أن تكون بكمية وقيمة سالبتين.");
+                if (record.ValuationBasis == "direct_amount")
+                {
+                    if (record.TotalAmount <= 0) checks.Add("المبلغ المباشر للتشطيبات يجب أن يكون أكبر من صفر.");
+                }
+                else
+                {
+                    if (!isSignedAdjustment && record.Quantity <= 0) checks.Add("كمية التشطيبات يجب أن تكون أكبر من صفر.");
+                    if (isSignedAdjustment && (record.Quantity >= 0 || record.TotalAmount >= 0)) checks.Add("تسوية التشطيبات يجب أن تكون بكمية وقيمة سالبتين.");
+                    if (record.UnitPrice < 0) checks.Add("سعر التشطيبات لا يمكن أن يكون سالبًا.");
+                    if (decimal.Round((record.Quantity ?? 0m) * (record.UnitPrice ?? 0m), 2) != decimal.Round(record.TotalAmount, 2)) checks.Add("إجمالي التشطيبات لا يساوي الكمية × السعر.");
+                }
                 if (string.IsNullOrWhiteSpace(record.Unit)) checks.Add("وحدة التشطيبات مطلوبة.");
-                if (record.UnitPrice < 0) checks.Add("سعر التشطيبات لا يمكن أن يكون سالبًا.");
-                if (decimal.Round(record.Quantity * record.UnitPrice, 2) != decimal.Round(record.TotalAmount, 2)) checks.Add("إجمالي التشطيبات لا يساوي الكمية × السعر.");
                 if (string.IsNullOrWhiteSpace(record.WorkType)) checks.Add("نوع أعمال التشطيبات مطلوب.");
                 if (string.IsNullOrWhiteSpace(record.Description)) checks.Add("بيان أعمال التشطيبات مطلوب.");
                 if (string.IsNullOrWhiteSpace(record.AccountCategory)) checks.Add("بند حساب التشطيبات مطلوب.");

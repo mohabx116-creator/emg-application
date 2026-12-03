@@ -421,6 +421,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.ToTable("excavation_records");
             entity.HasKey(item => item.Id);
             entity.Property(item => item.AccountCategory).HasMaxLength(120).IsRequired().HasDefaultValue("العرب");
+            entity.Property(item => item.ValuationBasis).HasMaxLength(30).IsRequired().HasDefaultValue("quantity");
             entity.Property(item => item.CalculationMethod).HasMaxLength(100).IsRequired();
             entity.Property(item => item.CalculatedQuantity).HasPrecision(18, 3);
             entity.Property(item => item.Unit).HasMaxLength(80).IsRequired();
@@ -442,6 +443,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.ToTable("concrete_records");
             entity.HasKey(item => item.Id);
             entity.Property(item => item.AccountCategory).HasMaxLength(120).IsRequired().HasDefaultValue("المقاول");
+            entity.Property(item => item.ValuationBasis).HasMaxLength(30).IsRequired().HasDefaultValue("quantity");
             entity.Property(item => item.ConcreteType).HasMaxLength(120).IsRequired();
             entity.Property(item => item.ElementType).HasMaxLength(150);
             entity.Property(item => item.MixGrade).HasMaxLength(100);
@@ -465,6 +467,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.ToTable("steel_records");
             entity.HasKey(item => item.Id);
             entity.Property(item => item.AccountCategory).HasMaxLength(120).IsRequired().HasDefaultValue("الحديد");
+            entity.Property(item => item.ValuationBasis).HasMaxLength(30).IsRequired().HasDefaultValue("quantity");
             entity.Property(item => item.OperationType).HasMaxLength(120).IsRequired();
             entity.Property(item => item.SteelType).HasMaxLength(120);
             entity.Property(item => item.BarDiameter).HasMaxLength(80);
@@ -489,6 +492,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.ToTable("finishing_records");
             entity.HasKey(item => item.Id);
             entity.Property(item => item.AccountCategory).HasMaxLength(120).IsRequired().HasDefaultValue("غير محدد");
+            entity.Property(item => item.ValuationBasis).HasMaxLength(30).IsRequired().HasDefaultValue("quantity");
             entity.Property(item => item.WorkType).HasMaxLength(150).IsRequired();
             entity.Property(item => item.AreaName).HasMaxLength(150);
             entity.Property(item => item.Quantity).HasPrecision(18, 3);
