@@ -167,13 +167,17 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
     }
     private static async Task<(string ContentType, long Size)> NormalizeImageAsync(IFormFile file, string path, string extension, CancellationToken ct)
     {
-        await using var input = file.OpenReadStream();
-        using var codec = SKCodec.Create(input) ?? throw new InvalidDataException("The uploaded file is not a decodable image.");
+        await using var source = file.OpenReadStream();
+        using var buffer = new MemoryStream();
+        await source.CopyToAsync(buffer, ct);
+        var bytes = buffer.ToArray();
+        using var codecInput = new MemoryStream(bytes, writable: false);
+        using var codec = SKCodec.Create(codecInput) ?? throw new InvalidDataException("The uploaded file is not a decodable image.");
         var info = codec.Info;
         if (info.Width <= 0 || info.Height <= 0 || info.Width > MaxImageWidth || info.Height > MaxImageHeight || (long)info.Width * info.Height > MaxDecodedPixels)
             throw new InvalidDataException("Image dimensions exceed the permitted limit.");
-        input.Position = 0;
-        using var image = SKBitmap.Decode(input) ?? throw new InvalidDataException("The uploaded file is not a decodable image.");
+        using var decodeInput = new MemoryStream(bytes, writable: false);
+        using var image = SKBitmap.Decode(decodeInput) ?? throw new InvalidDataException("The uploaded file is not a decodable image.");
         using var encoded = image.Encode(extension is ".jpg" or ".jpeg" ? SKEncodedImageFormat.Jpeg : extension == ".png" ? SKEncodedImageFormat.Png : SKEncodedImageFormat.Webp, 90)
             ?? throw new InvalidDataException("The uploaded file could not be normalized.");
         await using (var output = File.Create(path)) encoded.SaveTo(output);
