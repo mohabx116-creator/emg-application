@@ -75,8 +75,9 @@ jobs:
             --configuration Release --no-build
 
       - name: Install Playwright Chromium
-        working-directory: FrontEnd
-        run: npx playwright install --with-deps chromium
+        run: |
+          npm install --no-save playwright@1.50.1
+          npx playwright install --with-deps chromium
 
       - name: Run integrated Execution Monitoring browser acceptance
         env:
