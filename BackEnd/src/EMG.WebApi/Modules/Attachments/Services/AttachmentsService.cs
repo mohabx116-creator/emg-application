@@ -4,10 +4,7 @@ using EMG.Infrastructure.Db;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using System.Data;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.Formats.Webp;
+using SkiaSharp;
 
 namespace EMG.Api.Modules.Attachments.Services;
 
@@ -16,6 +13,9 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
     private static readonly HashSet<string> AllowedExtensions = [".pdf", ".jpg", ".jpeg", ".png", ".webp", ".xlsx", ".xls", ".docx", ".doc"];
     private static readonly HashSet<string> ExecutionImageExtensions = [".jpg", ".jpeg", ".png", ".webp"];
     private const long MaxFileSize = 20 * 1024 * 1024;
+    private const int MaxImageWidth = 10000;
+    private const int MaxImageHeight = 10000;
+    private const long MaxDecodedPixels = 40_000_000;
     private const string ViewPermission = "attachments.view";
     private const string UploadPermission = "attachments.upload";
 
@@ -168,17 +168,15 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
     private static async Task<(string ContentType, long Size)> NormalizeImageAsync(IFormFile file, string path, string extension, CancellationToken ct)
     {
         await using var input = file.OpenReadStream();
-        using var image = await Image.LoadAsync(input, ct);
-        image.Metadata.ExifProfile = null;
-        image.Metadata.IptcProfile = null;
-        image.Metadata.XmpProfile = null;
-        switch (extension)
-        {
-            case ".jpg": case ".jpeg": await image.SaveAsJpegAsync(path, new JpegEncoder { Quality = 90 }, ct); break;
-            case ".png": await image.SaveAsPngAsync(path, new PngEncoder(), ct); break;
-            case ".webp": await image.SaveAsWebpAsync(path, new WebpEncoder { Quality = 90 }, ct); break;
-            default: throw new InvalidDataException("Unsupported image format.");
-        }
+        using var codec = SKCodec.Create(input) ?? throw new InvalidDataException("The uploaded file is not a decodable image.");
+        var info = codec.Info;
+        if (info.Width <= 0 || info.Height <= 0 || info.Width > MaxImageWidth || info.Height > MaxImageHeight || (long)info.Width * info.Height > MaxDecodedPixels)
+            throw new InvalidDataException("Image dimensions exceed the permitted limit.");
+        input.Position = 0;
+        using var image = SKBitmap.Decode(input) ?? throw new InvalidDataException("The uploaded file is not a decodable image.");
+        using var encoded = image.Encode(extension is ".jpg" or ".jpeg" ? SKEncodedImageFormat.Jpeg : extension == ".png" ? SKEncodedImageFormat.Png : SKEncodedImageFormat.Webp, 90)
+            ?? throw new InvalidDataException("The uploaded file could not be normalized.");
+        await using (var output = File.Create(path)) encoded.SaveTo(output);
         return (extension is ".jpg" or ".jpeg" ? "image/jpeg" : extension == ".png" ? "image/png" : "image/webp", new FileInfo(path).Length);
     }
     private static System.Linq.Expressions.Expression<Func<Attachment, AttachmentSummary>> ToSummary() => item => new AttachmentSummary(

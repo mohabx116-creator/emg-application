@@ -23,8 +23,15 @@ public sealed class ExecutionMediaController(IAttachmentsService attachments) : 
     public async Task<ActionResult<AttachmentSummary>> Upload(int updateId, IFormFile file, CancellationToken ct)
     {
         if (file is null) return BadRequest(new { code = "EXECUTION_MEDIA_REQUIRED" });
-        var result = await attachments.UploadAsync("execution-update", updateId, file, CurrentUserId(), IsAdmin(), ct);
-        return result is null ? BadRequest(new { code = "EXECUTION_MEDIA_INVALID" }) : Ok(result);
+        try
+        {
+            var result = await attachments.UploadAsync("execution-update", updateId, file, CurrentUserId(), IsAdmin(), ct);
+            return result is null ? BadRequest(new { code = "EXECUTION_MEDIA_INVALID" }) : Ok(result);
+        }
+        catch (InvalidDataException ex)
+        {
+            return BadRequest(new { code = "EXECUTION_MEDIA_INVALID", message = ex.Message });
+        }
     }
 
     [HttpGet("{attachmentId:int}/download")]
