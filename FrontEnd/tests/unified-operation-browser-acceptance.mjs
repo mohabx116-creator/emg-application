@@ -256,7 +256,7 @@ try {
   await page.getByText('صب قاعدة المحور A').first().waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('button', { name: 'سداد', exact: true }).first().click();
   await page.getByLabel(/قيمة الدفعة/).fill('20000');
-  await page.getByRole('button', { name: /تسجيل الدفعة/ }).last().click();
+  await page.getByRole('button', { name: 'حفظ الدفعة', exact: true }).click();
   await page.waitForTimeout(800);
   const obsAfterPart = await apiReq(`suppliers/${supplier.id}/obligations`);
   assert.equal(obsAfterPart[0].paidAmount, 20000);
@@ -265,7 +265,7 @@ try {
 
   // 6. Specialized Contractor Partial Payment via ContractorStatements UI (sourceEntityType='steel')
   await page.goto(`${origin}/emg/contractor-statements`, { waitUntil: 'networkidle' });
-  await page.getByText(contractor.name, { exact: true }).first().click();
+  await page.getByRole('button', { name: 'فتح حساب المقاول', exact: true }).first().click();
   await page.getByText(/الحديد #/).first().waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('button', { name: 'سداد', exact: true }).first().click();
   const payDialog = page.getByRole('dialog');
