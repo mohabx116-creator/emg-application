@@ -3,6 +3,7 @@ using EMG.Api.Modules.Security.Authorization;
 using EMG.Api.Modules.WorkCategories.Dtos;
 using EMG.Infrastructure.Db;
 using EMG.Domain.Entities;
+using EMG.Api.Modules.ExecutionMonitoring.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -12,7 +13,7 @@ namespace EMG.Api.Modules.WorkCategories.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/work-categories")]
-public sealed class WorkCategoriesController(EmgDbContext db) : ControllerBase
+public sealed class WorkCategoriesController(EmgDbContext db, IExecutionMonitoringService executionMonitoringService) : ControllerBase
 {
     private int? CurrentUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
@@ -41,6 +42,7 @@ public sealed class WorkCategoriesController(EmgDbContext db) : ControllerBase
         var category = new ProjectWorkCategory { ProjectId = request.ProjectId, Name = name, Classification = classification, CreatedByUserId = actor };
         db.ProjectWorkCategories.Add(category);
         await db.SaveChangesAsync(ct);
+        if (request.ProjectId is int projectId && actor > 0) await executionMonitoringService.SynchronizeProjectAsync(projectId, actor, ct);
         return Created($"/api/work-categories/{category.Id}", new WorkCategorySummary(category.Id, category.ProjectId, category.Name, category.Classification, category.IsActive));
     }
 }

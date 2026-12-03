@@ -21,7 +21,7 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         var project = await db.Projects.AsNoTracking().SingleOrDefaultAsync(item => item.Id == projectId, ct);
         if (project is null) return null;
         var sections = await db.ProjectExecutionSections.AsNoTracking().Where(item => item.ProjectId == projectId).OrderBy(item => item.Id).ToListAsync(ct);
-        var config = await EnsureConfigurationAsync(project, sections, actorId, ct);
+        var config = await CurrentConfigurationAsync(projectId, ct);
         return await BuildSummaryAsync(projectId, sections, config, ct);
     }
 
@@ -30,21 +30,40 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         if (!await CanAsync(actorId, "execution-monitoring.weights-manage", projectId, ct)) return null;
         var project = await db.Projects.SingleOrDefaultAsync(item => item.Id == projectId, ct);
         if (project is null) return null;
-        var categories = await db.ProjectWorkCategories.AsNoTracking()
-            .Where(item => item.IsActive && (item.ProjectId == projectId || item.ProjectId == null))
-            .OrderBy(item => item.Id).ToListAsync(ct);
-        var knownNames = ProjectTypeCatalog.DefaultSections(project.ProjectType);
-        if (knownNames.Count > 0) categories = categories.Where(item => item.ProjectId == projectId || knownNames.Contains(item.Name)).ToList();
-        if (categories.Count > 0)
-        {
-            var existing = await db.ProjectExecutionSections.Where(item => item.ProjectId == projectId).ToListAsync(ct);
-            foreach (var category in categories.Where(category => existing.All(item => item.SourceWorkCategoryId != category.Id)))
-                db.ProjectExecutionSections.Add(new ProjectExecutionSection { ProjectId = projectId, SourceWorkCategoryId = category.Id, StableKey = $"work-category:{category.Id}", Name = category.Name, Classification = category.Classification, IsKnownScope = knownNames.Contains(category.Name) });
-            await db.SaveChangesAsync(ct);
-        }
+        await SynchronizeProjectAsync(projectId, actorId, ct);
         var sections = await db.ProjectExecutionSections.AsNoTracking().Where(item => item.ProjectId == projectId).OrderBy(item => item.Id).ToListAsync(ct);
-        var config = await EnsureConfigurationAsync(project, sections, actorId, ct);
+        var config = await CurrentConfigurationAsync(projectId, ct);
         return await BuildSummaryAsync(projectId, sections, config, ct);
+    }
+
+    public async Task SynchronizeProjectAsync(int projectId, int actorUserId, CancellationToken ct)
+    {
+        var project = await db.Projects.SingleOrDefaultAsync(item => item.Id == projectId, ct);
+        if (project is null) return;
+        var knownNames = ProjectTypeCatalog.DefaultSections(project.ProjectType);
+        var categories = await db.ProjectWorkCategories.Where(item => item.IsActive && (item.ProjectId == projectId || (item.ProjectId == null && knownNames.Contains(item.Name)))).OrderBy(item => item.Id).ToListAsync(ct);
+        var sections = await db.ProjectExecutionSections.Where(item => item.ProjectId == projectId).ToListAsync(ct);
+        foreach (var section in sections.Where(item => item.SourceWorkCategoryId.HasValue))
+        {
+            var category = categories.SingleOrDefault(item => item.Id == section.SourceWorkCategoryId);
+            section.IsEnabled = category is not null || categories.Count == 0;
+            if (category is not null) { section.Name = category.Name; section.Classification = category.Classification; section.IsKnownScope = category.ProjectId is null; }
+        }
+        foreach (var category in categories.Where(category => sections.All(item => item.SourceWorkCategoryId != category.Id)))
+        {
+            var section = new ProjectExecutionSection { ProjectId = projectId, SourceWorkCategoryId = category.Id, StableKey = $"work-category:{category.Id}", Name = category.Name, Classification = category.Classification, IsKnownScope = category.ProjectId is null };
+            db.ProjectExecutionSections.Add(section); sections.Add(section);
+        }
+        await db.SaveChangesAsync(ct);
+        var current = await db.ProjectExecutionWeightConfigurations.Include(item => item.Sections).Where(item => item.ProjectId == projectId).OrderByDescending(item => item.Version).FirstOrDefaultAsync(ct);
+        var activeIds = sections.Where(item => item.IsEnabled).Select(item => item.Id).ToHashSet();
+        var currentIds = current?.Sections.Select(item => item.SectionId).ToHashSet() ?? [];
+        if (activeIds.Count > 0 && (current is null || !activeIds.SetEquals(currentIds)))
+        {
+            var values = sections.Where(item => activeIds.Contains(item.Id)).ToDictionary(item => item.Id, item => current?.Sections.FirstOrDefault(weight => weight.SectionId == item.Id)?.RawWeight ?? DefaultWeight(project.ProjectType, item, sections));
+            var created = new ProjectExecutionWeightConfiguration { ProjectId = projectId, Version = (current?.Version ?? 0) + 1, CreatedByUserId = actorUserId, Reason = "Automatic EMG execution defaults" };
+            AddWeights(created, sections.Where(item => activeIds.Contains(item.Id)).ToList(), values); db.ProjectExecutionWeightConfigurations.Add(created); await db.SaveChangesAsync(ct);
+        }
     }
 
     public async Task<IReadOnlyList<ExecutionUpdateDto>?> GetUpdatesAsync(int projectId, int actorId, int page, int pageSize, CancellationToken ct)
@@ -52,7 +71,8 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         if (!await CanAsync(actorId, "execution-monitoring.view", projectId, ct)) return null;
         page = Math.Max(page, 1); pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
         var updates = await db.ProjectExecutionUpdates.AsNoTracking()
-            .Where(item => item.ProjectId == projectId && !item.IsHidden)
+            .Include(item => item.Section).Include(item => item.Author)
+            .Where(item => item.ProjectId == projectId && !item.IsHidden && item.IsPublished && (!item.AwaitingMedia || db.Attachments.Any(file => file.EntityType == "execution-update" && file.EntityId == item.Id)))
             .OrderByDescending(item => item.ExecutionDate).ThenByDescending(item => item.CreatedAtUtc)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
         var result = new List<ExecutionUpdateDto>(updates.Count);
@@ -71,11 +91,13 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
     public async Task<ExecutionUpdateDto?> CreateUpdateAsync(int projectId, CreateExecutionUpdateRequest request, int actorId, CancellationToken ct)
     {
         if (!await CanAsync(actorId, "execution-monitoring.updates-create", projectId, ct)) return null;
+        if (request.CompletionPercentage.HasValue && !await CanAsync(actorId, "execution-monitoring.progress-record", projectId, ct)) return null;
+        await SynchronizeProjectAsync(projectId, actorId, ct);
         if (request.CompletionPercentage is < 0 or > 100) throw new ArgumentException("Completion percentage must be between 0 and 100.");
         if (request.CompletionPercentage.HasValue && request.SectionId is null) throw new ArgumentException("A section is required when recording completion.");
         if (!HasMeaningfulContent(request)) throw new ArgumentException("At least one meaningful execution content item is required.");
         if (request.SectionId is int sectionId && !await db.ProjectExecutionSections.AnyAsync(item => item.Id == sectionId && item.ProjectId == projectId && item.IsEnabled, ct)) return null;
-        var update = new ProjectExecutionUpdate { ProjectId = projectId, SectionId = request.SectionId, Title = Clean(request.Title, 250), Description = Clean(request.Description, 10000), ExternalVideoUrl = ValidateVideoUrl(request.ExternalVideoUrl), CompletionPercentage = request.CompletionPercentage, ExecutionDate = request.ExecutionDate ?? EgyptDate(), AuthorId = actorId, IsPublished = true, AwaitingMedia = request.AwaitingMedia };
+        var update = new ProjectExecutionUpdate { ProjectId = projectId, SectionId = request.SectionId, Title = Clean(request.Title, 250), Description = Clean(request.Description, 10000), ExternalVideoUrl = ValidateVideoUrl(request.ExternalVideoUrl), CompletionPercentage = request.CompletionPercentage, ExecutionDate = request.ExecutionDate ?? EgyptDate(), AuthorId = actorId, IsPublished = !request.AwaitingMedia, AwaitingMedia = request.AwaitingMedia };
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         db.ProjectExecutionUpdates.Add(update);
         await db.SaveChangesAsync(ct);
@@ -87,10 +109,10 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         return ToUpdate(update, await AttachmentIdsAsync(update.Id, ct));
     }
 
-    public async Task<ExecutionUpdateDto?> EditUpdateAsync(int id, EditExecutionUpdateRequest request, int actorId, CancellationToken ct)
+    public async Task<ExecutionUpdateDto?> EditUpdateAsync(int projectId, int id, EditExecutionUpdateRequest request, int actorId, CancellationToken ct)
     {
         var update = await db.ProjectExecutionUpdates.SingleOrDefaultAsync(item => item.Id == id, ct);
-        if (update is null) return null;
+        if (update is null || update.ProjectId != projectId) return null;
         var canManage = await CanAsync(actorId, "execution-monitoring.updates-manage", update.ProjectId, ct);
         var canOwn = update.AuthorId == actorId && await CanAsync(actorId, "execution-monitoring.updates-edit-own", update.ProjectId, ct);
         if (!canManage && !canOwn) return null;
@@ -101,11 +123,11 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         return ToUpdate(update, await AttachmentIdsAsync(id, ct));
     }
 
-    public async Task<bool> HideUpdateAsync(int id, HideExecutionUpdateRequest request, int actorId, CancellationToken ct)
+    public async Task<bool> HideUpdateAsync(int projectId, int id, HideExecutionUpdateRequest request, int actorId, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Reason)) throw new ArgumentException("A hide reason is required.");
         var update = await db.ProjectExecutionUpdates.SingleOrDefaultAsync(item => item.Id == id, ct);
-        if (update is null || !await CanAsync(actorId, "execution-monitoring.updates-manage", update.ProjectId, ct)) return false;
+        if (update is null || update.ProjectId != projectId || !await CanAsync(actorId, "execution-monitoring.updates-manage", update.ProjectId, ct)) return false;
         if (request.ConcurrencyVersion != update.ConcurrencyVersion) throw new DbUpdateConcurrencyException();
         update.IsHidden = true; update.HiddenByUserId = actorId; update.HiddenAtUtc = DateTime.UtcNow; update.HiddenReason = Clean(request.Reason, 1000); update.UpdatedAtUtc = DateTime.UtcNow; update.ConcurrencyVersion++;
         db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog { UserId = actorId, Action = "execution-update.hide", EntityType = "execution-update", EntityId = id, Details = JsonSerializer.Serialize(new { reason = update.HiddenReason }) });
@@ -121,7 +143,9 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         var sections = await db.ProjectExecutionSections.Where(item => item.ProjectId == projectId).OrderBy(item => item.Id).ToListAsync(ct);
         var section = sections.SingleOrDefault(item => item.Id == sectionId && item.IsEnabled);
         if (project is null || section is null) return null;
-        var config = await EnsureConfigurationAsync(project, sections, actorId, ct);
+        await SynchronizeProjectAsync(projectId, actorId, ct);
+        sections = await db.ProjectExecutionSections.Where(item => item.ProjectId == projectId).OrderBy(item => item.Id).ToListAsync(ct);
+        var config = await CurrentConfigurationAsync(projectId, ct);
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         await AppendProgressAsync(projectId, sectionId, request.Percentage, request.ExecutionDate ?? EgyptDate(), actorId, null, request.IsCorrection, request.CorrectionReason, tx, ct);
         await tx.CommitAsync(ct);
@@ -147,8 +171,10 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
 
     public async Task<IReadOnlyList<ExecutionCameraDto>?> GetCamerasAsync(int projectId, int actorId, CancellationToken ct)
     {
-        if (!await CanAsync(actorId, "execution-monitoring.cameras-view", projectId, ct)) return null;
-        return await db.ProjectExecutionCameras.AsNoTracking().Where(item => item.ProjectId == projectId && item.IsActive).OrderBy(item => item.DisplayName).Select(ToCamera()).ToListAsync(ct);
+        var view = await CanAsync(actorId, "execution-monitoring.cameras-view", projectId, ct);
+        var manage = await CanAsync(actorId, "execution-monitoring.cameras-manage", projectId, ct);
+        if (!view && !manage) return null;
+        return await db.ProjectExecutionCameras.AsNoTracking().Where(item => item.ProjectId == projectId && (manage || item.IsActive)).OrderBy(item => item.DisplayName).Select(ToCamera()).ToListAsync(ct);
     }
 
     public async Task<ExecutionCameraDto?> CreateCameraAsync(int projectId, CreateExecutionCameraRequest request, int actorId, CancellationToken ct)
@@ -160,10 +186,10 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         db.ProjectExecutionCameras.Add(camera); await db.SaveChangesAsync(ct); return ToCamera(camera);
     }
 
-    public async Task<ExecutionCameraDto?> UpdateCameraAsync(int id, UpdateExecutionCameraRequest request, int actorId, CancellationToken ct)
+    public async Task<ExecutionCameraDto?> UpdateCameraAsync(int projectId, int id, UpdateExecutionCameraRequest request, int actorId, CancellationToken ct)
     {
         var camera = await db.ProjectExecutionCameras.SingleOrDefaultAsync(item => item.Id == id, ct);
-        if (camera is null || !await CanAsync(actorId, "execution-monitoring.cameras-manage", camera.ProjectId, ct)) return null;
+        if (camera is null || camera.ProjectId != projectId || !await CanAsync(actorId, "execution-monitoring.cameras-manage", projectId, ct)) return null;
         var url = ValidateCameraUrl(request.ViewingUrl) ?? throw new ArgumentException("Only HTTPS camera URLs without embedded credentials are allowed.");
         camera.DisplayName = Clean(request.DisplayName, 150) ?? throw new ArgumentException("Camera display name is required."); camera.ViewingUrl = url; camera.Description = Clean(request.Description, 1000); camera.LocationLabel = Clean(request.LocationLabel, 250); camera.IsOwnerVisible = request.IsOwnerVisible; camera.IsActive = request.IsActive; camera.UpdatedAtUtc = DateTime.UtcNow;
         await db.SaveChangesAsync(ct); return ToCamera(camera);
@@ -173,7 +199,7 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
     {
         var project = await db.Projects.SingleAsync(item => item.Id == projectId, ct);
         var sections = await db.ProjectExecutionSections.Where(item => item.ProjectId == projectId).ToListAsync(ct);
-        var config = await EnsureConfigurationAsync(project, sections, actorId, ct);
+        var config = await CurrentConfigurationAsync(projectId, ct);
         var previous = await db.ProjectExecutionProgressEvents.Where(item => item.ProjectId == projectId && item.SectionId == sectionId).OrderByDescending(item => item.RecordedAtUtc).Select(item => (decimal?)item.NewPercentage).FirstOrDefaultAsync(ct);
         if (correction && string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("A reason is required for a downward correction.");
         if (!correction && previous.HasValue && percentage < previous.Value) throw new ArgumentException("Progress cannot decrease without an explicit correction.");
@@ -182,16 +208,9 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         await db.SaveChangesAsync(ct);
     }
 
-    private async Task<ProjectExecutionWeightConfiguration?> EnsureConfigurationAsync(Project project, IReadOnlyList<ProjectExecutionSection> sections, int actorId, CancellationToken ct)
+    private async Task<ProjectExecutionWeightConfiguration?> CurrentConfigurationAsync(int projectId, CancellationToken ct)
     {
-        if (sections.Count == 0) return null;
-        var current = await db.ProjectExecutionWeightConfigurations.Include(item => item.Sections).ThenInclude(item => item.Section).Where(item => item.ProjectId == project.Id).OrderByDescending(item => item.Version).FirstOrDefaultAsync(ct);
-        var active = sections.Where(item => item.IsEnabled).ToList();
-        if (current is not null && active.All(section => current.Sections.Any(weight => weight.SectionId == section.Id))) return current;
-        var values = active.ToDictionary(section => section.Id, section => DefaultWeight(project.ProjectType, section, sections));
-        if (values.Count == 0) return current;
-        var created = new ProjectExecutionWeightConfiguration { ProjectId = project.Id, Version = (current?.Version ?? 0) + 1, CreatedByUserId = actorId, Reason = "Automatic EMG execution defaults" };
-        AddWeights(created, active, values); db.ProjectExecutionWeightConfigurations.Add(created); await db.SaveChangesAsync(ct); return created;
+        return await db.ProjectExecutionWeightConfigurations.Include(item => item.Sections).ThenInclude(item => item.Section).Where(item => item.ProjectId == projectId).OrderByDescending(item => item.Version).FirstOrDefaultAsync(ct);
     }
 
     private async Task<ExecutionSummaryDto> BuildSummaryAsync(int projectId, IReadOnlyList<ProjectExecutionSection> sections, ProjectExecutionWeightConfiguration? config, CancellationToken ct)
@@ -210,9 +229,18 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         var active = sections.Where(item => item.IsEnabled).ToList(); var weights = config.Sections.Where(item => active.Any(section => section.Id == item.SectionId) && item.RawWeight > 0).ToList(); var total = weights.Sum(item => item.RawWeight); var coverage = weights.Count == 0 ? 0 : weights.Count(item => latest.ContainsKey(item.SectionId)) * 100m / weights.Count; var contribution = total == 0 ? 0 : weights.Where(item => latest.ContainsKey(item.SectionId)).Sum(item => item.RawWeight * latest[item.SectionId].NewPercentage / total); return (weights.Count > 0 && weights.All(item => latest.ContainsKey(item.SectionId)) ? contribution : null, coverage);
     }
 
-    private async Task<bool> CanAsync(int actorId, string permission, int projectId, CancellationToken ct) => await db.GrantedAsync(actorId, permission, projectId, ct);
+    private async Task<bool> CanAsync(int actorId, string permission, int projectId, CancellationToken ct)
+    {
+        var roleLinks = await db.UserRoles.AsNoTracking().Include(item => item.Role).ThenInclude(item => item.RolePermissions).ThenInclude(item => item.Permission).Where(item => item.UserId == actorId && item.User.IsActive).ToListAsync(ct);
+        if (roleLinks.Any(item => item.Role.Name == "admin")) return true;
+        var grants = roleLinks.SelectMany(item => item.Role.RolePermissions.Where(grant => grant.Permission.Code == permission).Select(grant => new { item.Role.Name, grant.Scope })).ToList();
+        if (grants.Count == 0) return false;
+        var assigned = await db.UserProjectAssignments.AnyAsync(item => item.UserId == actorId && item.ProjectId == projectId && item.IsActive, ct);
+        if (grants.Any(item => item.Name.Contains("engineer", StringComparison.OrdinalIgnoreCase)) && !assigned) return false;
+        return grants.Any(item => item.Scope == "all" || item.Scope == "project" || item.Scope == "assigned" && assigned);
+    }
     private async Task<List<int>> AttachmentIdsAsync(int id, CancellationToken ct) => await db.Attachments.Where(item => item.EntityType == "execution-update" && item.EntityId == id).Select(item => item.Id).ToListAsync(ct);
-    private static ExecutionUpdateDto ToUpdate(ProjectExecutionUpdate item, IReadOnlyList<int> attachments) => new(item.Id, item.ProjectId, item.SectionId, item.Title, item.Description, item.ExternalVideoUrl, item.CompletionPercentage, item.ExecutionDate, item.AuthorId, item.CreatedAtUtc, item.UpdatedAtUtc, item.IsPublished, item.IsHidden, item.AwaitingMedia && attachments.Count == 0, attachments);
+    private static ExecutionUpdateDto ToUpdate(ProjectExecutionUpdate item, IReadOnlyList<int> attachments) => new(item.Id, item.ProjectId, item.SectionId, item.Section?.Name, item.Section?.StableKey, item.Title, item.Description, item.ExternalVideoUrl, item.CompletionPercentage, item.ExecutionDate, item.AuthorId, item.Author?.DisplayName ?? string.Empty, item.ConcurrencyVersion, item.CreatedAtUtc, item.UpdatedAtUtc, item.IsPublished, item.IsHidden, item.AwaitingMedia && attachments.Count == 0, attachments);
     private static Expression<Func<ProjectExecutionCamera, ExecutionCameraDto>> ToCamera() => item => new(item.Id, item.ProjectId, item.DisplayName, item.ViewingUrl, item.Description, item.LocationLabel, item.IsOwnerVisible, item.IsActive);
     private static ExecutionCameraDto ToCamera(ProjectExecutionCamera item) => new(item.Id, item.ProjectId, item.DisplayName, item.ViewingUrl, item.Description, item.LocationLabel, item.IsOwnerVisible, item.IsActive);
     private static void AddWeights(ProjectExecutionWeightConfiguration config, IReadOnlyList<ProjectExecutionSection> sections, IReadOnlyDictionary<int, decimal> values) { var total = values.Values.Sum(); foreach (var section in sections) config.Sections.Add(new ProjectExecutionSectionWeight { SectionId = section.Id, RawWeight = values[section.Id], NormalizedWeight = total == 0 ? 0 : values[section.Id] * 100m / total }); }

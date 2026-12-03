@@ -45,14 +45,14 @@ public static class SecuritySeeder
             new Permission { Code = "transactions.cancel", DisplayName = "إلغاء أو عكس المعاملات" },
             new Permission { Code = "transactions.history", DisplayName = "عرض تاريخ تعديلات المعاملات" },
             new Permission { Code = "search.view", DisplayName = "استخدام البحث" },
-            new Permission { Code = "execution-monitoring.view", DisplayName = "View project execution monitoring" },
-            new Permission { Code = "execution-monitoring.updates-create", DisplayName = "Create execution updates" },
-            new Permission { Code = "execution-monitoring.updates-edit-own", DisplayName = "Edit own execution updates" },
-            new Permission { Code = "execution-monitoring.updates-manage", DisplayName = "Manage and hide execution updates" },
-            new Permission { Code = "execution-monitoring.progress-record", DisplayName = "Record execution progress" },
-            new Permission { Code = "execution-monitoring.weights-manage", DisplayName = "Manage execution weights" },
-            new Permission { Code = "execution-monitoring.cameras-view", DisplayName = "View project cameras" },
-            new Permission { Code = "execution-monitoring.cameras-manage", DisplayName = "Manage project cameras" },
+            new Permission { Code = "execution-monitoring.view", DisplayName = "عرض متابعة تنفيذ المشاريع" },
+            new Permission { Code = "execution-monitoring.updates-create", DisplayName = "إنشاء تحديثات التنفيذ" },
+            new Permission { Code = "execution-monitoring.updates-edit-own", DisplayName = "تعديل تحديثاتي التنفيذية" },
+            new Permission { Code = "execution-monitoring.updates-manage", DisplayName = "إدارة وإخفاء تحديثات التنفيذ" },
+            new Permission { Code = "execution-monitoring.progress-record", DisplayName = "تسجيل تقدم التنفيذ" },
+            new Permission { Code = "execution-monitoring.weights-manage", DisplayName = "إدارة أوزان التنفيذ" },
+            new Permission { Code = "execution-monitoring.cameras-view", DisplayName = "عرض كاميرات المشروع" },
+            new Permission { Code = "execution-monitoring.cameras-manage", DisplayName = "إدارة كاميرات المشروع" },
 
             // الصلاحيات التفصيلية الجديدة: كل إجراء حساس له صلاحية مستقلة.
             // البنود العامة أعلاه تظل موجودة للتوافق مع الأدوار القديمة.
@@ -251,7 +251,7 @@ public static class SecuritySeeder
         var permissions = await db.Permissions.Where(permission => requiredCodes.Contains(permission.Code)).ToDictionaryAsync(permission => permission.Code);
         foreach (var (roleName, codes) in defaults)
         {
-            if (!newlyCreatedRoles.Contains(roleName) || !seedRoles.TryGetValue(roleName, out var role)) continue;
+            if (!seedRoles.TryGetValue(roleName, out var role)) continue;
             var existingGrants = await db.RolePermissions
                 .Where(link => link.RoleId == role.Id)
                 .ToListAsync();

@@ -55,7 +55,7 @@ public sealed class ExecutionMonitoringController(IExecutionMonitoringService se
     }
 
     [HttpGet("cameras")]
-    [PermissionAuthorize("execution-monitoring.cameras-view")]
+    [Authorize]
     public async Task<ActionResult<IReadOnlyList<ExecutionCameraDto>>> Cameras(int projectId, CancellationToken ct) => await Execute(async () => await service.GetCamerasAsync(projectId, CurrentUserId(), ct));
 
     [HttpPost("cameras")]
@@ -70,15 +70,15 @@ public sealed class ExecutionMonitoringController(IExecutionMonitoringService se
     [PermissionAuthorize("execution-monitoring.cameras-manage")]
     public async Task<ActionResult<ExecutionCameraDto>> UpdateCamera(int projectId, int cameraId, UpdateExecutionCameraRequest request, CancellationToken ct)
     {
-        try { var result = await service.UpdateCameraAsync(cameraId, request, CurrentUserId(), ct); return result is null || result.ProjectId != projectId ? NotFound() : Ok(result); }
+        try { var result = await service.UpdateCameraAsync(projectId, cameraId, request, CurrentUserId(), ct); return result is null ? NotFound() : Ok(result); }
         catch (ArgumentException ex) { return BadRequest(new { code = "EXECUTION_CAMERA_INVALID", message = ex.Message }); }
     }
 
     [HttpPut("updates/{updateId:int}")]
-    [PermissionAuthorize("execution-monitoring.updates-edit-own")]
+    [Authorize]
     public async Task<ActionResult<ExecutionUpdateDto>> EditUpdate(int projectId, int updateId, EditExecutionUpdateRequest request, CancellationToken ct)
     {
-        try { var result = await service.EditUpdateAsync(updateId, request, CurrentUserId(), ct); return result is null || result.ProjectId != projectId ? NotFound() : Ok(result); }
+        try { var result = await service.EditUpdateAsync(projectId, updateId, request, CurrentUserId(), ct); return result is null ? NotFound() : Ok(result); }
         catch (DbUpdateConcurrencyException) { return Conflict(new { code = "EXECUTION_UPDATE_CONFLICT" }); }
         catch (ArgumentException ex) { return BadRequest(new { code = "EXECUTION_UPDATE_INVALID", message = ex.Message }); }
     }
@@ -87,7 +87,7 @@ public sealed class ExecutionMonitoringController(IExecutionMonitoringService se
     [PermissionAuthorize("execution-monitoring.updates-manage")]
     public async Task<IActionResult> HideUpdate(int projectId, int updateId, HideExecutionUpdateRequest request, CancellationToken ct)
     {
-        try { return await service.HideUpdateAsync(updateId, request, CurrentUserId(), ct) ? NoContent() : NotFound(); }
+        try { return await service.HideUpdateAsync(projectId, updateId, request, CurrentUserId(), ct) ? NoContent() : NotFound(); }
         catch (DbUpdateConcurrencyException) { return Conflict(new { code = "EXECUTION_UPDATE_CONFLICT" }); }
         catch (ArgumentException ex) { return BadRequest(new { code = "EXECUTION_UPDATE_INVALID", message = ex.Message }); }
     }

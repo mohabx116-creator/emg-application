@@ -1,10 +1,11 @@
 using EMG.Api.Modules.Projects.Dtos;
 using EMG.Api.Modules.Projects.Repositories;
 using EMG.Api.Modules.FinalAccounts.Services;
+using EMG.Api.Modules.ExecutionMonitoring.Services;
 
 namespace EMG.Api.Modules.Projects.Services;
 
-public sealed class ProjectsService(IProjectsRepository repository, IFinalAccountsService? finalAccountsService = null) : IProjectsService
+public sealed class ProjectsService(IProjectsRepository repository, IFinalAccountsService? finalAccountsService = null, IExecutionMonitoringService? executionMonitoringService = null) : IProjectsService
 {
     public async Task<IReadOnlyList<ProjectSummary>> GetProjectsAsync(int? userId, bool isAdmin, CancellationToken cancellationToken) =>
         await AddFinancialSummariesAsync(await repository.GetProjectsAsync(userId, isAdmin, cancellationToken), userId, isAdmin, cancellationToken);
@@ -16,9 +17,19 @@ public sealed class ProjectsService(IProjectsRepository repository, IFinalAccoun
         return await AddFinancialSummaryAsync(project, userId, isAdmin, cancellationToken);
     }
 
-    public Task<ProjectSummary> CreateAsync(CreateProjectRequest request, CancellationToken cancellationToken, int? actorUserId = null) => repository.CreateAsync(request, cancellationToken, actorUserId);
+    public async Task<ProjectSummary> CreateAsync(CreateProjectRequest request, CancellationToken cancellationToken, int? actorUserId = null)
+    {
+        var project = await repository.CreateAsync(request, cancellationToken, actorUserId);
+        if (executionMonitoringService is not null && actorUserId is int actor) await executionMonitoringService.SynchronizeProjectAsync(project.Id, actor, cancellationToken);
+        return project;
+    }
 
-    public Task<ProjectSummary?> UpdateAsync(int id, UpdateProjectRequest request, CancellationToken cancellationToken, int? actorUserId = null) => repository.UpdateAsync(id, request, cancellationToken, actorUserId);
+    public async Task<ProjectSummary?> UpdateAsync(int id, UpdateProjectRequest request, CancellationToken cancellationToken, int? actorUserId = null)
+    {
+        var project = await repository.UpdateAsync(id, request, cancellationToken, actorUserId);
+        if (project is not null && executionMonitoringService is not null && actorUserId is int actor) await executionMonitoringService.SynchronizeProjectAsync(id, actor, cancellationToken);
+        return project;
+    }
 
     public Task<ProjectSummary?> DecideImportAsync(int id, bool approve, string? notes, int? userId, CancellationToken cancellationToken) => repository.DecideImportAsync(id, approve, notes, userId, cancellationToken);
 

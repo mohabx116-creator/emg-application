@@ -23,8 +23,6 @@ public sealed class ExecutionMediaController(IAttachmentsService attachments) : 
     public async Task<ActionResult<AttachmentSummary>> Upload(int updateId, IFormFile file, CancellationToken ct)
     {
         if (file is null) return BadRequest(new { code = "EXECUTION_MEDIA_REQUIRED" });
-        var existing = await attachments.GetAsync("execution-update", updateId, CurrentUserId(), IsAdmin(), ct);
-        if (existing.Count >= 10) return BadRequest(new { code = "EXECUTION_MEDIA_LIMIT" });
         var result = await attachments.UploadAsync("execution-update", updateId, file, CurrentUserId(), IsAdmin(), ct);
         return result is null ? BadRequest(new { code = "EXECUTION_MEDIA_INVALID" }) : Ok(result);
     }
@@ -33,7 +31,7 @@ public sealed class ExecutionMediaController(IAttachmentsService attachments) : 
     [PermissionAuthorize("execution-monitoring.view")]
     public async Task<IActionResult> Download(int updateId, int attachmentId, CancellationToken ct)
     {
-        var result = await attachments.GetDownloadAsync(attachmentId, CurrentUserId(), IsAdmin(), ct);
+        var result = await attachments.GetDownloadAsync(attachmentId, CurrentUserId(), IsAdmin(), ct, "execution-update", updateId);
         return result is null ? NotFound() : PhysicalFile(result.FilePath, result.ContentType, result.FileName);
     }
 

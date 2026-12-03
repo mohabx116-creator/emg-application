@@ -3,6 +3,11 @@ using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using System.Data;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Formats.Jpeg;
+using SixLabors.ImageSharp.Formats.Png;
+using SixLabors.ImageSharp.Formats.Webp;
 
 namespace EMG.Api.Modules.Attachments.Services;
 
@@ -37,18 +42,41 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
             (await GetAccessAsync(normalizedType, entityId, userId, isAdmin, PermissionFor(normalizedType, UploadPermission), cancellationToken)) == AttachmentAccess.None)
             return null;
 
+        var access = await GetAccessAsync(normalizedType, entityId, userId, isAdmin, PermissionFor(normalizedType, UploadPermission), cancellationToken);
+        if (access == AttachmentAccess.None) return null;
+        await using var tx = normalizedType == "execution-update" ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken) : null;
+        if (normalizedType == "execution-update" && await db.Attachments.CountAsync(item => item.EntityType == normalizedType && item.EntityId == entityId, cancellationToken) >= 10) return null;
         var uploadsRoot = Path.Combine(environment.ContentRootPath, "uploads", normalizedType, entityId.ToString());
         Directory.CreateDirectory(uploadsRoot);
         var storedName = $"{Guid.NewGuid():N}{extension}";
         var fullPath = Path.Combine(uploadsRoot, storedName);
-        await using (var stream = File.Create(fullPath)) await file.CopyToAsync(stream, cancellationToken);
-
+        string contentType;
+        long storedSize;
+        try
+        {
+            if (normalizedType == "execution-update")
+            {
+                (contentType, storedSize) = await NormalizeImageAsync(file, fullPath, extension, cancellationToken);
+            }
+            else
+            {
+                await using var stream = File.Create(fullPath);
+                await file.CopyToAsync(stream, cancellationToken);
+                contentType = string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType;
+                storedSize = file.Length;
+            }
+        }
+        catch
+        {
+            if (File.Exists(fullPath)) File.Delete(fullPath);
+            throw;
+        }
         var attachment = new Attachment
         {
             EntityType = normalizedType, EntityId = entityId, OriginalFileName = Path.GetFileName(file.FileName),
             StoredFileName = storedName, RelativePath = Path.Combine("uploads", normalizedType, entityId.ToString(), storedName),
-            ContentType = string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType,
-            SizeInBytes = file.Length, UploadedByUserId = userId
+            ContentType = contentType,
+            SizeInBytes = storedSize, UploadedByUserId = userId
         };
         db.Set<Attachment>().Add(attachment);
         try
@@ -60,13 +88,15 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
             if (File.Exists(fullPath)) File.Delete(fullPath);
             throw;
         }
+        if (tx is not null) await tx.CommitAsync(cancellationToken);
         return ToSummary(attachment);
     }
 
-    public async Task<AttachmentDownload?> GetDownloadAsync(int id, int? userId, bool isAdmin, CancellationToken cancellationToken)
+    public async Task<AttachmentDownload?> GetDownloadAsync(int id, int? userId, bool isAdmin, CancellationToken cancellationToken, string? expectedEntityType = null, int? expectedEntityId = null)
     {
         var attachment = await db.Set<Attachment>().AsNoTracking().FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (attachment is null) return null;
+        if (expectedEntityType is not null && (attachment.EntityType != Normalize(expectedEntityType) || attachment.EntityId != expectedEntityId)) return null;
         var access = await GetAccessAsync(attachment.EntityType, attachment.EntityId, userId, isAdmin, PermissionFor(attachment.EntityType, ViewPermission), cancellationToken);
         if (access == AttachmentAccess.None || (access == AttachmentAccess.Own && attachment.UploadedByUserId != userId))
             return null;
@@ -104,6 +134,8 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
         };
         if (projectId is not int project || !await db.Projects.AnyAsync(item => item.Id == project, cancellationToken))
             return AttachmentAccess.None;
+        if (entityType == "execution-update" && await db.ProjectExecutionUpdates.AnyAsync(item => item.Id == entityId && item.IsHidden, cancellationToken))
+            return AttachmentAccess.None;
         if (isAdmin) return AttachmentAccess.Project;
 
         var grants = await db.UserRoles
@@ -132,6 +164,22 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
         if (extension is ".jpg" or ".jpeg") return read >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF;
         if (extension == ".png") return read >= 8 && header.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
         return read >= 12 && header.AsSpan(0, 4).SequenceEqual("RIFF"u8) && header.AsSpan(8, 4).SequenceEqual("WEBP"u8);
+    }
+    private static async Task<(string ContentType, long Size)> NormalizeImageAsync(IFormFile file, string path, string extension, CancellationToken ct)
+    {
+        await using var input = file.OpenReadStream();
+        using var image = await Image.LoadAsync(input, ct);
+        image.Metadata.ExifProfile = null;
+        image.Metadata.IptcProfile = null;
+        image.Metadata.XmpProfile = null;
+        switch (extension)
+        {
+            case ".jpg": case ".jpeg": await image.SaveAsJpegAsync(path, new JpegEncoder { Quality = 90 }, ct); break;
+            case ".png": await image.SaveAsPngAsync(path, new PngEncoder(), ct); break;
+            case ".webp": await image.SaveAsWebpAsync(path, new WebpEncoder { Quality = 90 }, ct); break;
+            default: throw new InvalidDataException("Unsupported image format.");
+        }
+        return (extension is ".jpg" or ".jpeg" ? "image/jpeg" : extension == ".png" ? "image/png" : "image/webp", new FileInfo(path).Length);
     }
     private static System.Linq.Expressions.Expression<Func<Attachment, AttachmentSummary>> ToSummary() => item => new AttachmentSummary(
         item.Id, item.EntityType, item.EntityId, item.OriginalFileName, item.ContentType, item.SizeInBytes, item.UploadedByUserId, item.UploadedAtUtc);
