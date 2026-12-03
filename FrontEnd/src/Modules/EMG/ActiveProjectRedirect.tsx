@@ -4,7 +4,7 @@ import { Alert, Box, Button, Card, CardActionArea, CardContent, Chip, Skeleton, 
 import { IconBuilding, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useActiveProject } from 'contexts/ActiveProjectContext';
 
-export default function ActiveProjectRedirect({ section = 'movements' }: { section?: 'movements' | 'advances' }) {
+export default function ActiveProjectRedirect({ section = 'movements' }: { section?: 'movements' | 'advances' | 'execution' }) {
   const theme = useTheme();
   const navigate = useNavigate();
   const { projects, activeProjectId, setActiveProjectId, loading, failed } = useActiveProject();
@@ -37,7 +37,11 @@ export default function ActiveProjectRedirect({ section = 'movements' }: { secti
   return (
     <Box sx={{ maxWidth: 680, mx: 'auto', py: 2 }}>
       <Typography variant="h3" sx={{ fontWeight: 800, mb: 1 }}>
-        {section === 'advances' ? 'اختر المشروع لفتح الدفعات تحت الحساب' : 'اختر المشروع لفتح حركات الموقع اليومية'}
+        {section === 'advances'
+          ? 'اختر المشروع لفتح الدفعات تحت الحساب'
+          : section === 'execution'
+            ? 'اختر المشروع لفتح متابعة التنفيذ'
+            : 'اختر المشروع لفتح حركات الموقع اليومية'}
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
         سيتم حفظ اختيارك تلقائياً لفتح هذا المشروع مباشرة في المرات القادمة.

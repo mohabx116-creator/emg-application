@@ -36,6 +36,7 @@ import {
   IconPaint,
   IconSearch,
   IconShovel,
+  IconTimeline,
   IconUser,
   IconWall
 } from '@tabler/icons-react';
@@ -111,6 +112,7 @@ function ProjectDetails({ id }: { id: number }) {
   } = useConfig();
   const isArabic = i18n === 'ar';
   const canViewReports = hasPermission(user, 'reports.view');
+  const canViewExecution = hasPermission(user, 'execution-monitoring.view');
   const canExport = hasPermission(user, 'reports.export');
   const allowedSections = workSections.filter(({ permission }) => hasPermission(user, permission));
   const invalidId = !Number.isInteger(id) || id <= 0;
@@ -314,6 +316,19 @@ function ProjectDetails({ id }: { id: number }) {
                       {secName}
                     </Button>
                   ))}
+                {canViewExecution && (
+                  <Button
+                    component={Link}
+                    to={`/emg/projects/${id}/execution`}
+                    size="small"
+                    variant="contained"
+                    color="primary"
+                    startIcon={<IconTimeline size={15} />}
+                    sx={{ borderRadius: 2, fontWeight: 700 }}
+                  >
+                    {isArabic ? 'متابعة التنفيذ' : 'Execution Monitoring'}
+                  </Button>
+                )}
                 {canViewReports && (
                   <Button
                     component={Link}

@@ -1,0 +1,94 @@
+name: Project Execution Monitoring Acceptance
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: execution-monitoring-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  execution-monitoring-acceptance:
+    name: Integrated Execution Monitoring PostgreSQL & Browser Acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16.16
+        env:
+          POSTGRES_DB: emg_exec_ci
+          POSTGRES_USER: emg_exec_ci
+          POSTGRES_PASSWORD: emg_exec_ci_password
+        ports:
+          - 55436:5432
+        options: >-
+          --health-cmd "pg_isready -U emg_exec_ci -d emg_exec_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: FrontEnd/package-lock.json
+
+      - name: Build Release backend and production frontend
+        run: |
+          dotnet build BackEnd/EMG.slnx --configuration Release
+          cd FrontEnd
+          npm ci --ignore-scripts
+          npm run build
+
+      - name: Run ExecutionMonitoring backend unit tests
+        run: >-
+          dotnet test BackEnd/tests/EMG.WebApi.Tests/EMG.WebApi.Tests.csproj
+          --no-restore --no-build --configuration Release
+          --filter "FullyQualifiedName~ExecutionMonitoringTests"
+
+      - name: Apply EF migrations on disposable PostgreSQL
+        env:
+          ConnectionStrings__EmgDb: Host=127.0.0.1;Port=55436;Database=emg_exec_ci;Username=emg_exec_ci;Password=emg_exec_ci_password
+          EMG_MIGRATION_HOST: 127.0.0.1
+          EMG_MIGRATION_PORT: 55436
+          EMG_MIGRATION_DATABASE: emg_exec_ci
+        run: |
+          dotnet tool install --global dotnet-ef --version 10.0.4 --add-source https://api.nuget.org/v3/index.json
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          dotnet ef database update \
+            --project BackEnd/src/EMG.Infrastructure/EMG.Infrastructure.csproj \
+            --startup-project BackEnd/src/EMG.WebApi/EMG.WebApi.csproj \
+            --configuration Release --no-build
+
+      - name: Install Playwright Chromium
+        working-directory: FrontEnd
+        run: npx playwright install --with-deps chromium
+
+      - name: Run integrated Execution Monitoring browser acceptance
+        env:
+          EMG_EXECUTION_MONITORING_PG_CONNECTION: Host=127.0.0.1;Port=55436;Database=emg_exec_ci;Username=emg_exec_ci;Password=emg_exec_ci_password
+          EMG_SCREENSHOT_DIR: ${{ github.workspace }}/FrontEnd/test-results/execution-monitoring
+        run: node FrontEnd/tests/execution-monitoring-browser-acceptance.mjs
+
+      - name: Upload execution monitoring screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: execution-monitoring-browser-screenshots-${{ github.sha }}
+          path: FrontEnd/test-results/execution-monitoring
+          if-no-files-found: warn
+          retention-days: 7

@@ -27,6 +27,7 @@ import {
   IconPaint,
   IconPlus,
   IconShovel,
+  IconTimeline,
   IconTruckDelivery,
   IconWall
 } from '@tabler/icons-react';
@@ -77,6 +78,7 @@ export default function EngineerMobileDashboard() {
   ]);
   const canAttendance = hasAnyPermission(user, ['attendance.view', 'attendance.manage']);
   const canSuppliers = hasAnyPermission(user, ['suppliers.view', 'suppliers.manage']);
+  const canExecutionMonitoring = hasAnyPermission(user, ['execution-monitoring.view']);
 
   useEffect(() => {
     setEntryOptions(null);
@@ -137,6 +139,17 @@ export default function EngineerMobileDashboard() {
       }
     }
 
+    if (canExecutionMonitoring) {
+      items.unshift({
+        key: 'execution-monitoring',
+        label: 'متابعة التنفيذ',
+        to: `/emg/projects/${activeProjectId}/execution`,
+        icon: <IconTimeline size={22} />,
+        color: '#0284c7',
+        bg: 'rgba(2,132,199,0.12)'
+      });
+    }
+
     if (canSuppliers) {
       items.push({
         key: 'suppliers',
@@ -148,7 +161,7 @@ export default function EngineerMobileDashboard() {
       });
     }
     return items;
-  }, [activeProjectId, entryOptions, canSuppliers]);
+  }, [activeProjectId, entryOptions, canSuppliers, canExecutionMonitoring]);
 
   if (projectsLoading) {
     return (

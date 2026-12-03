@@ -8,6 +8,7 @@ import {
   IconFileDescription,
   IconFileUpload,
   IconSettings,
+  IconTimeline,
   IconTruckDelivery,
   IconUserShield,
   IconUsers
@@ -45,6 +46,15 @@ export const emgOverviewGroup: NavItemType = {
       icon: IconClipboardCheck,
       breadcrumbs: false,
       requiredPermissions: ['site-movements.view', 'site-movements.manage', 'projects.view']
+    },
+    {
+      id: 'emg-execution-monitoring',
+      title: 'متابعة التنفيذ',
+      type: 'item',
+      url: '/emg/execution-monitoring',
+      icon: IconTimeline,
+      breadcrumbs: false,
+      requiredPermission: 'execution-monitoring.view'
     }
   ]
 };

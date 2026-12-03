@@ -1321,3 +1321,250 @@ export async function getEmgOperationEntryOptions(projectId: number): Promise<Em
 export async function createEmgUnifiedOperation(payload: EmgUnifiedOperationRequest): Promise<EmgUnifiedOperationResult> {
   return (await axios.post<EmgUnifiedOperationResult>('/api/operations', payload)).data;
 }
+
+// ======================== PRO-09A Project Execution Monitoring ========================
+
+export type EmgExecutionSection = {
+  id: number;
+  stableKey: string;
+  name: string;
+  classification: string;
+  isEnabled: boolean;
+  completionPercentage: number | null;
+  isExplicitZero: boolean;
+  rawWeight: number;
+  normalizedWeight: number;
+};
+
+export type EmgExecutionWeight = {
+  sectionId: number;
+  rawWeight: number;
+};
+
+export type EmgExecutionWeightConfiguration = {
+  version: number;
+  createdAtUtc: string;
+  reason: string | null;
+  sections: EmgExecutionWeight[];
+};
+
+export type EmgExecutionSummary = {
+  projectId: number;
+  state: 'complete' | 'incomplete' | 'unconfigured' | string;
+  overallProgress: number | null;
+  confirmedContribution: number;
+  assessmentCoverage: number;
+  isComplete: boolean;
+  weights: EmgExecutionWeightConfiguration | null;
+  sections: EmgExecutionSection[];
+};
+
+export type EmgExecutionProgressHistory = {
+  id: number;
+  sectionId: number;
+  sectionName: string;
+  previousPercentage: number | null;
+  newPercentage: number;
+  authorId: number;
+  executionDate: string;
+  recordedAtUtc: string;
+  relatedUpdateId: number | null;
+  weightConfigurationVersion: number;
+  calculatedProjectProgress: number | null;
+  assessmentCoverage: number;
+  isCorrection: boolean;
+  correctionReason: string | null;
+};
+
+export type EmgExecutionUpdate = {
+  id: number;
+  projectId: number;
+  sectionId: number | null;
+  sectionName: string | null;
+  sectionStableKey: string | null;
+  title: string | null;
+  description: string | null;
+  externalVideoUrl: string | null;
+  completionPercentage: number | null;
+  executionDate: string;
+  authorId: number;
+  authorDisplayName: string;
+  concurrencyVersion: number;
+  createdAtUtc: string;
+  updatedAtUtc: string;
+  isPublished: boolean;
+  isHidden: boolean;
+  awaitingMedia: boolean;
+  attachmentIds: number[];
+};
+
+export type EmgCreateExecutionUpdateRequest = {
+  sectionId?: number | null;
+  title?: string | null;
+  description?: string | null;
+  externalVideoUrl?: string | null;
+  completionPercentage?: number | null;
+  executionDate?: string | null;
+  awaitingMedia?: boolean;
+};
+
+export type EmgEditExecutionUpdateRequest = {
+  title?: string | null;
+  description?: string | null;
+  externalVideoUrl?: string | null;
+  executionDate?: string | null;
+  concurrencyVersion: number;
+};
+
+export type EmgHideExecutionUpdateRequest = {
+  reason: string;
+  concurrencyVersion: number;
+};
+
+export type EmgRecordExecutionProgressRequest = {
+  percentage: number;
+  executionDate?: string | null;
+  isCorrection: boolean;
+  correctionReason?: string | null;
+};
+
+export type EmgUpdateExecutionWeightsRequest = {
+  sections: EmgExecutionWeight[];
+  reason?: string | null;
+};
+
+export type EmgExecutionCamera = {
+  id: number;
+  projectId: number;
+  displayName: string;
+  viewingUrl: string;
+  description: string | null;
+  locationLabel: string | null;
+  isOwnerVisible: boolean;
+  isActive: boolean;
+};
+
+export type EmgCreateExecutionCameraRequest = {
+  displayName: string;
+  viewingUrl: string;
+  description?: string | null;
+  locationLabel?: string | null;
+  isOwnerVisible?: boolean;
+};
+
+export type EmgUpdateExecutionCameraRequest = {
+  displayName: string;
+  viewingUrl: string;
+  description?: string | null;
+  locationLabel?: string | null;
+  isOwnerVisible: boolean;
+  isActive: boolean;
+};
+
+export async function getEmgExecutionSummary(projectId: number): Promise<EmgExecutionSummary> {
+  return (await axios.get<EmgExecutionSummary>(`/api/projects/${projectId}/execution/summary`)).data;
+}
+
+export async function initializeEmgExecutionSections(projectId: number): Promise<EmgExecutionSummary> {
+  return (await axios.post<EmgExecutionSummary>(`/api/projects/${projectId}/execution/sections/initialize`)).data;
+}
+
+export async function getEmgExecutionUpdates(projectId: number, page = 1, pageSize = 50): Promise<EmgExecutionUpdate[]> {
+  return (await axios.get<EmgExecutionUpdate[]>(`/api/projects/${projectId}/execution/updates`, { params: { page, pageSize } })).data;
+}
+
+export async function getEmgExecutionHistory(projectId: number, sectionId?: number | null): Promise<EmgExecutionProgressHistory[]> {
+  return (
+    await axios.get<EmgExecutionProgressHistory[]>(`/api/projects/${projectId}/execution/history`, {
+      params: sectionId ? { sectionId } : undefined
+    })
+  ).data;
+}
+
+export async function createEmgExecutionUpdate(
+  projectId: number,
+  payload: EmgCreateExecutionUpdateRequest
+): Promise<EmgExecutionUpdate> {
+  return (await axios.post<EmgExecutionUpdate>(`/api/projects/${projectId}/execution/updates`, payload)).data;
+}
+
+export async function editEmgExecutionUpdate(
+  projectId: number,
+  updateId: number,
+  payload: EmgEditExecutionUpdateRequest
+): Promise<EmgExecutionUpdate> {
+  return (await axios.put<EmgExecutionUpdate>(`/api/projects/${projectId}/execution/updates/${updateId}`, payload)).data;
+}
+
+export async function hideEmgExecutionUpdate(
+  projectId: number,
+  updateId: number,
+  payload: EmgHideExecutionUpdateRequest
+): Promise<void> {
+  await axios.post(`/api/projects/${projectId}/execution/updates/${updateId}/hide`, payload);
+}
+
+export async function recordEmgExecutionProgress(
+  projectId: number,
+  sectionId: number,
+  payload: EmgRecordExecutionProgressRequest
+): Promise<EmgExecutionSummary> {
+  return (await axios.post<EmgExecutionSummary>(`/api/projects/${projectId}/execution/progress/${sectionId}`, payload)).data;
+}
+
+export async function updateEmgExecutionWeights(
+  projectId: number,
+  payload: EmgUpdateExecutionWeightsRequest
+): Promise<EmgExecutionWeightConfiguration> {
+  return (await axios.put<EmgExecutionWeightConfiguration>(`/api/projects/${projectId}/execution/weights`, payload)).data;
+}
+
+export async function getEmgExecutionCameras(projectId: number): Promise<EmgExecutionCamera[]> {
+  return (await axios.get<EmgExecutionCamera[]>(`/api/projects/${projectId}/execution/cameras`)).data;
+}
+
+export async function createEmgExecutionCamera(
+  projectId: number,
+  payload: EmgCreateExecutionCameraRequest
+): Promise<EmgExecutionCamera> {
+  return (await axios.post<EmgExecutionCamera>(`/api/projects/${projectId}/execution/cameras`, payload)).data;
+}
+
+export async function updateEmgExecutionCamera(
+  projectId: number,
+  cameraId: number,
+  payload: EmgUpdateExecutionCameraRequest
+): Promise<EmgExecutionCamera> {
+  return (await axios.put<EmgExecutionCamera>(`/api/projects/${projectId}/execution/cameras/${cameraId}`, payload)).data;
+}
+
+export async function getEmgExecutionUpdateMedia(updateId: number): Promise<EmgAttachment[]> {
+  return (await axios.get<EmgAttachment[]>(`/api/execution-updates/${updateId}/media`)).data;
+}
+
+export async function uploadEmgExecutionUpdateMedia(
+  updateId: number,
+  file: File,
+  options?: { prepared?: boolean; preserveOriginal?: boolean; onUploadProgress?: (pct: number) => void }
+): Promise<EmgAttachment> {
+  const preparedFile = options?.prepared
+    ? file
+    : (await prepareEmgAttachment(file, { preserveOriginal: options?.preserveOriginal })).file;
+  const body = new FormData();
+  body.append('file', preparedFile, preparedFile.name);
+  return (
+    await axios.post<EmgAttachment>(`/api/execution-updates/${updateId}/media`, body, {
+      onUploadProgress: options?.onUploadProgress
+        ? (event) => {
+            if (event.total && event.total > 0) {
+              options.onUploadProgress?.(Math.min(100, Math.round((event.loaded * 100) / event.total)));
+            }
+          }
+        : undefined
+    })
+  ).data;
+}
+
+export async function downloadEmgExecutionUpdateMedia(updateId: number, attachmentId: number): Promise<Blob> {
+  return (await axios.get(`/api/execution-updates/${updateId}/media/${attachmentId}/download`, { responseType: 'blob' })).data;
+}
