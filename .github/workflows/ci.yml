@@ -99,6 +99,14 @@ jobs:
       - name: Signed cash and owner-direct accounting on isolated PostgreSQL
         run: python3 tests/acceptance/signed_cash.py --configuration Release
 
+      - name: Production-equivalent image SkiaSharp and media-limit acceptance
+        env:
+          EMG_PRO09A_IMAGE: emg-backend-pro09a:${{ github.sha }}
+          EMG_PRO09A_CONNECTION: Host=127.0.0.1;Port=55432;Database=emg_qa_stg01c;Username=emg_ci;Password=emg_ci_password
+        run: |
+          docker build --tag "$EMG_PRO09A_IMAGE" --file Dockerfile .
+          python3 tests/acceptance/pro09a_skia_image.py
+
       - name: Publish test results
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
