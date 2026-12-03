@@ -13,6 +13,7 @@ All routes require the existing authenticated session and CSRF rules.
 | Method | Route | Permission | Semantics |
 |---|---|---|---|
 | GET | `/api/projects/{projectId}/execution/summary` | `execution-monitoring.view` | Sections, versioned weights, confirmed contribution, coverage, and complete/incomplete/unconfigured state. |
+| POST | `/api/projects/{projectId}/execution/sections/initialize` | `execution-monitoring.weights-manage` | Materializes only active project work categories and known catalog categories; unknown project types remain unconfigured. |
 | GET | `/api/projects/{projectId}/execution/updates?page=1&pageSize=25` | `execution-monitoring.view` | Hidden updates are omitted; page size is capped at 100. |
 | GET | `/api/projects/{projectId}/execution/history?sectionId=` | `execution-monitoring.view` | Immutable progress events, including correction reason and calculation snapshot. |
 | POST | `/api/projects/{projectId}/execution/updates` | `execution-monitoring.updates-create` | Creates an immediately published update. Meaningful content is required. A percentage requires a section. |

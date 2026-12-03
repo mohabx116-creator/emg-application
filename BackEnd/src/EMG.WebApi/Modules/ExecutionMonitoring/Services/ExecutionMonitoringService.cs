@@ -25,6 +25,28 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         return await BuildSummaryAsync(projectId, sections, config, ct);
     }
 
+    public async Task<ExecutionSummaryDto?> InitializeSectionsAsync(int projectId, int actorId, CancellationToken ct)
+    {
+        if (!await CanAsync(actorId, "execution-monitoring.weights-manage", projectId, ct)) return null;
+        var project = await db.Projects.SingleOrDefaultAsync(item => item.Id == projectId, ct);
+        if (project is null) return null;
+        var categories = await db.ProjectWorkCategories.AsNoTracking()
+            .Where(item => item.IsActive && (item.ProjectId == projectId || item.ProjectId == null))
+            .OrderBy(item => item.Id).ToListAsync(ct);
+        var knownNames = ProjectTypeCatalog.DefaultSections(project.ProjectType);
+        if (knownNames.Count > 0) categories = categories.Where(item => item.ProjectId == projectId || knownNames.Contains(item.Name)).ToList();
+        if (categories.Count > 0)
+        {
+            var existing = await db.ProjectExecutionSections.Where(item => item.ProjectId == projectId).ToListAsync(ct);
+            foreach (var category in categories.Where(category => existing.All(item => item.SourceWorkCategoryId != category.Id)))
+                db.ProjectExecutionSections.Add(new ProjectExecutionSection { ProjectId = projectId, SourceWorkCategoryId = category.Id, StableKey = $"work-category:{category.Id}", Name = category.Name, Classification = category.Classification, IsKnownScope = knownNames.Contains(category.Name) });
+            await db.SaveChangesAsync(ct);
+        }
+        var sections = await db.ProjectExecutionSections.AsNoTracking().Where(item => item.ProjectId == projectId).OrderBy(item => item.Id).ToListAsync(ct);
+        var config = await EnsureConfigurationAsync(project, sections, actorId, ct);
+        return await BuildSummaryAsync(projectId, sections, config, ct);
+    }
+
     public async Task<IReadOnlyList<ExecutionUpdateDto>?> GetUpdatesAsync(int projectId, int actorId, int page, int pageSize, CancellationToken ct)
     {
         if (!await CanAsync(actorId, "execution-monitoring.view", projectId, ct)) return null;

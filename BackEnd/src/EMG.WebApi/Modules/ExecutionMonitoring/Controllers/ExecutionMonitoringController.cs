@@ -18,6 +18,10 @@ public sealed class ExecutionMonitoringController(IExecutionMonitoringService se
     [PermissionAuthorize("execution-monitoring.view")]
     public async Task<ActionResult<ExecutionSummaryDto>> Summary(int projectId, CancellationToken ct) => await Execute(async () => await service.GetSummaryAsync(projectId, CurrentUserId(), ct));
 
+    [HttpPost("sections/initialize")]
+    [PermissionAuthorize("execution-monitoring.weights-manage")]
+    public async Task<ActionResult<ExecutionSummaryDto>> InitializeSections(int projectId, CancellationToken ct) => await Execute(async () => await service.InitializeSectionsAsync(projectId, CurrentUserId(), ct));
+
     [HttpGet("updates")]
     [PermissionAuthorize("execution-monitoring.view")]
     public async Task<ActionResult<IReadOnlyList<ExecutionUpdateDto>>> Updates(int projectId, [FromQuery] int page = 1, [FromQuery] int pageSize = 25, CancellationToken ct = default) => await Execute(async () => await service.GetUpdatesAsync(projectId, CurrentUserId(), page, pageSize, ct));
