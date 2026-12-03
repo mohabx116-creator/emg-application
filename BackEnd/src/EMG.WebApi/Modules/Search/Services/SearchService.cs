@@ -35,9 +35,9 @@ public sealed class SearchService(EmgDbContext db) : ISearchService
                 (isAdmin || projectIds.Contains(item.ProjectId)) && (item.Description.Contains(term) || (item.SoilType ?? string.Empty).Contains(term)))
             .OrderByDescending(item => item.ExcavationDate).Take(10).Select(item => new SearchResult("excavation", item.Id, item.Description, item.CalculationMethod, item.ProjectId, item.Status)).ToListAsync(cancellationToken));
 
-        results.AddRange(await db.ConcreteRecords.AsNoTracking().Where(item =>
-                (isAdmin || projectIds.Contains(item.ProjectId)) && (item.Description.Contains(term) || item.ElementType.Contains(term) || (item.MixGrade ?? string.Empty).Contains(term)))
-            .OrderByDescending(item => item.PourDate).Take(10).Select(item => new SearchResult("concrete", item.Id, item.Description, item.ElementType, item.ProjectId, item.Status)).ToListAsync(cancellationToken));
+            results.AddRange(await db.ConcreteRecords.AsNoTracking().Where(item =>
+                (isAdmin || projectIds.Contains(item.ProjectId)) && (item.Description.Contains(term) || (item.ElementType ?? string.Empty).Contains(term) || (item.MixGrade ?? string.Empty).Contains(term)))
+                .OrderByDescending(item => item.PourDate).Take(10).Select(item => new SearchResult("concrete", item.Id, item.Description, item.ElementType ?? string.Empty, item.ProjectId, item.Status)).ToListAsync(cancellationToken));
 
         results.AddRange(await db.SteelRecords.AsNoTracking().Where(item =>
                 (isAdmin || projectIds.Contains(item.ProjectId)) && (item.Description.Contains(term) || (item.SteelType ?? string.Empty).Contains(term) || (item.BarDiameter ?? string.Empty).Contains(term)))

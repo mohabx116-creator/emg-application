@@ -19,6 +19,28 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         var payments = await db.SupplierPayments.AsNoTracking()
             .Where(item => (item.Status == "معتمد" || item.Status == "مرحّل") && (globalAccess || item.ProjectId.HasValue && projectIds.Contains(item.ProjectId.Value)))
             .ToListAsync(cancellationToken);
+        var specializedSupplies = new List<(int SupplierId, decimal Amount)>();
+        specializedSupplies.AddRange((await db.ExcavationRecords.AsNoTracking()
+            .Where(item => item.SupplierId != null && (item.Status == "معتمد" || item.Status == "مرحّل") && (globalAccess || projectIds.Contains(item.ProjectId)))
+            .Select(item => new { SupplierId = item.SupplierId!.Value, item.TotalAmount }).ToListAsync(cancellationToken))
+            .Select(item => (item.SupplierId, item.TotalAmount)));
+        specializedSupplies.AddRange((await db.ConcreteRecords.AsNoTracking()
+            .Where(item => item.SupplierId != null && (item.Status == "معتمد" || item.Status == "مرحّل") && (globalAccess || projectIds.Contains(item.ProjectId)))
+            .Select(item => new { SupplierId = item.SupplierId!.Value, item.TotalAmount }).ToListAsync(cancellationToken))
+            .Select(item => (item.SupplierId, item.TotalAmount)));
+        specializedSupplies.AddRange((await db.SteelRecords.AsNoTracking()
+            .Where(item => item.SupplierId != null && (item.Status == "معتمد" || item.Status == "مرحّل") && (globalAccess || projectIds.Contains(item.ProjectId)))
+            .Select(item => new { SupplierId = item.SupplierId!.Value, item.TotalAmount }).ToListAsync(cancellationToken))
+            .Select(item => (item.SupplierId, item.TotalAmount)));
+        specializedSupplies.AddRange((await db.FinishingRecords.AsNoTracking()
+            .Where(item => item.SupplierId != null && (item.Status == "معتمد" || item.Status == "مرحّل") && (globalAccess || projectIds.Contains(item.ProjectId)))
+            .Select(item => new { SupplierId = item.SupplierId!.Value, item.TotalAmount }).ToListAsync(cancellationToken))
+            .Select(item => (item.SupplierId, item.TotalAmount)));
+        specializedSupplies.AddRange((await db.SiteMovements.AsNoTracking()
+            .Where(item => item.SupplierId != null && (item.Status == "معتمد" || item.Status == "مرحّل") && (globalAccess || projectIds.Contains(item.ProjectId)) &&
+                !db.SupplierInvoices.Any(invoice => invoice.SiteMovementId == item.Id))
+            .Select(item => new { SupplierId = item.SupplierId!.Value, item.TotalAmount }).ToListAsync(cancellationToken))
+            .Select(item => (item.SupplierId, item.TotalAmount)));
 
         var historicalWorks = await db.HistoricalWorkLines.Where(w => w.SupplierId != null && w.Currency == "EGP" &&
             (globalAccess || projectIds.Contains(w.Batch.ProjectId))).GroupBy(w => w.SupplierId!.Value)
@@ -31,11 +53,12 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             var supplierSupplies = supplies.Where(supply => supply.SupplierId == item.Id).ToList();
             var supplierPayments = payments.Where(payment => payment.SupplierId == item.Id).ToList();
             var historical = historicalWorks.GetValueOrDefault(item.Id);
-            var totalSupplies = supplierSupplies.Sum(supply => supply.TotalAmount) + (historical?.Amount ?? 0m);
+            var specialized = specializedSupplies.Where(supply => supply.SupplierId == item.Id).ToList();
+            var totalSupplies = supplierSupplies.Sum(supply => supply.TotalAmount) + specialized.Sum(supply => supply.Amount) + (historical?.Amount ?? 0m);
             var totalPaid = supplierPayments.Sum(payment => payment.Amount) + settled.GetValueOrDefault(item.Id);
             return new SupplierSummary(item.Id, item.Name, item.SupplierType, item.Phone ?? string.Empty,
                 item.TaxNumber ?? string.Empty, item.Notes ?? string.Empty, item.IsActive,
-                supplierSupplies.Count + (historical?.Count ?? 0), totalSupplies, totalPaid, totalSupplies - totalPaid);
+                supplierSupplies.Count + specialized.Count + (historical?.Count ?? 0), totalSupplies, totalPaid, totalSupplies - totalPaid);
         }).ToList();
     }
 

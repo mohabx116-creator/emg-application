@@ -18,4 +18,6 @@ public sealed record ConcreteSummary(
     string DeliveryNoteNumber,
     string Description,
     string Status,
-    string Notes);
+    string Notes,
+    int? ContractorId = null,
+    string ContractorName = "");

@@ -19,4 +19,6 @@ public sealed record ExcavationSummary(
     string Description,
     DateTime ExcavationDate,
     string Status,
-    string Notes);
+    string Notes,
+    int? ContractorId = null,
+    string ContractorName = "");

@@ -1,0 +1,348 @@
+using System.Data;
+using System.Text.RegularExpressions;
+using EMG.Api.Modules.Projects.Dtos;
+using EMG.Api.Modules.Security.Authorization;
+using EMG.Api.Modules.SiteMovements.Dtos;
+using EMG.Api.Modules.SiteMovements.Services;
+using EMG.Domain.Entities;
+using EMG.Infrastructure.Db;
+using Microsoft.EntityFrameworkCore;
+
+namespace EMG.Api.Modules.Projects.Services;
+
+public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementSettlementsService settlements)
+{
+    private static readonly string[] PostedStatuses = ["معتمد", "مرحّل"];
+
+    public async Task<UnifiedOperationOptions?> GetOptionsAsync(int projectId, int? userId, bool globalProjectAccess, bool isAdmin, CancellationToken ct)
+    {
+        var project = await db.Projects.AsNoTracking().SingleOrDefaultAsync(item => item.Id == projectId, ct);
+        if (project is null || !await CanAccessProjectAsync(projectId, userId, globalProjectAccess, ct)) return null;
+
+        var sections = await ResolveSectionsAsync(project, ct);
+        var result = new List<UnifiedOperationSection>(sections.Count);
+        foreach (var section in sections)
+        {
+            var permission = PermissionFor(section.OperationType);
+            result.Add(new UnifiedOperationSection(
+                section.OperationType == "finishing" ? section.Name : section.OperationType,
+                section.Name,
+                section.OperationType,
+                isAdmin || await db.GrantedAsync(userId, permission, projectId, ct),
+                true,
+                section.OperationType == "movements",
+                section.OperationType == "movements",
+                RequiredFieldsFor(section.OperationType)));
+        }
+
+        return new UnifiedOperationOptions(
+            project.Id,
+            project.Name,
+            project.ProjectType,
+            project.ProjectType is null,
+            result,
+            await GetAvailableUnitsAsync(projectId, ct));
+    }
+
+    public async Task<UnifiedOperationResult> CreateAsync(UnifiedOperationRequest request, int? userId, bool globalProjectAccess, bool isAdmin, CancellationToken ct)
+    {
+        if (request.ProjectId <= 0) throw Invalid("project_required", "المشروع مطلوب.");
+        if (string.IsNullOrWhiteSpace(request.TargetSection)) throw Invalid("section_required", "القسم المستهدف مطلوب.");
+        if (string.IsNullOrWhiteSpace(request.Description)) throw Invalid("description_required", "وصف العمل مطلوب.");
+
+        var project = await db.Projects.SingleOrDefaultAsync(item => item.Id == request.ProjectId, ct)
+            ?? throw new UnifiedOperationAccessException("المشروع غير موجود.");
+        if (!await CanAccessProjectAsync(project.Id, userId, globalProjectAccess, ct))
+            throw new UnifiedOperationAccessException("لا تملك صلاحية المشروع.");
+
+        var sections = await ResolveSectionsAsync(project, ct);
+        var target = ResolveTarget(request.TargetSection, sections)
+            ?? throw Invalid("section_not_enabled", "القسم المستهدف غير مفعّل لهذا المشروع.");
+        var permission = PermissionFor(target.OperationType);
+        if (!isAdmin && !await db.GrantedAsync(userId, permission, project.Id, ct))
+            throw new UnifiedOperationAccessException("لا تملك صلاحية تسجيل هذا النوع من الأعمال.");
+
+        var counterparty = NormalizeCounterparty(request);
+        if (request.SupplierId is not null && request.ContractorId is not null)
+            throw Invalid("counterparty_conflict", "اختر مورداً أو مقاولاً واحداً فقط.");
+        if (counterparty == "بدون طرف" && (request.SupplierId is not null || request.ContractorId is not null) ||
+            counterparty == "مورد" && request.SupplierId is null || counterparty == "مقاول" && request.ContractorId is null ||
+            counterparty is not ("بدون طرف" or "مورد" or "مقاول"))
+            throw Invalid("counterparty_invalid", "نوع الطرف ومعرّف الطرف غير متطابقين.");
+        if (request.SupplierId is not null && !await db.Suppliers.AnyAsync(item => item.Id == request.SupplierId && item.IsActive, ct))
+            throw Invalid("supplier_invalid", "المورد غير موجود أو غير نشط.");
+        if (request.ContractorId is not null && !await db.Contractors.AnyAsync(item => item.Id == request.ContractorId && item.IsActive, ct))
+            throw Invalid("contractor_invalid", "المقاول غير موجود أو غير نشط.");
+
+        var operationType = target.OperationType;
+        var currency = NormalizeCurrency(request.Currency);
+        if (request.InitialSettlement is not null && request.SupplierId is not null)
+            throw Invalid("settlement_unsupported", "تسوية المورد يجب أن تمر عبر فاتورة ودفعة المورد، لا عبر التسوية العامة.");
+        if (operationType != "movements" && currency != "EGP")
+            throw Invalid("currency_unsupported", "السجلات المتخصصة مدعومة بالجنيه المصري فقط.");
+
+        var valuation = ResolveValuation(request, operationType);
+        var operationDate = NormalizeBusinessDate(request.OperationDate);
+        var unit = await ResolveUnitAsync(project.Id, request.Unit, DefaultUnit(operationType), ct);
+
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var result = operationType switch
+        {
+            "movements" => await CreateSiteMovementAsync(project, target, request, valuation, currency, unit, operationDate, userId, ct),
+            "excavation" => await CreateExcavationAsync(project, target, request, valuation, unit, operationDate, userId, ct),
+            "concrete" => await CreateConcreteAsync(project, target, request, valuation, unit, operationDate, userId, ct),
+            "steel" => await CreateSteelAsync(project, target, request, valuation, unit, operationDate, userId, ct),
+            "finishing" => await CreateFinishingAsync(project, target, request, valuation, unit, operationDate, userId, ct),
+            _ => throw Invalid("operation_unsupported", "نوع العملية غير مدعوم.")
+        };
+        await transaction.CommitAsync(ct);
+        return result;
+    }
+
+    private async Task<UnifiedOperationResult> CreateSiteMovementAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
+        Valuation valuation, string currency, string? unit, DateTime date, int? userId, CancellationToken ct)
+    {
+        var movement = new SiteMovement
+        {
+            ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
+            CounterpartyType = NormalizeCounterparty(request), Currency = currency,
+            MovementType = string.IsNullOrWhiteSpace(request.MovementType) ? "مصروفات" : request.MovementType.Trim(),
+            Description = request.Description.Trim(), Unit = unit, Quantity = valuation.Quantity, UnitPrice = valuation.UnitPrice,
+            TotalAmount = valuation.Amount, MovementDate = date, Status = "مرحّل", Reference = request.Reference?.Trim(),
+            Details = request.Details?.Trim(), WorkCategory = string.IsNullOrWhiteSpace(request.WorkCategory) ? target.Name : request.WorkCategory.Trim(),
+            ExpenseCategory = request.ExpenseCategory?.Trim(), CreatedByUserId = userId
+        };
+        db.SiteMovements.Add(movement);
+        await db.SaveChangesAsync(ct);
+        db.WorkflowActions.Add(new WorkflowAction { EntityType = "site-movement", EntityId = movement.Id, Action = "ترحيل موحد", FromStatus = "", ToStatus = "مرحّل", UserId = userId, Notes = "إدخال موحد حسب القسم المفعّل" });
+        await db.SaveChangesAsync(ct);
+        if (request.InitialSettlement is not null)
+            await settlements.CreateForMovementsAsync([movement], request.InitialSettlement, userId, ct);
+        return Result("site-movement", movement.Id, project.Id, target, request, valuation, currency, unit, date, movement.Status);
+    }
+
+    private async Task<UnifiedOperationResult> CreateExcavationAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
+        Valuation valuation, string? unit, DateTime date, int? userId, CancellationToken ct)
+    {
+        if (request.InitialSettlement is not null) throw Invalid("settlement_unsupported", "التسوية الأولية مدعومة لمسار حركة الموقع فقط.");
+        var method = string.IsNullOrWhiteSpace(request.CalculationMethod) ? "كمية مباشرة" : request.CalculationMethod.Trim();
+        var quantity = method switch
+        {
+            "مساحة" when request.Length is > 0 && request.Width is > 0 => request.Length.Value * request.Width.Value,
+            "حجم" when request.Length is > 0 && request.Width is > 0 && request.Depth is > 0 => request.Length.Value * request.Width.Value * request.Depth.Value,
+            "كمية مباشرة" when valuation.Quantity is > 0 => valuation.Quantity.Value,
+            _ => 0m
+        };
+        if (quantity <= 0 || method is not ("كمية مباشرة" or "مساحة" or "حجم"))
+            throw Invalid("excavation_measurement_required", "طريقة حساب الحفر المختارة تحتاج إلى قياسات صحيحة.");
+        var record = new ExcavationRecord
+        {
+            ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
+            AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } category ? category : "العرب",
+            CalculationMethod = method, Length = request.Length, Width = request.Width, Depth = request.Depth,
+            CalculatedQuantity = decimal.Round(quantity, 3), Unit = unit!, UnitPrice = valuation.UnitPrice!.Value,
+            TotalAmount = valuation.Amount, SoilType = request.SoilType?.Trim(), Description = request.Description.Trim(),
+            ExcavationDate = date, Status = "مرحّل", Notes = request.Notes?.Trim(), CreatedByUserId = userId
+        };
+        db.ExcavationRecords.Add(record);
+        await db.SaveChangesAsync(ct);
+        await AddWorkflowAsync("excavation", record.Id, userId, ct);
+        return Result("excavation", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status);
+    }
+
+    private async Task<UnifiedOperationResult> CreateConcreteAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
+        Valuation valuation, string? unit, DateTime date, int? userId, CancellationToken ct)
+    {
+        if (request.InitialSettlement is not null) throw Invalid("settlement_unsupported", "التسوية الأولية مدعومة لمسار حركة الموقع فقط.");
+        var record = new ConcreteRecord
+        {
+            ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
+            AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } category ? category : "المقاول",
+            ConcreteType = string.IsNullOrWhiteSpace(request.ConcreteType) ? "خرسانة مسلحة" : request.ConcreteType.Trim(),
+            ElementType = request.ElementType?.Trim(), MixGrade = request.MixGrade?.Trim(), Quantity = valuation.Quantity!.Value,
+            Unit = unit!, UnitPrice = valuation.UnitPrice!.Value, TotalAmount = valuation.Amount, PourDate = date,
+            DeliveryNoteNumber = request.DeliveryNoteNumber?.Trim(), Description = request.Description.Trim(), Status = "مرحّل",
+            Notes = request.Notes?.Trim(), CreatedByUserId = userId
+        };
+        db.ConcreteRecords.Add(record);
+        await db.SaveChangesAsync(ct);
+        await AddWorkflowAsync("concrete", record.Id, userId, ct);
+        return Result("concrete", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status);
+    }
+
+    private async Task<UnifiedOperationResult> CreateSteelAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
+        Valuation valuation, string? unit, DateTime date, int? userId, CancellationToken ct)
+    {
+        if (request.InitialSettlement is not null) throw Invalid("settlement_unsupported", "التسوية الأولية مدعومة لمسار حركة الموقع فقط.");
+        var record = new SteelRecord
+        {
+            ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
+            AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } category ? category : "الحديد",
+            OperationType = string.IsNullOrWhiteSpace(request.OperationType) ? "توريد حديد" : request.OperationType.Trim(),
+            SteelType = request.SteelType?.Trim(), BarDiameter = request.BarDiameter?.Trim(), Grade = request.Grade?.Trim(),
+            Quantity = valuation.Quantity!.Value, Unit = unit!, UnitPrice = valuation.UnitPrice!.Value, TotalAmount = valuation.Amount,
+            OperationDate = date, DeliveryNoteNumber = request.DeliveryNoteNumber?.Trim(), Description = request.Description.Trim(),
+            Status = "مرحّل", Notes = request.Notes?.Trim(), CreatedByUserId = userId
+        };
+        db.SteelRecords.Add(record);
+        await db.SaveChangesAsync(ct);
+        await AddWorkflowAsync("steel", record.Id, userId, ct);
+        return Result("steel", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status);
+    }
+
+    private async Task<UnifiedOperationResult> CreateFinishingAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
+        Valuation valuation, string? unit, DateTime date, int? userId, CancellationToken ct)
+    {
+        if (request.InitialSettlement is not null) throw Invalid("settlement_unsupported", "التسوية الأولية مدعومة لمسار حركة الموقع فقط.");
+        var record = new FinishingRecord
+        {
+            ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
+            AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } category ? category : target.Name,
+            WorkType = target.Name, AreaName = request.AreaName?.Trim(), Quantity = valuation.Quantity!.Value,
+            Unit = unit!, UnitPrice = valuation.UnitPrice!.Value, TotalAmount = valuation.Amount, WorkDate = date,
+            Description = request.Description.Trim(), Status = "مرحّل", Notes = request.Notes?.Trim(), CreatedByUserId = userId
+        };
+        db.FinishingRecords.Add(record);
+        await db.SaveChangesAsync(ct);
+        await AddWorkflowAsync("finishing", record.Id, userId, ct);
+        return Result("finishing", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status);
+    }
+
+    private async Task AddWorkflowAsync(string entityType, int entityId, int? userId, CancellationToken ct)
+    {
+        db.WorkflowActions.Add(new WorkflowAction { EntityType = entityType, EntityId = entityId, Action = "ترحيل موحد", FromStatus = "", ToStatus = "مرحّل", UserId = userId, Notes = "إدخال موحد حسب القسم المفعّل" });
+        await db.SaveChangesAsync(ct);
+    }
+
+    private async Task<IReadOnlyList<ResolvedSection>> ResolveSectionsAsync(Project project, CancellationToken ct)
+    {
+        var names = await db.ProjectWorkCategories.AsNoTracking().Where(item => item.ProjectId == project.Id && item.IsActive)
+            .OrderBy(item => item.Id).Select(item => item.Name).ToListAsync(ct);
+        if (names.Count == 0)
+            names = project.ProjectType is not null
+                ? ProjectTypeCatalog.DefaultSections(project.ProjectType).ToList()
+                : ["أعمال الموقع", "الحفر", "الخرسانة", "الحديد", "التشطيبات"];
+        return names.Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(name => new ResolvedSection(name.Trim(), OperationFor(name))).ToList();
+    }
+
+    private static ResolvedSection? ResolveTarget(string value, IReadOnlyList<ResolvedSection> sections)
+    {
+        var trimmed = value.Trim();
+        var exact = sections.FirstOrDefault(section => string.Equals(section.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null) return exact;
+        var canonical = CanonicalOperation(trimmed);
+        var matches = sections.Where(section => section.OperationType == canonical).ToList();
+        return matches.Count == 1 ? matches[0] : null;
+    }
+
+    private async Task<bool> CanAccessProjectAsync(int projectId, int? userId, bool isGlobal, CancellationToken ct) =>
+        isGlobal || userId is not null && await db.UserProjectAssignments.AnyAsync(item => item.ProjectId == projectId && item.UserId == userId && item.IsActive, ct);
+
+    private async Task<string?> ResolveUnitAsync(int projectId, string? requested, string fallback, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(requested)) return fallback;
+        var unit = requested.Trim();
+        if (unit.Length > 80 || unit.Any(char.IsControl)) throw Invalid("unit_invalid", "اسم الوحدة غير صالح.");
+        var normalized = NormalizeUnit(unit);
+        var historical = new List<string>();
+        historical.AddRange(await db.SiteMovements.Where(item => item.ProjectId == projectId && item.Unit != null).Select(item => item.Unit!).ToListAsync(ct));
+        historical.AddRange(await db.ExcavationRecords.Where(item => item.ProjectId == projectId).Select(item => item.Unit).ToListAsync(ct));
+        historical.AddRange(await db.ConcreteRecords.Where(item => item.ProjectId == projectId).Select(item => item.Unit).ToListAsync(ct));
+        historical.AddRange(await db.SteelRecords.Where(item => item.ProjectId == projectId).Select(item => item.Unit).ToListAsync(ct));
+        historical.AddRange(await db.FinishingRecords.Where(item => item.ProjectId == projectId).Select(item => item.Unit).ToListAsync(ct));
+        return historical.FirstOrDefault(item => NormalizeUnit(item) == normalized) ?? unit;
+    }
+
+    private async Task<IReadOnlyList<string>> GetAvailableUnitsAsync(int projectId, CancellationToken ct)
+    {
+        var values = new List<string>();
+        values.AddRange(await db.SiteMovements.Where(item => item.ProjectId == projectId && item.Unit != null).Select(item => item.Unit!).ToListAsync(ct));
+        values.AddRange(await db.ExcavationRecords.Where(item => item.ProjectId == projectId).Select(item => item.Unit).ToListAsync(ct));
+        values.AddRange(await db.ConcreteRecords.Where(item => item.ProjectId == projectId).Select(item => item.Unit).ToListAsync(ct));
+        values.AddRange(await db.SteelRecords.Where(item => item.ProjectId == projectId).Select(item => item.Unit).ToListAsync(ct));
+        values.AddRange(await db.FinishingRecords.Where(item => item.ProjectId == projectId).Select(item => item.Unit).ToListAsync(ct));
+        return values.Where(item => !string.IsNullOrWhiteSpace(item)).GroupBy(NormalizeUnit).Select(group => group.First()).OrderBy(item => item).ToArray();
+    }
+
+    private static Valuation ResolveValuation(UnifiedOperationRequest request, string operationType)
+    {
+        var basis = string.IsNullOrWhiteSpace(request.ValuationBasis)
+            ? request.Amount.HasValue && !request.Quantity.HasValue && !request.UnitPrice.HasValue ? "direct_amount" : "quantity"
+            : request.ValuationBasis.Trim().ToLowerInvariant();
+        if (basis is "direct" or "amount") basis = "direct_amount";
+        if (basis == "direct_amount")
+        {
+            if (operationType != "movements" || request.Amount is not > 0 || request.Quantity is not null || request.UnitPrice is not null)
+                throw Invalid("direct_amount_unsupported", "المبلغ المباشر مدعوم لحركة الموقع فقط، دون قياسات كمية مصطنعة.");
+            return new Valuation("direct_amount", null, null, decimal.Round(request.Amount.Value, 2, MidpointRounding.AwayFromZero));
+        }
+        if (basis != "quantity" || request.Quantity is not > 0 || request.UnitPrice is null || request.UnitPrice < 0)
+            throw Invalid("valuation_invalid", "أدخل كمية موجبة وسعر وحدة غير سالبين.");
+        var amount = decimal.Round(request.Quantity.Value * request.UnitPrice.Value, 2, MidpointRounding.AwayFromZero);
+        if (amount <= 0) throw Invalid("valuation_invalid", "القيمة المالية يجب أن تكون أكبر من صفر.");
+        return new Valuation("quantity", request.Quantity.Value, request.UnitPrice.Value, amount);
+    }
+
+    private static UnifiedOperationResult Result(string entityType, int entityId, int projectId, ResolvedSection target,
+        UnifiedOperationRequest request, Valuation valuation, string currency, string? unit, DateTime date, string status) =>
+        new(entityType, entityId, projectId, target.Name, target.OperationType, request.Description.Trim(), currency, valuation.Basis,
+            valuation.Quantity, valuation.UnitPrice, valuation.Amount, unit, date, status, request.SupplierId, request.ContractorId);
+
+    private static string OperationFor(string section) => CanonicalOperation(section);
+    private static string CanonicalOperation(string section)
+    {
+        var normalized = NormalizeUnit(section);
+        if (normalized.Equals("أعمال الموقع", StringComparison.OrdinalIgnoreCase) || normalized.Equals("movements", StringComparison.OrdinalIgnoreCase) || normalized.Equals("site-movements", StringComparison.OrdinalIgnoreCase) || normalized.Equals("site", StringComparison.OrdinalIgnoreCase)) return "movements";
+        if (normalized.Equals("الحفر", StringComparison.OrdinalIgnoreCase) || normalized.Equals("excavation", StringComparison.OrdinalIgnoreCase)) return "excavation";
+        if (normalized.Equals("الخرسانة", StringComparison.OrdinalIgnoreCase) || normalized.Equals("concrete", StringComparison.OrdinalIgnoreCase)) return "concrete";
+        if (normalized.Equals("الحديد", StringComparison.OrdinalIgnoreCase) || normalized.Equals("steel", StringComparison.OrdinalIgnoreCase)) return "steel";
+        return "finishing";
+    }
+    private static string PermissionFor(string operationType) => operationType switch
+    {
+        "movements" => "site-movements.create",
+        "excavation" => "excavation.create",
+        "concrete" => "concrete.create",
+        "steel" => "steel.create",
+        _ => "finishing.create"
+    };
+    private static IReadOnlyList<string> RequiredFieldsFor(string operationType) => operationType switch
+    {
+        "movements" => ["projectId", "targetSection", "description", "amount أو quantity+unitPrice"],
+        "excavation" => ["projectId", "targetSection", "description", "quantity+unitPrice"],
+        "concrete" => ["projectId", "targetSection", "description", "quantity+unitPrice"],
+        "steel" => ["projectId", "targetSection", "description", "quantity+unitPrice"],
+        _ => ["projectId", "targetSection", "description", "quantity+unitPrice"]
+    };
+    private static string DefaultUnit(string operationType) => operationType switch
+    {
+        "excavation" => "م3", "concrete" => "م3", "steel" => "طن", "finishing" => "م2", _ => "مقطوعية"
+    };
+    private static string NormalizeCounterparty(UnifiedOperationRequest request) =>
+        string.IsNullOrWhiteSpace(request.CounterpartyType)
+            ? request.SupplierId.HasValue ? "مورد" : request.ContractorId.HasValue ? "مقاول" : "بدون طرف"
+            : request.CounterpartyType.Trim();
+    private static string NormalizeCurrency(string? value) => string.IsNullOrWhiteSpace(value) ? "EGP" : value.Trim().ToUpperInvariant();
+    private static string NormalizeUnit(string value) => Regex.Replace(value.Trim().ToUpperInvariant(), @"\s+", " ");
+    private static DateTime NormalizeBusinessDate(DateTime? value) => value is not null
+        ? DateTime.SpecifyKind(value.Value.Date, DateTimeKind.Utc)
+        : BusinessDate();
+    private static DateTime BusinessDate()
+    {
+        try { return DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Egypt Standard Time").Date, DateTimeKind.Utc); }
+        catch (TimeZoneNotFoundException) { return DateTime.UtcNow.Date; }
+        catch (InvalidTimeZoneException) { return DateTime.UtcNow.Date; }
+    }
+    private static UnifiedOperationValidationException Invalid(string code, string message) => new(code, message);
+
+    private sealed record ResolvedSection(string Name, string OperationType);
+    private sealed record Valuation(string Basis, decimal? Quantity, decimal? UnitPrice, decimal Amount);
+}
+
+public sealed class UnifiedOperationValidationException(string code, string message) : Exception(message)
+{
+    public string Code { get; } = code;
+}
+
+public sealed class UnifiedOperationAccessException(string message) : Exception(message);

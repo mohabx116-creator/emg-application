@@ -16,4 +16,6 @@ public sealed record FinishingSummary(
     DateTime WorkDate,
     string Description,
     string Status,
-    string Notes);
+    string Notes,
+    int? ContractorId = null,
+    string ContractorName = "");

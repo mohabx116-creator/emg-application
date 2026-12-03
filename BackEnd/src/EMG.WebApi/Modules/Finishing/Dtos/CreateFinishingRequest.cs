@@ -12,4 +12,5 @@ public sealed record CreateFinishingRequest(
     string Description,
     string? Notes,
     string? AccountCategory = "غير محدد",
-    [EgpOnly] string? Currency = null);
+    [EgpOnly] string? Currency = null,
+    int? ContractorId = null);

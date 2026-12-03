@@ -36,6 +36,12 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var siteOfficeSettlementTotal = siteSettlements.Where(item => item.PaymentSource == "مكتب").Sum(item => item.Amount);
         var totalExpenses = siteTotals.GetValueOrDefault(false) + supplierPayments.GetValueOrDefault(false) + contractorPayments.GetValueOrDefault(false);
         var supplierSupplies = await db.SupplierSupplies.Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل")).SumAsync(item => item.TotalAmount, cancellationToken);
+        supplierSupplies += await db.ExcavationRecords.Where(item => item.ProjectId == projectId && item.SupplierId != null && (item.Status == "معتمد" || item.Status == "مرحّل")).SumAsync(item => item.TotalAmount, cancellationToken);
+        supplierSupplies += await db.ConcreteRecords.Where(item => item.ProjectId == projectId && item.SupplierId != null && (item.Status == "معتمد" || item.Status == "مرحّل")).SumAsync(item => item.TotalAmount, cancellationToken);
+        supplierSupplies += await db.SteelRecords.Where(item => item.ProjectId == projectId && item.SupplierId != null && (item.Status == "معتمد" || item.Status == "مرحّل")).SumAsync(item => item.TotalAmount, cancellationToken);
+        supplierSupplies += await db.FinishingRecords.Where(item => item.ProjectId == projectId && item.SupplierId != null && (item.Status == "معتمد" || item.Status == "مرحّل")).SumAsync(item => item.TotalAmount, cancellationToken);
+        supplierSupplies += await db.SiteMovements.Where(item => item.ProjectId == projectId && item.SupplierId != null && (item.Status == "معتمد" || item.Status == "مرحّل") &&
+            !db.SupplierInvoices.Any(invoice => invoice.SiteMovementId == item.Id)).SumAsync(item => item.TotalAmount, cancellationToken);
         // An invoice-linked supply is already represented by its canonical site
         // movement. Only standalone, posted supplies add a work cost here.
         var standaloneSupplierSupplies = await db.SupplierSupplies

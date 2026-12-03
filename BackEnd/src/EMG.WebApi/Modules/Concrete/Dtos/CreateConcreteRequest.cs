@@ -14,4 +14,5 @@ public sealed record CreateConcreteRequest(
     string Description,
     string? Notes,
     string? AccountCategory = "المقاول",
-    [EgpOnly] string? Currency = null);
+    [EgpOnly] string? Currency = null,
+    int? ContractorId = null);

@@ -25,6 +25,8 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
         var statements = await db.ContractorStatements.Where(s => FinanciallyEffectiveStatuses.Contains(s.Status) && (globalAccess || assigned.Contains(s.ProjectId)))
             .Select(s => new { s.Id, s.ContractorId, s.ProjectId, s.Currency, s.DeductionsAmount, Lines = s.Lines.Select(l => new { l.SourceEntityType, l.SourceEntityId, l.GrossAmount }).ToList() }).ToListAsync(cancellationToken);
         var represented = statements.SelectMany(s => s.Lines.Where(l => l.SourceEntityType == "site-movement").Select(l => l.SourceEntityId)).ToHashSet();
+        var representedSources = statements.SelectMany(s => s.Lines.Select(l => $"{l.SourceEntityType}:{l.SourceEntityId}"))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var linked = history.Where(x => x.OperationalId.HasValue).Select(x => (x.OperationalTable, x.OperationalId!.Value)).ToHashSet();
         var sources = historical.Select(x => x.Row).ToList();
         foreach (var s in statements)
@@ -40,6 +42,16 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
         var movements = await db.SiteMovements.Where(m => m.ContractorId != null && m.MovementType != "وارد" && FinanciallyEffectiveStatuses.Contains(m.Status) && (globalAccess || assigned.Contains(m.ProjectId)))
             .Select(m => new ContractorAccountSource(m.ContractorId!.Value, m.ProjectId, m.Currency, "site-movement", m.Id, m.TotalAmount, 0, null, m.Id)).ToListAsync(cancellationToken);
         sources.AddRange(movements.Where(m => !represented.Contains(m.MovementId!.Value) && !linked.Contains(("SiteMovement", m.MovementId.Value))));
+        sources.AddRange(await db.ExcavationRecords.Where(m => m.ContractorId != null && FinanciallyEffectiveStatuses.Contains(m.Status) && (globalAccess || assigned.Contains(m.ProjectId)))
+            .Select(m => new ContractorAccountSource(m.ContractorId!.Value, m.ProjectId, "EGP", "excavation", m.Id, m.TotalAmount, 0, null, null)).ToListAsync(cancellationToken));
+        sources.AddRange(await db.ConcreteRecords.Where(m => m.ContractorId != null && FinanciallyEffectiveStatuses.Contains(m.Status) && (globalAccess || assigned.Contains(m.ProjectId)))
+            .Select(m => new ContractorAccountSource(m.ContractorId!.Value, m.ProjectId, "EGP", "concrete", m.Id, m.TotalAmount, 0, null, null)).ToListAsync(cancellationToken));
+        sources.AddRange(await db.SteelRecords.Where(m => m.ContractorId != null && FinanciallyEffectiveStatuses.Contains(m.Status) && (globalAccess || assigned.Contains(m.ProjectId)))
+            .Select(m => new ContractorAccountSource(m.ContractorId!.Value, m.ProjectId, "EGP", "steel", m.Id, m.TotalAmount, 0, null, null)).ToListAsync(cancellationToken));
+        sources.AddRange(await db.FinishingRecords.Where(m => m.ContractorId != null && FinanciallyEffectiveStatuses.Contains(m.Status) && (globalAccess || assigned.Contains(m.ProjectId)))
+            .Select(m => new ContractorAccountSource(m.ContractorId!.Value, m.ProjectId, "EGP", "finishing", m.Id, m.TotalAmount, 0, null, null)).ToListAsync(cancellationToken));
+        sources = sources.Where(source => source.SourceType is not ("excavation" or "concrete" or "steel" or "finishing") ||
+            !representedSources.Contains($"{source.SourceType}:{source.SourceId}")).ToList();
         sources.AddRange(await db.ContractorPayments.Where(p => p.Status != "ملغى" && (globalAccess || assigned.Contains(p.ProjectId)))
             .Select(p => new ContractorAccountSource(p.ContractorId, p.ProjectId, p.Currency, "contractor-payment", p.Id, 0, p.Amount, p.ContractorStatementId, p.SiteMovementId)).ToListAsync(cancellationToken));
         var accounts = sources.ToLookup(x => x.ContractorId);
@@ -125,13 +137,13 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
         var result = new List<EligibleContractorWorkSummary>();
         result.AddRange(await db.SiteMovements.AsNoTracking().Where(item => item.ProjectId == contract.ProjectId && item.Currency == contract.Currency && (item.ContractorId == null || item.ContractorId == contract.ContractorId) && !db.SupplierInvoices.Any(invoice => invoice.SiteMovementId == item.Id) && !db.SiteMovementSettlementAllocations.Any(allocation => allocation.SiteMovementId == item.Id && FinanciallyEffectiveStatuses.Contains(allocation.Settlement.Status)) && (item.Status == "معتمد" || item.Status == "مرحّل") && item.Quantity > 0 && item.UnitPrice >= 0)
             .Select(item => new EligibleContractorWorkSummary("site-movement", item.Id, item.Description, item.Unit ?? string.Empty, item.Quantity!.Value, item.UnitPrice!.Value, item.Status, item.Reference ?? $"site-movement:{item.Id}", false)).ToListAsync(cancellationToken));
-        result.AddRange(await db.ExcavationRecords.AsNoTracking().Where(item => contract.Currency == "EGP" && item.ProjectId == contract.ProjectId && (item.Status == "معتمد" || item.Status == "مرحّل") && item.CalculatedQuantity > 0)
+        result.AddRange(await db.ExcavationRecords.AsNoTracking().Where(item => contract.Currency == "EGP" && item.ProjectId == contract.ProjectId && (item.ContractorId == null || item.ContractorId == contract.ContractorId) && (item.Status == "معتمد" || item.Status == "مرحّل") && item.CalculatedQuantity > 0)
             .Select(item => new EligibleContractorWorkSummary("excavation", item.Id, item.Description, item.Unit, item.CalculatedQuantity, item.UnitPrice, item.Status, $"excavation:{item.Id}", false)).ToListAsync(cancellationToken));
-        result.AddRange(await db.ConcreteRecords.AsNoTracking().Where(item => contract.Currency == "EGP" && item.ProjectId == contract.ProjectId && (item.Status == "معتمد" || item.Status == "مرحّل") && item.Quantity > 0)
+        result.AddRange(await db.ConcreteRecords.AsNoTracking().Where(item => contract.Currency == "EGP" && item.ProjectId == contract.ProjectId && (item.ContractorId == null || item.ContractorId == contract.ContractorId) && (item.Status == "معتمد" || item.Status == "مرحّل") && item.Quantity > 0)
             .Select(item => new EligibleContractorWorkSummary("concrete", item.Id, item.Description, item.Unit, item.Quantity, item.UnitPrice, item.Status, $"concrete:{item.Id}", false)).ToListAsync(cancellationToken));
-        result.AddRange(await db.SteelRecords.AsNoTracking().Where(item => contract.Currency == "EGP" && item.ProjectId == contract.ProjectId && (item.Status == "معتمد" || item.Status == "مرحّل") && item.Quantity > 0)
+        result.AddRange(await db.SteelRecords.AsNoTracking().Where(item => contract.Currency == "EGP" && item.ProjectId == contract.ProjectId && (item.ContractorId == null || item.ContractorId == contract.ContractorId) && (item.Status == "معتمد" || item.Status == "مرحّل") && item.Quantity > 0)
             .Select(item => new EligibleContractorWorkSummary("steel", item.Id, item.Description, item.Unit, item.Quantity, item.UnitPrice, item.Status, $"steel:{item.Id}", false)).ToListAsync(cancellationToken));
-        result.AddRange(await db.FinishingRecords.AsNoTracking().Where(item => contract.Currency == "EGP" && item.ProjectId == contract.ProjectId && (item.Status == "معتمد" || item.Status == "مرحّل") && item.Quantity > 0)
+        result.AddRange(await db.FinishingRecords.AsNoTracking().Where(item => contract.Currency == "EGP" && item.ProjectId == contract.ProjectId && (item.ContractorId == null || item.ContractorId == contract.ContractorId) && (item.Status == "معتمد" || item.Status == "مرحّل") && item.Quantity > 0)
             .Select(item => new EligibleContractorWorkSummary("finishing", item.Id, item.Description, item.Unit, item.Quantity, item.UnitPrice, item.Status, $"finishing:{item.Id}", false)).ToListAsync(cancellationToken));
         return result.OrderBy(item => item.SourceEntityType).ThenBy(item => item.SourceEntityId)
             .Select(item => item with { AlreadyUsed = used.Contains($"{item.SourceEntityType}:{item.SourceEntityId}") }).ToList();
@@ -313,10 +325,10 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
     {
         "site-movement" => await db.SiteMovements.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit ?? string.Empty, item.UnitPrice, item.Status, item.Currency, item.ContractorId,
             db.SupplierInvoices.Any(invoice => invoice.SiteMovementId == item.Id) || db.SiteMovementSettlementAllocations.Any(allocation => allocation.SiteMovementId == item.Id && FinanciallyEffectiveStatuses.Contains(allocation.Settlement.Status)))).SingleOrDefaultAsync(cancellationToken),
-        "excavation" => await db.ExcavationRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.CalculatedQuantity, item.Unit, item.UnitPrice, item.Status, "EGP", null, false)).SingleOrDefaultAsync(cancellationToken),
-        "concrete" => await db.ConcreteRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit, item.UnitPrice, item.Status, "EGP", null, false)).SingleOrDefaultAsync(cancellationToken),
-        "steel" => await db.SteelRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit, item.UnitPrice, item.Status, "EGP", null, false)).SingleOrDefaultAsync(cancellationToken),
-        "finishing" => await db.FinishingRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit, item.UnitPrice, item.Status, "EGP", null, false)).SingleOrDefaultAsync(cancellationToken),
+        "excavation" => await db.ExcavationRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.CalculatedQuantity, item.Unit, item.UnitPrice, item.Status, "EGP", item.ContractorId, false)).SingleOrDefaultAsync(cancellationToken),
+        "concrete" => await db.ConcreteRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit, item.UnitPrice, item.Status, "EGP", item.ContractorId, false)).SingleOrDefaultAsync(cancellationToken),
+        "steel" => await db.SteelRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit, item.UnitPrice, item.Status, "EGP", item.ContractorId, false)).SingleOrDefaultAsync(cancellationToken),
+        "finishing" => await db.FinishingRecords.Where(item => item.Id == id && item.ProjectId == projectId).Select(item => new SourceMeasurement(item.Quantity, item.Unit, item.UnitPrice, item.Status, "EGP", item.ContractorId, false)).SingleOrDefaultAsync(cancellationToken),
         _ => null
     };
 

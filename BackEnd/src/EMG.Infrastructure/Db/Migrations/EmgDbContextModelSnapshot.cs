@@ -221,6 +221,9 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");
 
+                    b.Property<int?>("ContractorId")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -237,7 +240,6 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasColumnType("character varying(500)");
 
                     b.Property<string>("ElementType")
-                        .IsRequired()
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
 
@@ -282,7 +284,11 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ContractorId");
+
                     b.HasIndex("SupplierId");
+
+                    b.HasIndex("ProjectId", "ContractorId");
 
                     b.HasIndex("ProjectId", "PourDate");
 
@@ -445,9 +451,6 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<int?>("ContractorStatementId")
                         .HasColumnType("integer");
 
-                    b.Property<int?>("SiteMovementId")
-                        .HasColumnType("integer");
-
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -498,6 +501,9 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<string>("Reference")
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
+
+                    b.Property<int?>("SiteMovementId")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -730,6 +736,9 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<int?>("ContractorId")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -787,7 +796,11 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ContractorId");
+
                     b.HasIndex("SupplierId");
+
+                    b.HasIndex("ProjectId", "ContractorId");
 
                     b.HasIndex("ProjectId", "ExcavationDate");
 
@@ -812,6 +825,9 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<string>("AreaName")
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
+
+                    b.Property<int?>("ContractorId")
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -866,7 +882,11 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ContractorId");
+
                     b.HasIndex("SupplierId");
+
+                    b.HasIndex("ProjectId", "ContractorId");
 
                     b.HasIndex("ProjectId", "WorkDate");
 
@@ -1827,6 +1847,9 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasMaxLength(80)
                         .HasColumnType("character varying(80)");
 
+                    b.Property<int?>("ContractorId")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -1892,7 +1915,11 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ContractorId");
+
                     b.HasIndex("SupplierId");
+
+                    b.HasIndex("ProjectId", "ContractorId");
 
                     b.HasIndex("ProjectId", "OperationDate");
 
@@ -2639,6 +2666,11 @@ namespace EMG.Infrastructure.Db.Migrations
 
             modelBuilder.Entity("EMG.Domain.Entities.ConcreteRecord", b =>
                 {
+                    b.HasOne("EMG.Domain.Entities.Contractor", "Contractor")
+                        .WithMany()
+                        .HasForeignKey("ContractorId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("EMG.Domain.Entities.Project", "Project")
                         .WithMany()
                         .HasForeignKey("ProjectId")
@@ -2649,6 +2681,8 @@ namespace EMG.Infrastructure.Db.Migrations
                         .WithMany()
                         .HasForeignKey("SupplierId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Contractor");
 
                     b.Navigation("Project");
 
@@ -2698,24 +2732,24 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasForeignKey("ContractorStatementId")
                         .OnDelete(DeleteBehavior.SetNull);
 
-                    b.HasOne("EMG.Domain.Entities.SiteMovement", "SiteMovement")
-                        .WithMany()
-                        .HasForeignKey("SiteMovementId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
                     b.HasOne("EMG.Domain.Entities.Project", "Project")
                         .WithMany()
                         .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("EMG.Domain.Entities.SiteMovement", "SiteMovement")
+                        .WithMany()
+                        .HasForeignKey("SiteMovementId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Contractor");
 
                     b.Navigation("ContractorStatement");
 
-                    b.Navigation("SiteMovement");
-
                     b.Navigation("Project");
+
+                    b.Navigation("SiteMovement");
                 });
 
             modelBuilder.Entity("EMG.Domain.Entities.ContractorStatement", b =>
@@ -2793,6 +2827,11 @@ namespace EMG.Infrastructure.Db.Migrations
 
             modelBuilder.Entity("EMG.Domain.Entities.ExcavationRecord", b =>
                 {
+                    b.HasOne("EMG.Domain.Entities.Contractor", "Contractor")
+                        .WithMany()
+                        .HasForeignKey("ContractorId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("EMG.Domain.Entities.Project", "Project")
                         .WithMany()
                         .HasForeignKey("ProjectId")
@@ -2803,6 +2842,8 @@ namespace EMG.Infrastructure.Db.Migrations
                         .WithMany()
                         .HasForeignKey("SupplierId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Contractor");
 
                     b.Navigation("Project");
 
@@ -2811,6 +2852,11 @@ namespace EMG.Infrastructure.Db.Migrations
 
             modelBuilder.Entity("EMG.Domain.Entities.FinishingRecord", b =>
                 {
+                    b.HasOne("EMG.Domain.Entities.Contractor", "Contractor")
+                        .WithMany()
+                        .HasForeignKey("ContractorId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("EMG.Domain.Entities.Project", "Project")
                         .WithMany()
                         .HasForeignKey("ProjectId")
@@ -2821,6 +2867,8 @@ namespace EMG.Infrastructure.Db.Migrations
                         .WithMany()
                         .HasForeignKey("SupplierId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Contractor");
 
                     b.Navigation("Project");
 
@@ -3050,6 +3098,11 @@ namespace EMG.Infrastructure.Db.Migrations
 
             modelBuilder.Entity("EMG.Domain.Entities.SteelRecord", b =>
                 {
+                    b.HasOne("EMG.Domain.Entities.Contractor", "Contractor")
+                        .WithMany()
+                        .HasForeignKey("ContractorId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("EMG.Domain.Entities.Project", "Project")
                         .WithMany()
                         .HasForeignKey("ProjectId")
@@ -3060,6 +3113,8 @@ namespace EMG.Infrastructure.Db.Migrations
                         .WithMany()
                         .HasForeignKey("SupplierId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Contractor");
 
                     b.Navigation("Project");
 

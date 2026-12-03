@@ -15,6 +15,7 @@ public static class DependencyInjection
             services.AddScoped<IProjectsRepository, EfProjectsRepository>();
         }
         services.AddScoped<IProjectsService, ProjectsService>();
+        services.AddScoped<UnifiedOperationEntryService>();
         return services;
     }
 }

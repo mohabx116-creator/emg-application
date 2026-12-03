@@ -7,6 +7,8 @@ public sealed class FinishingRecord
     public Project Project { get; set; } = null!;
     public int? SupplierId { get; set; }
     public Supplier? Supplier { get; set; }
+    public int? ContractorId { get; set; }
+    public Contractor? Contractor { get; set; }
     public string AccountCategory { get; set; } = "غير محدد";
     public string WorkType { get; set; } = string.Empty;
     public string? AreaName { get; set; }

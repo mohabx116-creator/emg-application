@@ -15,4 +15,5 @@ public sealed record CreateExcavationRequest(
     DateTime? ExcavationDate,
     string? Notes,
     string? AccountCategory = "العرب",
-    [EgpOnly] string? Currency = null);
+    [EgpOnly] string? Currency = null,
+    int? ContractorId = null);

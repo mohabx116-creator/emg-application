@@ -24,7 +24,9 @@ public sealed class ExcavationService(EmgDbContext db) : IExcavationService
     {
         if (!isAdmin && (userId is null || !await db.UserProjectAssignments.AnyAsync(item => item.ProjectId == request.ProjectId && item.UserId == userId && item.IsActive, cancellationToken))) return null;
         if (!await db.Projects.AnyAsync(item => item.Id == request.ProjectId, cancellationToken)) return null;
+        if (request.SupplierId is not null && request.ContractorId is not null) return null;
         if (request.SupplierId is not null && !await db.Suppliers.AnyAsync(item => item.Id == request.SupplierId && item.IsActive, cancellationToken)) return null;
+        if (request.ContractorId is not null && !await db.Contractors.AnyAsync(item => item.Id == request.ContractorId && item.IsActive, cancellationToken)) return null;
 
         var method = string.IsNullOrWhiteSpace(request.CalculationMethod) ? "كمية مباشرة" : request.CalculationMethod.Trim();
         var quantity = method switch
@@ -38,7 +40,7 @@ public sealed class ExcavationService(EmgDbContext db) : IExcavationService
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var record = new ExcavationRecord
         {
-            ProjectId = request.ProjectId, SupplierId = request.SupplierId, AccountCategory = string.IsNullOrWhiteSpace(request.AccountCategory) ? "العرب" : request.AccountCategory.Trim(), CalculationMethod = method,
+            ProjectId = request.ProjectId, SupplierId = request.SupplierId, ContractorId = request.ContractorId, AccountCategory = string.IsNullOrWhiteSpace(request.AccountCategory) ? "العرب" : request.AccountCategory.Trim(), CalculationMethod = method,
             Length = request.Length, Width = request.Width, Depth = request.Depth, CalculatedQuantity = decimal.Round(quantity, 3),
             Unit = string.IsNullOrWhiteSpace(request.Unit) ? "م3" : request.Unit.Trim(), UnitPrice = request.UnitPrice,
             TotalAmount = decimal.Round(quantity * request.UnitPrice, 2), SoilType = request.SoilType?.Trim(),
@@ -56,5 +58,6 @@ public sealed class ExcavationService(EmgDbContext db) : IExcavationService
     private static Expression<Func<ExcavationRecord, ExcavationSummary>> ToSummary() => item => new ExcavationSummary(
         item.Id, item.ProjectId, item.Project.Name, item.SupplierId, item.Supplier == null ? string.Empty : item.Supplier.Name,
         item.AccountCategory, item.CalculationMethod, item.Length, item.Width, item.Depth, item.CalculatedQuantity, item.Unit, item.UnitPrice,
-        item.TotalAmount, item.SoilType ?? string.Empty, item.Description, item.ExcavationDate, item.Status, item.Notes ?? string.Empty);
+        item.TotalAmount, item.SoilType ?? string.Empty, item.Description, item.ExcavationDate, item.Status, item.Notes ?? string.Empty,
+        item.ContractorId, item.Contractor == null ? string.Empty : item.Contractor.Name);
 }

@@ -7,6 +7,8 @@ public sealed class SteelRecord
     public Project Project { get; set; } = null!;
     public int? SupplierId { get; set; }
     public Supplier? Supplier { get; set; }
+    public int? ContractorId { get; set; }
+    public Contractor? Contractor { get; set; }
     public string AccountCategory { get; set; } = "الحديد";
     public string OperationType { get; set; } = "توريد حديد";
     public string? SteelType { get; set; }

@@ -7,9 +7,11 @@ public sealed class ConcreteRecord
     public Project Project { get; set; } = null!;
     public int? SupplierId { get; set; }
     public Supplier? Supplier { get; set; }
+    public int? ContractorId { get; set; }
+    public Contractor? Contractor { get; set; }
     public string AccountCategory { get; set; } = "المقاول";
     public string ConcreteType { get; set; } = "خرسانة مسلحة";
-    public string ElementType { get; set; } = string.Empty;
+    public string? ElementType { get; set; }
     public string? MixGrade { get; set; }
     public decimal Quantity { get; set; }
     public string Unit { get; set; } = "م3";

@@ -432,7 +432,9 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(item => item.Notes).HasMaxLength(2000);
             entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId);
             entity.HasOne(item => item.Supplier).WithMany().HasForeignKey(item => item.SupplierId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(item => item.Contractor).WithMany().HasForeignKey(item => item.ContractorId).OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(item => new { item.ProjectId, item.ExcavationDate });
+            entity.HasIndex(item => new { item.ProjectId, item.ContractorId });
         });
 
         modelBuilder.Entity<ConcreteRecord>(entity =>
@@ -441,7 +443,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.HasKey(item => item.Id);
             entity.Property(item => item.AccountCategory).HasMaxLength(120).IsRequired().HasDefaultValue("المقاول");
             entity.Property(item => item.ConcreteType).HasMaxLength(120).IsRequired();
-            entity.Property(item => item.ElementType).HasMaxLength(150).IsRequired();
+            entity.Property(item => item.ElementType).HasMaxLength(150);
             entity.Property(item => item.MixGrade).HasMaxLength(100);
             entity.Property(item => item.Quantity).HasPrecision(18, 3);
             entity.Property(item => item.Unit).HasMaxLength(80).IsRequired();
@@ -453,7 +455,9 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(item => item.Notes).HasMaxLength(2000);
             entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId);
             entity.HasOne(item => item.Supplier).WithMany().HasForeignKey(item => item.SupplierId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(item => item.Contractor).WithMany().HasForeignKey(item => item.ContractorId).OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(item => new { item.ProjectId, item.PourDate });
+            entity.HasIndex(item => new { item.ProjectId, item.ContractorId });
         });
 
         modelBuilder.Entity<SteelRecord>(entity =>
@@ -475,7 +479,9 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(item => item.Notes).HasMaxLength(2000);
             entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId);
             entity.HasOne(item => item.Supplier).WithMany().HasForeignKey(item => item.SupplierId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(item => item.Contractor).WithMany().HasForeignKey(item => item.ContractorId).OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(item => new { item.ProjectId, item.OperationDate });
+            entity.HasIndex(item => new { item.ProjectId, item.ContractorId });
         });
 
         modelBuilder.Entity<FinishingRecord>(entity =>
@@ -494,7 +500,9 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(item => item.Notes).HasMaxLength(2000);
             entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId);
             entity.HasOne(item => item.Supplier).WithMany().HasForeignKey(item => item.SupplierId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(item => item.Contractor).WithMany().HasForeignKey(item => item.ContractorId).OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(item => new { item.ProjectId, item.WorkDate });
+            entity.HasIndex(item => new { item.ProjectId, item.ContractorId });
         });
 
         modelBuilder.Entity<CustodyTransfer>(entity =>

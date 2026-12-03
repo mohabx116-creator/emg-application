@@ -15,4 +15,5 @@ public sealed record CreateSteelRequest(
     string Description,
     string? Notes,
     string? AccountCategory = "الحديد",
-    [EgpOnly] string? Currency = null);
+    [EgpOnly] string? Currency = null,
+    int? ContractorId = null);
