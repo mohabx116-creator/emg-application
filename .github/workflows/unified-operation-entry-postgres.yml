@@ -66,7 +66,7 @@ jobs:
           --configuration Release
           && container=$(docker ps --filter 'ancestor=postgres:16.16' --format '{{.ID}}' | head -n 1)
           && docker exec "$container" psql -v ON_ERROR_STOP=1 -U emg_unified_ci -d emg_unified_ci
-          -c "INSERT INTO projects (\"Name\",\"Code\",\"Status\",\"OfficeSharePercentage\",\"CreatedAtUtc\") VALUES ('CI preexisting project','CI-PREEXISTING-PROJECT','نشط',0,'2026-12-03T00:00:00Z'); INSERT INTO concrete_records (\"ProjectId\",\"AccountCategory\",\"ConcreteType\",\"Unit\",\"TotalAmount\",\"PourDate\",\"Description\",\"Status\",\"CreatedAtUtc\",\"ValuationBasis\") VALUES ((SELECT \"Id\" FROM projects WHERE \"Code\"='CI-PREEXISTING-PROJECT'),'المقاول','خرسانة مسلحة','م3',100,'2026-12-03T00:00:00Z','CI preexisting concrete','مرحّل','2026-12-03T00:00:00Z','quantity');"
+          -c "INSERT INTO projects (\"Name\",\"Code\",\"Status\",\"OfficeSharePercentage\",\"CreatedAtUtc\") VALUES ('CI preexisting project','CI-PREEXISTING-PROJECT','نشط',0,'2026-12-03T00:00:00Z'); INSERT INTO concrete_records (\"ProjectId\",\"AccountCategory\",\"ConcreteType\",\"Unit\",\"TotalAmount\",\"PourDate\",\"Description\",\"Status\",\"CreatedAtUtc\",\"ValuationBasis\") VALUES ((SELECT \"Id\" FROM projects WHERE \"Code\"='CI-PREEXISTING-PROJECT'),'المقاول','خرسانة مسلحة','م3',100,'2026-12-03T00:00:00Z','CI preexisting concrete','مرحّل','2026-12-03T00:00:00Z','quantity'); SELECT setval(pg_get_serial_sequence('projects','Id'), (SELECT MAX(\"Id\") FROM projects), true); SELECT setval(pg_get_serial_sequence('concrete_records','Id'), (SELECT MAX(\"Id\") FROM concrete_records), true);"
 
       - name: Apply latest migrations and run PostgreSQL acceptance
         env:
