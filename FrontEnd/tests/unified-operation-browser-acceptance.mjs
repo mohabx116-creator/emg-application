@@ -1,0 +1,339 @@
+// Integrated browser + Release API + PostgreSQL acceptance for Unified Operation Entry UI.
+// Runs in GitHub Actions (unified-operation-entry-postgres.yml) against disposable PostgreSQL 16,
+// Release EMG.WebApi.dll, and production FrontEnd/dist.
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
+const DIST_DIR = path.join(REPO_ROOT, 'FrontEnd', 'dist');
+const SCREENSHOT_DIR = path.join(REPO_ROOT, 'FrontEnd', 'test-artifacts', 'unified-operation-acceptance');
+fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+
+const PG_CONNECTION = process.env.EMG_UNIFIED_OPERATION_PG_CONNECTION;
+assert.ok(PG_CONNECTION, 'EMG_UNIFIED_OPERATION_PG_CONNECTION is required');
+const ADMIN_EMAIL = process.env.EMG_ACCEPTANCE_EMAIL || 'uop-ci@example.test';
+const ADMIN_PASSWORD = process.env.EMG_ACCEPTANCE_PASSWORD || 'UopCiAccept!2026Aa1';
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.json': 'application/json',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json'
+};
+
+function startProxy(apiBaseUrl) {
+  const apiUrl = new URL(apiBaseUrl);
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const urlPath = (req.url || '/').split('?')[0];
+      if (urlPath.startsWith('/api/')) {
+        const proxyReq = http.request(
+          {
+            hostname: apiUrl.hostname,
+            port: apiUrl.port,
+            path: req.url,
+            method: req.method,
+            headers: { ...req.headers, host: apiUrl.host }
+          },
+          (proxyRes) => {
+            res.writeHead(proxyRes.statusCode || 500, proxyRes.headers);
+            proxyRes.pipe(res);
+          }
+        );
+        proxyReq.on('error', (err) => {
+          res.writeHead(502);
+          res.end(String(err));
+        });
+        req.pipe(proxyReq);
+        return;
+      }
+      let filePath = path.join(DIST_DIR, urlPath === '/' ? 'index.html' : urlPath);
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        filePath = path.join(DIST_DIR, 'index.html');
+      }
+      const ext = path.extname(filePath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+      fs.createReadStream(filePath).pipe(res);
+    });
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, origin: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
+
+const workDir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || '/tmp', 'emg-uop-browser-'));
+let apiProc;
+let proxyServer;
+let browser;
+
+try {
+  const env = {
+    ...process.env,
+    ASPNETCORE_ENVIRONMENT: 'Development',
+    ASPNETCORE_URLS: 'http://127.0.0.1:0',
+    ConnectionStrings__EmgDb: PG_CONNECTION,
+    Security__BootstrapAdmin__Enabled: 'true',
+    Security__BootstrapAdmin__Email: ADMIN_EMAIL,
+    Security__BootstrapAdmin__DisplayName: 'UOP CI Admin',
+    Security__BootstrapAdmin__UserName: 'uopciadmin',
+    Security__BootstrapAdmin__Password: ADMIN_PASSWORD,
+    Logging__LogLevel__Default: 'Warning',
+    'Logging__LogLevel__Microsoft.Hosting.Lifetime': 'Information'
+  };
+
+  apiProc = spawn('dotnet', [path.join(REPO_ROOT, 'BackEnd', 'src', 'EMG.WebApi', 'bin', 'Release', 'net10.0', 'EMG.WebApi.dll')], {
+    cwd: workDir,
+    env
+  });
+  let apiLog = '';
+  apiProc.stdout.on('data', (d) => (apiLog = (apiLog + d).slice(-25000)));
+  apiProc.stderr.on('data', (d) => (apiLog = (apiLog + d).slice(-25000)));
+  for (let i = 0; i < 200 && !apiLog.includes('Now listening on:') && apiProc.exitCode === null; i++) {
+    await delay(200);
+  }
+  const apiBase = apiLog.match(/Now listening on: (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+  assert.ok(apiBase, `API failed to start: ${apiLog}`);
+
+  const proxy = await startProxy(apiBase);
+  proxyServer = proxy.server;
+  const origin = proxy.origin;
+
+  const cookies = {};
+  async function apiReq(p, method = 'GET', body, expected = 200) {
+    const res = await fetch(`${origin}/api/${p}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join('; '),
+        'X-CSRF-TOKEN': decodeURIComponent(cookies.emg_csrf ?? '')
+      },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    for (const c of res.headers.getSetCookie()) {
+      const pair = c.split(';')[0];
+      const idx = pair.indexOf('=');
+      cookies[pair.slice(0, idx)] = pair.slice(idx + 1);
+    }
+    const text = await res.text();
+    const ok = expected === 200 ? res.status === 200 || res.status === 201 : res.status === expected;
+    assert.ok(ok, `${method} ${p} expected ${expected}, got ${res.status}: ${text.slice(0, 600)}`);
+    return res.headers.get('content-type')?.includes('json') ? JSON.parse(text) : text;
+  }
+
+  // Authenticate bootstrap admin and rotate password cleanly via official endpoint
+  await apiReq('account/csrf');
+  await apiReq('account/login', 'POST', { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+  const rotatedPassword = ADMIN_PASSWORD + 'R1!';
+  await apiReq('account/change-password', 'POST', { currentPassword: ADMIN_PASSWORD, newPassword: rotatedPassword });
+  await apiReq('account/login', 'POST', { email: ADMIN_EMAIL, password: rotatedPassword });
+  await apiReq('account/csrf');
+
+  // Seed Structural + Finishing (with custom section) projects, Supplier, Contractor, Opening Funding
+  const structural = await apiReq('projects', 'POST', {
+    name: 'برج هيكل خرساني CI', code: 'CI-STR-01', clientName: 'CI Owner', projectType: 'Structural', officeSharePercentage: 0
+  });
+  const finishing = await apiReq('projects', 'POST', {
+    name: 'فيلا تشطيبات CI', code: 'CI-FIN-01', clientName: 'CI Owner', projectType: 'Finishing',
+    workCategories: ['أعمال لاندسكيب'], officeSharePercentage: 0
+  });
+  const supplier = await apiReq('suppliers', 'POST', { name: 'مورد خرسانة CI', supplierType: 'خرسانة' });
+  const contractor = await apiReq('contractors', 'POST', { name: 'مقاول حديد CI' });
+  await apiReq('advances', 'POST', {
+    projectId: structural.id, currency: 'EGP', amount: 200000, receivingCustody: 'office', reference: 'CI-FUND-200K'
+  });
+
+  // Find legacy preexisting project created by workflow step if present
+  const allProjects = await apiReq('projects');
+  const legacyProj = allProjects.find((p) => !p.projectType);
+
+  browser = await chromium.launch({ headless: true });
+  const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
+  const page = await ctx.newPage();
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+  await ctx.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url: origin })));
+
+  // 1. Concrete page section-local add button -> UnifiedOperationModal (quantity + supplier + custom unit + notes + technical fields + attachment)
+  await page.goto(`${origin}/emg/projects/${structural.id}/concrete`, { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'تسجيل صب خرسانة جديد' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.waitFor({ state: 'visible', timeout: 10000 });
+  const mobileFont = await dialog.getByLabel(/وصف العملية/).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  assert.ok(mobileFont >= 15.5, `Expected >=16px mobile input font, got ${mobileFont}`);
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'modal_390_light.png') });
+
+  await dialog.getByLabel(/وصف العملية/).fill('صب قاعدة المحور A');
+  await dialog.getByLabel(/الكمية/).fill('100');
+  await dialog.getByLabel(/سعر الوحدة/).fill('500');
+  await dialog.getByRole('combobox', { name: 'الوحدة' }).fill('م3 مخصص');
+  await dialog.getByText('مورد', { exact: true }).first().click();
+  await dialog.locator('input[placeholder*="المورد"]').first().click();
+  await page.getByRole('option', { name: new RegExp(supplier.name) }).first().click();
+  await dialog.getByRole('button', { name: /تفاصيل إضافية/ }).click();
+  await dialog.getByLabel('العنصر الإنشائي').fill('قواعد');
+  await dialog.getByLabel('ملاحظات').fill('صب معتمد بالمعمل');
+  await dialog.locator('input[type="file"][multiple]').setInputFiles({
+    name: 'concrete-bon.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nCI concrete bon')
+  });
+  await dialog.getByRole('button', { name: 'حفظ العملية', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden', timeout: 15000 });
+
+  // Verify immediate section refresh on Concrete page + canonical DB state
+  await page.getByText('صب قاعدة المحور A').first().waitFor({ state: 'visible', timeout: 10000 });
+  const concreteRows = await apiReq(`concrete?projectId=${structural.id}`);
+  assert.equal(concreteRows.length, 1);
+  assert.equal(concreteRows[0].totalAmount, 50000);
+  assert.equal((await apiReq(`attachments/concrete/${concreteRows[0].id}`)).length, 1);
+  assert.equal((await apiReq(`site-movements?projectId=${structural.id}`)).length, 0, 'No duplicate site_movements row');
+  console.log('PASS 1: Concrete section-local add -> 50,000 EGP + supplier + custom unit + notes + attachment + immediate refresh');
+
+  // 2. Steel page section-local add button -> direct_amount + contractor = 12,500 EGP
+  await page.goto(`${origin}/emg/projects/${structural.id}/steel`, { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'تسجيل توريد حديد جديد' }).first().click();
+  await dialog.waitFor({ state: 'visible' });
+  await dialog.getByRole('button', { name: /مبلغ مباشر/ }).click();
+  await dialog.getByLabel(/وصف العملية/).fill('توريد حديد مقطوعية CI');
+  await dialog.getByLabel(/المبلغ المباشر/).fill('12500');
+  await dialog.getByText('مقاول', { exact: true }).first().click();
+  await dialog.locator('input[placeholder*="المقاول"]').first().click();
+  await page.getByRole('option', { name: contractor.name }).first().click();
+  await dialog.getByRole('button', { name: 'حفظ العملية', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden', timeout: 15000 });
+
+  await page.getByText('توريد حديد مقطوعية CI').first().waitFor({ state: 'visible', timeout: 10000 });
+  await page.getByText(/مقطوعية/).first().waitFor({ state: 'visible', timeout: 10000 });
+  const steelRows = await apiReq(`steel?projectId=${structural.id}`);
+  assert.equal(steelRows.length, 1);
+  assert.equal(steelRows[0].totalAmount, 12500);
+  assert.equal(steelRows[0].quantity, null);
+  console.log('PASS 2: Steel section-local add -> 12,500 EGP direct_amount + contractor + مقطوعية display');
+
+  // 3. Excavation page section-local add button -> direct_amount = 4,000 EGP
+  await page.goto(`${origin}/emg/projects/${structural.id}/excavation`, { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'تسجيل عمل حفر جديد' }).first().click();
+  await dialog.waitFor({ state: 'visible' });
+  await dialog.getByRole('button', { name: /مبلغ مباشر/ }).click();
+  await dialog.getByLabel(/وصف العملية/).fill('حفر مقطوعية CI');
+  await dialog.getByLabel(/المبلغ المباشر/).fill('4000');
+  await dialog.getByRole('button', { name: 'حفظ العملية', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden', timeout: 15000 });
+  await page.getByText('حفر مقطوعية CI').first().waitFor({ state: 'visible', timeout: 10000 });
+  console.log('PASS 3: Excavation section-local add -> 4,000 EGP direct_amount + immediate refresh');
+
+  // 4. Global "+" button -> Site Movement expense with cash settlement (3,500 EGP) + incoming movement
+  await page.getByRole('button', { name: 'تسجيل عملية جديدة' }).first().click();
+  await dialog.waitFor({ state: 'visible' });
+  await dialog.getByRole('button', { name: 'أعمال الموقع', exact: true }).click();
+  await dialog.getByRole('button', { name: /مبلغ مباشر/ }).click();
+  await dialog.getByLabel(/وصف العملية/).fill('مصروف موقع نقدي CI');
+  await dialog.getByLabel(/المبلغ المباشر/).fill('3500');
+  await dialog.getByRole('button', { name: 'نقدي', exact: true }).click();
+  await dialog.getByRole('button', { name: 'حفظ العملية', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden', timeout: 15000 });
+
+  // Verify Structural canonical totals: 50000 + 12500 + 4000 + 3500 = 70,000 EGP works, 200,000 funding, 130,000 balance
+  const strFa = await apiReq(`final-accounts/projects/${structural.id}`);
+  assert.deepEqual([strFa.totalWorks, strFa.recognizedOwnerFunding, strFa.clientBalance], [70000, 200000, 130000]);
+  console.log('PASS 4: Global "+" site movement + settlement -> works=70000, funding=200000, balance=130000 (0 duplicates)');
+
+  // 5. Specialized Supplier Partial + Full Payment via SupplierDetails UI (sourceEntityType='concrete')
+  await page.goto(`${origin}/emg/suppliers/${supplier.id}`, { waitUntil: 'networkidle' });
+  await page.getByText('صب قاعدة المحور A').first().waitFor({ state: 'visible', timeout: 10000 });
+  await page.getByRole('button', { name: 'سداد', exact: true }).first().click();
+  await page.getByLabel(/قيمة الدفعة/).fill('20000');
+  await page.getByRole('button', { name: /حفظ|تسجيل الدفعة/ }).first().click();
+  await page.waitForTimeout(800);
+  const obsAfterPart = await apiReq(`suppliers/${supplier.id}/obligations`);
+  assert.equal(obsAfterPart[0].paidAmount, 20000);
+  assert.equal(obsAfterPart[0].remainingAmount, 30000);
+  console.log('PASS 5: Supplier specialized partial payment 20,000 EGP -> paid=20000, remaining=30000');
+
+  // 6. Specialized Contractor Partial Payment via ContractorStatements UI (sourceEntityType='steel')
+  await page.goto(`${origin}/emg/contractor-statements`, { waitUntil: 'networkidle' });
+  await page.getByText(contractor.name, { exact: true }).first().click();
+  await page.getByText(/الحديد #/).first().waitFor({ state: 'visible', timeout: 10000 });
+  await page.getByRole('button', { name: 'سداد', exact: true }).first().click();
+  const payDialog = page.getByRole('dialog');
+  await payDialog.waitFor({ state: 'visible' });
+  await payDialog.getByRole('spinbutton').first().fill('5000');
+  await payDialog.getByRole('button', { name: 'حفظ الدفع', exact: true }).click();
+  await payDialog.waitFor({ state: 'hidden', timeout: 15000 });
+  const cAfter = (await apiReq('contractors')).find((c) => c.id === contractor.id);
+  assert.deepEqual(cAfter.accountBalances.map((b) => [b.obligation, b.paid, b.outstanding]), [[12500, 5000, 7500]]);
+  console.log('PASS 6: Contractor specialized partial payment 5,000 EGP -> obligation=12500, paid=5000, outstanding=7500');
+
+  // 7. Finishing custom section page ("أعمال لاندسكيب") section-local add -> 2,000 EGP
+  await page.goto(`${origin}/emg/projects/${finishing.id}/finishing?section=${encodeURIComponent('أعمال لاندسكيب')}`, { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: /تسجيل عمل/ }).first().click();
+  await dialog.waitFor({ state: 'visible' });
+  await dialog.getByRole('button', { name: /مبلغ مباشر/ }).click();
+  await dialog.getByLabel(/وصف العملية/).fill('تنفيذ لاندسكيب CI');
+  await dialog.getByLabel(/المبلغ المباشر/).fill('2000');
+  await dialog.getByRole('button', { name: 'حفظ العملية', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden', timeout: 15000 });
+  await page.getByText('تنفيذ لاندسكيب CI').first().waitFor({ state: 'visible', timeout: 10000 });
+  const finFa = await apiReq(`final-accounts/projects/${finishing.id}`);
+  assert.equal(finFa.totalWorks, 2000);
+  console.log('PASS 7: Finishing custom section "أعمال لاندسكيب" -> 2,000 EGP + immediate refresh');
+
+  // 8. Legacy project compatibility catalog check
+  if (legacyProj) {
+    const legOpts = await apiReq(`projects/${legacyProj.id}/operation-entry`);
+    assert.equal(legOpts.legacyProject, true);
+    assert.ok(legOpts.sections.length >= 4);
+    console.log(`PASS 8: Legacy project compatibility catalog verified (${legOpts.sections.length} sections)`);
+  }
+
+  // 9. Capture 320px Light, Desktop 1440 Light & Dark, and Mobile 390 Dark screenshots
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`${origin}/emg/projects/${structural.id}`, { waitUntil: 'networkidle' });
+  assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 1, '320px overflow');
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'project_320_light.png') });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'project_1440_light.png') });
+
+  await page.evaluate(() => {
+    const raw = localStorage.getItem('berry-config-vite-ts');
+    const cfg = raw ? JSON.parse(raw) : {};
+    cfg.mode = 'dark';
+    localStorage.setItem('berry-config-vite-ts', JSON.stringify(cfg));
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'project_1440_dark.png') });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  await page.getByRole('button', { name: 'تسجيل عملية جديدة' }).first().click();
+  await dialog.waitFor({ state: 'visible' });
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'modal_390_dark.png') });
+
+  assert.equal(pageErrors.length, 0, `Browser page errors: ${pageErrors.join('; ')}`);
+  console.log('ALL_UNIFIED_OPERATION_POSTGRES_BROWSER_ACCEPTANCE_PASSED');
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  if (proxyServer) proxyServer.close();
+  if (apiProc && apiProc.exitCode === null) {
+    const stopped = once(apiProc, 'exit');
+    apiProc.kill();
+    await stopped.catch(() => {});
+  }
+  fs.rmSync(workDir, { recursive: true, force: true });
+}

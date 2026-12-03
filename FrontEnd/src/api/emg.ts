@@ -205,7 +205,7 @@ export type EmgContractor = {
 export type EmgContract = { id: number; projectId: number; projectName: string; contractorId: number; contractorName: string; contractNumber: string; currency: string; status: string; itemCount: number };
 export type EmgContractItem = { id: number; contractId: number; description: string; unit: string; approvedQuantity: number; unitRate: number; sourceReference: string; usedQuantity: number; remainingQuantity: number };
 export type EmgContractorStatement = { id: number; projectId: number; projectName: string; contractorId: number; contractorName: string; contractId: number; contractNumber: string; periodFrom: string; periodTo: string; currency: string; status: string; grossAmount: number; previousPaymentsAmount: number; deductionsAmount: number; netAmount: number; sourceReference: string; lines: Array<{ id: number; contractItemId: number; description: string; sourceEntityType: string; sourceEntityId: number; quantity: number; unit: string; unitRate: number; grossAmount: number; sourceReference: string }> };
-export type EmgContractorPayment = { id: number; projectId: number; projectName: string; contractorId: number; contractorStatementId: number | null; siteMovementId?: number | null; amount: number; currency: string; status: string; paymentDate: string; paymentMethod: string; paymentSource: string; reference: string; notes: string };
+export type EmgContractorPayment = { id: number; projectId: number; projectName: string; contractorId: number; contractorStatementId: number | null; siteMovementId?: number | null; sourceEntityType?: string | null; sourceEntityId?: number | null; amount: number; currency: string; status: string; paymentDate: string; paymentMethod: string; paymentSource: string; reference: string; notes: string };
 export type EmgEligibleContractorWork = { sourceEntityType: string; sourceEntityId: number; description: string; unit: string; quantity: number; unitRate: number; status: string; sourceReference: string; alreadyUsed: boolean };
 
 export type EmgOperationalAudit = {
@@ -510,12 +510,13 @@ export type EmgExcavation = {
   supplierId: number | null;
   supplierName: string;
   calculationMethod: string;
+  valuationBasis?: string;
   length: number | null;
   width: number | null;
   depth: number | null;
-  calculatedQuantity: number;
+  calculatedQuantity: number | null;
   unit: string;
-  unitPrice: number;
+  unitPrice: number | null;
   totalAmount: number;
   soilType: string;
   description: string;
@@ -532,9 +533,10 @@ export type EmgConcrete = {
   concreteType: string;
   elementType: string;
   mixGrade: string;
-  quantity: number;
+  valuationBasis?: string;
+  quantity: number | null;
   unit: string;
-  unitPrice: number;
+  unitPrice: number | null;
   totalAmount: number;
   pourDate: string;
   deliveryNoteNumber: string;
@@ -550,9 +552,10 @@ export type EmgFinishing = {
   supplierName: string;
   workType: string;
   areaName: string;
-  quantity: number;
+  valuationBasis?: string;
+  quantity: number | null;
   unit: string;
-  unitPrice: number;
+  unitPrice: number | null;
   totalAmount: number;
   workDate: string;
   description: string;
@@ -569,9 +572,10 @@ export type EmgSteel = {
   steelType: string;
   barDiameter: string;
   grade: string;
-  quantity: number;
+  valuationBasis?: string;
+  quantity: number | null;
   unit: string;
-  unitPrice: number;
+  unitPrice: number | null;
   totalAmount: number;
   operationDate: string;
   deliveryNoteNumber: string;
@@ -585,6 +589,8 @@ export type EmgSupplierPayment = {
   projectId: number | null;
   projectName: string;
   supplyId: number | null;
+  sourceEntityType?: string | null;
+  sourceEntityId?: number | null;
   amount: number;
   paymentDate: string;
   paymentMethod: string;
@@ -592,6 +598,24 @@ export type EmgSupplierPayment = {
   notes: string;
   status: string;
   paymentSource: string;
+};
+export type EmgSupplierObligation = {
+  sourceEntityType: 'excavation' | 'concrete' | 'steel' | 'finishing';
+  sourceEntityId: number;
+  projectId: number;
+  projectName: string;
+  sectionName: string;
+  description: string;
+  currency: string;
+  valuationBasis: string;
+  quantity: number | null;
+  unitPrice: number | null;
+  unit: string;
+  totalAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+  obligationDate: string;
+  status: string;
 };
 export type EmgAdvance = {
   currency: string;
@@ -1040,6 +1064,9 @@ export async function getEmgSupplier(id: number): Promise<EmgSupplier> {
 export async function getEmgSupplierSupplies(id: number): Promise<EmgSupply[]> {
   return (await axios.get<EmgSupply[]>(`/api/suppliers/${id}/supplies`)).data;
 }
+export async function getEmgSupplierObligations(id: number): Promise<EmgSupplierObligation[]> {
+  return (await axios.get<EmgSupplierObligation[]>(`/api/suppliers/${id}/obligations`)).data;
+}
 export async function getEmgSupplierPayments(id: number): Promise<EmgSupplierPayment[]> {
   return (await axios.get<EmgSupplierPayment[]>(`/api/suppliers/${id}/payments`)).data;
 }
@@ -1260,6 +1287,11 @@ export type EmgUnifiedOperationRequest = {
   grade?: string | null;
   areaName?: string | null;
   notes?: string | null;
+  fundingSource?: string | null;
+  recipient?: string | null;
+  paidTo?: string | null;
+  paymentMethod?: string | null;
+  isPaid?: boolean | null;
   initialSettlement?: Record<string, unknown> | null;
 };
 

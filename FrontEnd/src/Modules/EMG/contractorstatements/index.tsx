@@ -402,6 +402,15 @@ export default function ContractorStatements() {
     outstanding: number;
     contractorStatementId: number | null;
     siteMovementId: number | null;
+    sourceEntityType: string | null;
+    sourceEntityId: number | null;
+  };
+
+  const SPECIALIZED_SOURCE_LABELS: Record<string, string> = {
+    excavation: 'الحفر',
+    concrete: 'الخرسانة',
+    steel: 'الحديد',
+    finishing: 'التشطيبات'
   };
 
   const payableSources = useMemo<PayableSourceOption[]>(() => {
@@ -424,7 +433,9 @@ export default function ContractorStatements() {
           paid: src.paid,
           outstanding: src.outstanding,
           contractorStatementId: src.statementId,
-          siteMovementId: null
+          siteMovementId: null,
+          sourceEntityType: null,
+          sourceEntityId: null
         });
       } else if (src.movementId != null) {
         const mv = movementDetailsMap[src.movementId];
@@ -440,7 +451,25 @@ export default function ContractorStatements() {
           paid: src.paid,
           outstanding: src.outstanding,
           contractorStatementId: null,
-          siteMovementId: src.movementId
+          siteMovementId: src.movementId,
+          sourceEntityType: null,
+          sourceEntityId: null
+        });
+      } else if (src.sourceType in SPECIALIZED_SOURCE_LABELS) {
+        const secLabel = SPECIALIZED_SOURCE_LABELS[src.sourceType];
+        options.push({
+          key: `source:${src.sourceType}:${src.sourceId}`,
+          projectId: src.projectId,
+          projectName: projName,
+          currency: src.currency,
+          label: `${secLabel} #${src.sourceId} — ${projName} (متبقي ${formatEmgMoney(src.outstanding, src.currency)})`,
+          obligation: src.obligation,
+          paid: src.paid,
+          outstanding: src.outstanding,
+          contractorStatementId: null,
+          siteMovementId: null,
+          sourceEntityType: src.sourceType,
+          sourceEntityId: src.sourceId
         });
       }
     }
@@ -459,7 +488,9 @@ export default function ContractorStatements() {
           paid: stmt.previousPaymentsAmount,
           outstanding: stmt.netAmount,
           contractorStatementId: stmt.id,
-          siteMovementId: null
+          siteMovementId: null,
+          sourceEntityType: null,
+          sourceEntityId: null
         });
       }
     }
@@ -489,7 +520,8 @@ export default function ContractorStatements() {
       ? payableSources.find(
           (s) =>
             (presetSource.statementId != null && s.contractorStatementId === presetSource.statementId) ||
-            (presetSource.movementId != null && s.siteMovementId === presetSource.movementId)
+            (presetSource.movementId != null && s.siteMovementId === presetSource.movementId) ||
+            (s.sourceEntityType === presetSource.sourceType && s.sourceEntityId === presetSource.sourceId)
         )
       : payableSources[0];
     setPaymentProjectId(targetOption?.projectId ?? payableProjects[0]?.id ?? '');
@@ -521,6 +553,9 @@ export default function ContractorStatements() {
         projectId: Number(paymentProjectId),
         contractorStatementId: selectedPayableSource.contractorStatementId,
         siteMovementId: selectedPayableSource.siteMovementId,
+        ...(selectedPayableSource.sourceEntityType && selectedPayableSource.sourceEntityId
+          ? { sourceEntityType: selectedPayableSource.sourceEntityType, sourceEntityId: selectedPayableSource.sourceEntityId }
+          : {}),
         amount: numericAmount,
         currency: selectedPayableSource.currency,
         paymentDate,
@@ -988,12 +1023,16 @@ export default function ContractorStatements() {
                                     <Typography variant="body2" sx={{ fontWeight: 700 }}>
                                       {src.statementId != null
                                         ? `كشف مقاول #${src.statementId}`
-                                        : mv?.description || `حركة موقع مباشرة #${src.movementId ?? src.sourceId}`}
+                                        : src.sourceType in SPECIALIZED_SOURCE_LABELS
+                                          ? `${SPECIALIZED_SOURCE_LABELS[src.sourceType]} #${src.sourceId}`
+                                          : mv?.description || `حركة موقع مباشرة #${src.movementId ?? src.sourceId}`}
                                     </Typography>
                                     <Typography variant="caption" color="text.secondary">
                                       {src.statementId != null
                                         ? 'كشف مستخلص'
-                                        : `حركة موقع #${src.movementId ?? src.sourceId}${mv?.reference ? ` · مرجع: ${mv.reference}` : ''}`}
+                                        : src.sourceType in SPECIALIZED_SOURCE_LABELS
+                                          ? `التزام تخصصي (${SPECIALIZED_SOURCE_LABELS[src.sourceType]})`
+                                          : `حركة موقع #${src.movementId ?? src.sourceId}${mv?.reference ? ` · مرجع: ${mv.reference}` : ''}`}
                                     </Typography>
                                   </TableCell>
                                   <TableCell>{projName}</TableCell>
@@ -1205,7 +1244,9 @@ export default function ContractorStatements() {
                                   ? `كشف #${payment.contractorStatementId}`
                                   : payment.siteMovementId
                                     ? `حركة موقع #${payment.siteMovementId}`
-                                    : 'غير مرتبط'}
+                                    : payment.sourceEntityType && payment.sourceEntityId
+                                      ? `${SPECIALIZED_SOURCE_LABELS[payment.sourceEntityType] || payment.sourceEntityType} #${payment.sourceEntityId}`
+                                      : 'غير مرتبط'}
                               </Typography>
                             </TableCell>
                             <TableCell>

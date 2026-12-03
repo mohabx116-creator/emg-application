@@ -131,6 +131,11 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
         catch (InvalidOperationException exception) { return Conflict(new { message = exception.Message }); }
     }
 
+    [HttpGet("{supplierId:int}/obligations")]
+    [PermissionAuthorize("suppliers.view")]
+    public async Task<ActionResult<IReadOnlyList<SupplierObligationSummary>>> GetObligations(int supplierId, CancellationToken cancellationToken) =>
+        Ok(await suppliersService.GetObligationsAsync(supplierId, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken));
+
     [HttpGet("{supplierId:int}/payments")]
     [PermissionAuthorize("suppliers.view")]
     public async Task<ActionResult<IReadOnlyList<PaymentSummary>>> GetPayments(int supplierId, CancellationToken cancellationToken) =>
@@ -145,6 +150,7 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
         try { payment = await suppliersService.AddPaymentAsync(supplierId, request, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken); }
         catch (Advances.Services.PaymentCustodyException exception) { return Conflict(new { message = exception.Message }); }
         catch (DuplicateSupplierTransactionException exception) { return Conflict(new { message = exception.Message }); }
+        catch (InvalidOperationException exception) { return Conflict(new { message = exception.Message }); }
         return payment is null
             ? BadRequest(new { message = "بيانات الدفع غير صحيحة." })
             : Ok(payment);

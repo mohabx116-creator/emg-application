@@ -189,13 +189,15 @@ export default function EmgProjects() {
       result = result.filter((p) => !p.projectType);
     }
 
-    // Sorting
+    // Sorting (default: newest-first by id)
     if (sortBy === 'issued_desc') {
       result.sort((a, b) => (b.totalIssued || 0) - (a.totalIssued || 0));
     } else if (sortBy === 'received_desc') {
       result.sort((a, b) => (b.totalReceived || 0) - (a.totalReceived || 0));
     } else if (sortBy === 'name_asc') {
       result.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar'));
+    } else {
+      result.sort((a, b) => b.id - a.id);
     }
 
     return result;

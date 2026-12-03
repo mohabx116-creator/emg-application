@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { EmgProject } from 'api/emg';
+import { EmgProject, EmgUnifiedOperationResult } from 'api/emg';
 import useAuth from 'hooks/useAuth';
 import { useEmgProjectsCache } from 'hooks/useEmgData';
 import UnifiedOperationModal from 'Modules/EMG/UnifiedOperation/UnifiedOperationModal';
@@ -7,6 +7,7 @@ import UnifiedOperationModal from 'Modules/EMG/UnifiedOperation/UnifiedOperation
 type OpenOperationEntryOptions = {
   projectId?: number | null;
   sectionKey?: string | null;
+  onCreated?: (result: EmgUnifiedOperationResult) => void;
 };
 
 type ActiveProjectContextValue = {
@@ -107,7 +108,12 @@ export function ActiveProjectProvider({ children }: { children: ReactNode }) {
   }, [activeProjectId, storedId, storageKey]);
 
   const refreshProjects = useCallback(() => mutate(), [mutate]);
-  const [operationModal, setOperationModal] = useState<{ open: boolean; projectId?: number | null; sectionKey?: string | null }>({
+  const [operationModal, setOperationModal] = useState<{
+    open: boolean;
+    projectId?: number | null;
+    sectionKey?: string | null;
+    onCreated?: (result: EmgUnifiedOperationResult) => void;
+  }>({
     open: false
   });
 
@@ -116,7 +122,8 @@ export function ActiveProjectProvider({ children }: { children: ReactNode }) {
       setOperationModal({
         open: true,
         projectId: opts?.projectId ?? activeProjectId,
-        sectionKey: opts?.sectionKey ?? null
+        sectionKey: opts?.sectionKey ?? null,
+        onCreated: opts?.onCreated
       });
     },
     [activeProjectId]
@@ -148,6 +155,10 @@ export function ActiveProjectProvider({ children }: { children: ReactNode }) {
         initialProjectId={operationModal.projectId ?? activeProjectId}
         initialSectionKey={operationModal.sectionKey}
         onClose={closeOperationEntry}
+        onCreated={(res) => {
+          void refreshProjects().catch(() => undefined);
+          operationModal.onCreated?.(res);
+        }}
       />
     </ActiveProjectContext.Provider>
   );

@@ -1,4 +1,5 @@
 import { useEmgSuppliersCache } from 'hooks/useEmgData';
+import { useActiveProject } from 'contexts/ActiveProjectContext';
 import { getLocalIsoDate } from 'utils/emgFormatting';
 import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
 import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
@@ -53,6 +54,7 @@ export default function EmgSteel() {
   const downMD = useMediaQuery(theme.breakpoints.down('md'));
   const downSM = useMediaQuery(theme.breakpoints.down('sm'));
   const { projectId } = useParams();
+  const { openOperationEntry } = useActiveProject();
   const id = Number(projectId);
   const { user } = useAuth();
   const canCreate = !user?.permissions || user.permissions.includes('steel.create') || user.permissions.includes('steel.manage');
@@ -295,7 +297,10 @@ export default function EmgSteel() {
         title="أعمال وتوريد الحديد"
         addButtonLabel="تسجيل توريد حديد جديد"
         canCreate={canCreate}
-        onOpenCreate={() => { setMessage(null); setCreateOpen(true); }}
+        onOpenCreate={() => {
+          setMessage(null);
+          openOperationEntry({ projectId: id, sectionKey: 'steel', onCreated: () => load() });
+        }}
         onRefresh={load}
         loading={loading}
         detailWarnings={warnings}
@@ -336,8 +341,8 @@ export default function EmgSteel() {
                   subtitle={[record.steelType, record.barDiameter && `قطر ${record.barDiameter}`, record.grade].filter(Boolean).join(' · ') || undefined}
                   badgeLabel={record.operationType}
                   counterparty={[record.supplierName, record.deliveryNoteNumber ? `إذن: ${record.deliveryNoteNumber}` : ''].filter(Boolean).join(' · ') || undefined}
-                  quantityText={`${record.quantity} ${record.unit}`}
-                  unitPriceText={formatWorkMoney(record.unitPrice)}
+                  quantityText={record.valuationBasis === 'direct_amount' || record.quantity == null ? 'مقطوعية' : `${record.quantity} ${record.unit}`}
+                  unitPriceText={record.valuationBasis === 'direct_amount' || record.unitPrice == null ? '—' : formatWorkMoney(record.unitPrice)}
                   totalAmountText={formatWorkMoney(record.totalAmount)}
                   status={record.status}
                   onOpenAttachments={() => setAttachmentTarget(record.id)}
@@ -391,8 +396,14 @@ export default function EmgSteel() {
                       {record.deliveryNoteNumber && <Typography variant="caption" color="text.secondary">إذن: {record.deliveryNoteNumber}</Typography>}
                     </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-                      <Typography variant="body2" fontWeight={600}>{record.quantity} {record.unit}</Typography>
-                      <Typography variant="caption" color="text.secondary">{formatWorkMoney(record.unitPrice)}</Typography>
+                      {record.valuationBasis === 'direct_amount' || record.quantity == null ? (
+                        <Chip size="small" variant="outlined" label="مقطوعية" sx={{ fontWeight: 700 }} />
+                      ) : (
+                        <>
+                          <Typography variant="body2" fontWeight={600}>{record.quantity} {record.unit}</Typography>
+                          <Typography variant="caption" color="text.secondary">{record.unitPrice != null ? formatWorkMoney(record.unitPrice) : '—'}</Typography>
+                        </>
+                      )}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                       {formatWorkMoney(record.totalAmount)}
@@ -401,7 +412,7 @@ export default function EmgSteel() {
                     <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
                       <Stack direction="row" spacing={0.5} justifyContent="center">
                         <Button size="small" onClick={() => setAttachmentTarget(record.id)} startIcon={<IconPaperclip size={14} />}>المرفقات</Button>
-                        <Button size="small" color="error" onClick={() => void deleteRecord(record)} startIcon={<IconTrash size={14} />}>حذف</Button>
+                        <Button size="small" color="error" onClick={() => void deleteRecord(record)} startIcon={<IconTrash size={14} />}>إلغاء</Button>
                       </Stack>
                     </TableCell>
                   </TableRow>
@@ -424,8 +435,8 @@ export default function EmgSteel() {
       </Dialog>
       <ConfirmDialog
         open={Boolean(pendingDelete)}
-        title="تأكيد حذف السجل"
-        message="هل تريد حذف هذا السجل نهائيًا؟"
+        title="تأكيد إلغاء سجل الحديد"
+        message="سيتم تنفيذ إلغاء مالي مدقق لهذا السجل وإخراجه من الأرصدة المرحّلة مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟"
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => void confirmDeleteRecord()}
       />

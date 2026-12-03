@@ -36,10 +36,12 @@ import {
   createEmgSupplierPayment,
   createEmgSupply,
   EmgSupplier,
+  EmgSupplierObligation,
   EmgSupplierPayment,
   EmgSupply,
   EmgWorkflowAudit,
   getEmgSupplier,
+  getEmgSupplierObligations,
   getEmgSupplierPayments,
   getEmgSupplierSupplies,
   getEmgWorkflowAudit,
@@ -50,6 +52,12 @@ import useAuth from 'hooks/useAuth';
 
 const money = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const fmt = (v: number) => `${money.format(v || 0)} ج.م`;
+const SOURCE_SECTION_LABELS: Record<string, string> = {
+  excavation: 'الحفر',
+  concrete: 'الخرسانة',
+  steel: 'الحديد',
+  finishing: 'التشطيبات'
+};
 
 
 type WorkflowTarget = { type: 'supplier-supply'; id: number; supply: EmgSupply } | { type: 'supplier-payment'; id: number };
@@ -90,9 +98,11 @@ export default function SupplierDetails() {
     notes: ''
   });
   const [payingId, setPayingId] = useState<number | null>(null);
+  const [obligations, setObligations] = useState<EmgSupplierObligation[]>([]);
   const [payment, setPayment] = useState({
     projectId: '',
     supplyId: '',
+    sourceKey: '',
     paymentSource: 'مكتب',
     amount: '',
     paymentDate: getLocalIsoDate(),
@@ -104,11 +114,17 @@ export default function SupplierDetails() {
   const load = useCallback(() => {
     const request = ++sequence.current;
     setLoading(true);
-    Promise.all([getEmgSupplier(id), getEmgSupplierSupplies(id), getEmgSupplierPayments(id)])
-      .then(([s, su, pa]) => {
+    Promise.all([
+      getEmgSupplier(id),
+      getEmgSupplierSupplies(id),
+      getEmgSupplierObligations(id).catch(() => [] as EmgSupplierObligation[]),
+      getEmgSupplierPayments(id)
+    ])
+      .then(([s, su, ob, pa]) => {
         if (request !== sequence.current) return;
         setSupplier(s);
         setSupplies(su);
+        setObligations(ob);
         setPayments(pa);
       })
       .catch(() => request === sequence.current && setMessage({ severity: 'error', text: 'تعذر تحميل حساب المورد.' }))
@@ -192,10 +208,13 @@ export default function SupplierDetails() {
     if (!paymentDraft.beginSubmit()) return;
     setSaving(true);
     try {
+      const sourceMatch = payment.sourceKey.match(/^source:(excavation|concrete|steel|finishing):(\d+)$/);
       const created = await createEmgSupplierPayment(id, {
         projectId: payment.projectId ? Number(payment.projectId) : null,
-        supplyId: payment.supplyId ? Number(payment.supplyId) : null,
+        supplyId: !sourceMatch && payment.supplyId ? Number(payment.supplyId) : null,
+        ...(sourceMatch ? { sourceEntityType: sourceMatch[1], sourceEntityId: Number(sourceMatch[2]) } : {}),
         amount: Number(payment.amount),
+        currency: 'EGP',
         paymentSource: payment.paymentSource,
         ...(payment.paymentSource === 'مهندس' ? { custody: { payingCustodianId: payingId, financedAmount: 0 } } : {}),
         paymentDate: payment.paymentDate,
@@ -215,11 +234,11 @@ export default function SupplierDetails() {
         }
       }
       setMessage({ severity, text });
-      setPayment({ ...payment, amount: '', reference: '', notes: '' });
+      setPayment({ ...payment, amount: '', reference: '', notes: '', sourceKey: '', supplyId: '' });
       paymentDraft.reset();
       load();
     } catch (e: any) {
-      setMessage({ severity: 'error', text: e?.message || 'تعذر تسجيل الدفعة.' });
+      setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر تسجيل الدفعة.' });
     } finally {
       paymentDraft.endSubmit();
       setSaving(false);
@@ -333,9 +352,85 @@ export default function SupplierDetails() {
         </Tabs>
       </MainCard>
       {tab < 2 && (
-        <MainCard sx={{ mt: 2 }} title={tab === 0 ? 'تفاصيل التوريدات' : 'تفاصيل المدفوعات'}>
-          {tab === 0
-            ? supplies.map((item) => (
+        <MainCard sx={{ mt: 2 }} title={tab === 0 ? 'تفاصيل التوريدات والالتزامات التخصصية' : 'تفاصيل المدفوعات'}>
+          {tab === 0 ? (
+            <>
+              {obligations.length > 0 && (
+                <Box sx={{ mb: 2 }}>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 1, color: 'primary.main' }}>
+                    التزامات أقسام التنفيذ (حفر / خرسانة / حديد / تشطيبات)
+                  </Typography>
+                  {obligations.map((ob) => (
+                    <Card key={`${ob.sourceEntityType}-${ob.sourceEntityId}`} variant="outlined" sx={{ mb: 1 }}>
+                      <CardContent>
+                        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={2}>
+                          <Box>
+                            <Typography fontWeight={700}>{ob.description}</Typography>
+                            <Typography variant="body2" color="text.secondary">
+                              {ob.projectName} · {ob.sectionName} ·{' '}
+                              {ob.valuationBasis === 'direct_amount' || ob.quantity == null
+                                ? 'مقطوعية'
+                                : `${ob.quantity} ${ob.unit}`}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              {new Date(ob.obligationDate).toLocaleDateString('ar-EG-u-nu-latn')} · #{ob.sourceEntityId}
+                            </Typography>
+                          </Box>
+                          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ xs: 'flex-start', sm: 'center' }}>
+                            <Box>
+                              <Typography variant="caption" color="text.secondary">الإجمالي</Typography>
+                              <Typography fontWeight={700}>{fmt(ob.totalAmount)}</Typography>
+                            </Box>
+                            <Box>
+                              <Typography variant="caption" color="text.secondary">المدفوع</Typography>
+                              <Typography color="success.main">{fmt(ob.paidAmount)}</Typography>
+                            </Box>
+                            <Box>
+                              <Typography variant="caption" color="text.secondary">المتبقي</Typography>
+                              <Typography fontWeight={700} color={ob.remainingAmount > 0 ? 'warning.main' : 'success.main'}>
+                                {fmt(ob.remainingAmount)}
+                              </Typography>
+                            </Box>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              onClick={() =>
+                                setAttachmentTarget({
+                                  type: ob.sourceEntityType,
+                                  id: ob.sourceEntityId,
+                                  title: `مرفقات ${ob.sectionName} · ${ob.description}`
+                                })
+                              }
+                            >
+                              المرفقات
+                            </Button>
+                            {ob.remainingAmount > 0 && (
+                              <Button
+                                size="small"
+                                variant="contained"
+                                color="success"
+                                onClick={() => {
+                                  setPayment((prev) => ({
+                                    ...prev,
+                                    projectId: String(ob.projectId),
+                                    supplyId: '',
+                                    sourceKey: `source:${ob.sourceEntityType}:${ob.sourceEntityId}`,
+                                    amount: String(ob.remainingAmount)
+                                  }));
+                                  setTab(2);
+                                }}
+                              >
+                                سداد
+                              </Button>
+                            )}
+                          </Stack>
+                        </Stack>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </Box>
+              )}
+              {supplies.map((item) => (
                 <Card key={item.id} variant="outlined" sx={{ mb: 1 }}>
                   <CardContent>
                     <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={2}>
@@ -378,7 +473,7 @@ export default function SupplierDetails() {
                           المرفقات
                         </Button>
                         <Button size="small" onClick={() => openWorkflow({ type: 'supplier-supply', id: item.id, supply: item })}>تصحيح</Button>
-                        <Button size="small" color="error" onClick={() => void remove('supplier-supply', item.id)} startIcon={<IconTrash size={15} />}>حذف</Button>
+                        <Button size="small" color="error" onClick={() => void remove('supplier-supply', item.id)} startIcon={<IconTrash size={15} />}>إلغاء</Button>
                         <Typography variant="caption" color={item.status === 'معتمد' || item.status === 'مرحّل' ? 'success.main' : 'warning.main'}>
                           {item.status}
                         </Typography>
@@ -386,15 +481,22 @@ export default function SupplierDetails() {
                     </Stack>
                   </CardContent>
                 </Card>
-              ))
-            : payments.map((item) => (
+              ))}
+            </>
+          ) : (
+            payments.map((item) => (
                 <Card key={item.id} variant="outlined" sx={{ mb: 1 }}>
                   <CardContent>
                     <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={2}>
                       <Box>
-                        <Typography fontWeight={700}>{item.projectName || 'دفعة عامة'}</Typography>
+                        <Typography fontWeight={700}>
+                          {item.projectName || 'دفعة عامة'}
+                          {item.sourceEntityType && item.sourceEntityId
+                            ? ` · ${SOURCE_SECTION_LABELS[item.sourceEntityType] || item.sourceEntityType} #${item.sourceEntityId}`
+                            : ''}
+                        </Typography>
                         <Typography variant="body2" color="text.secondary">
-                          {item.paymentMethod} · {new Date(item.paymentDate).toLocaleDateString('ar-EG-u-nu-latn')} · {item.reference || 'بدون مرجع'}
+                          {item.paymentSource || 'مكتب'} · {item.paymentMethod} · {new Date(item.paymentDate).toLocaleDateString('ar-EG-u-nu-latn')} · {item.reference || 'بدون مرجع'}
                         </Typography>
                       </Box>
                       <Stack direction="row" spacing={1} alignItems="center">
@@ -414,14 +516,15 @@ export default function SupplierDetails() {
                         >
                           المرفقات
                         </Button>
-                        <Button size="small" onClick={() => { openWorkflow({ type: 'supplier-payment', id: item.id }); setPaymentCorrection({ amount: String(item.amount), paymentDate: item.paymentDate.slice(0, 10), paymentMethod: item.paymentMethod, reference: item.reference, notes: item.notes }); }}>تعديل</Button>
-                        <Button size="small" color="error" onClick={() => void remove('supplier-payment', item.id)} startIcon={<IconTrash size={15} />}>حذف</Button>
+                        <Button size="small" onClick={() => { openWorkflow({ type: 'supplier-payment', id: item.id }); setPaymentCorrection({ amount: String(item.amount), paymentDate: item.paymentDate.slice(0, 10), paymentMethod: item.paymentMethod, reference: item.reference, notes: item.notes }); }}>تصحيح</Button>
+                        <Button size="small" color="error" onClick={() => void remove('supplier-payment', item.id)} startIcon={<IconTrash size={15} />}>إلغاء</Button>
                         <Typography variant="caption" color={item.status === 'معتمد' || item.status === 'مرحّل' ? 'success.main' : 'warning.main'}>{item.status}</Typography>
                       </Stack>
                     </Stack>
                   </CardContent>
                 </Card>
-              ))}
+              ))
+          )}
           <HistoricalAccountDetails type="suppliers" id={id} kind={tab === 0 ? 'works' : 'settlements'}
             emptyText={tab === 0 && !supplies.length ? 'لا توجد توريدات.' : tab === 1 && !payments.length ? 'لا توجد مدفوعات.' : undefined} />
         </MainCard>
@@ -524,7 +627,7 @@ export default function SupplierDetails() {
                     <Select
                       value={payment.projectId}
                       label="المشروع"
-                      onChange={(e) => setPayment({ ...payment, projectId: e.target.value, supplyId: '' })}
+                      onChange={(e) => setPayment({ ...payment, projectId: e.target.value, supplyId: '', sourceKey: '' })}
                     >
                       <MenuItem value="">كل المشاريع</MenuItem>
                       {projects.map((p) => (
@@ -535,22 +638,48 @@ export default function SupplierDetails() {
                     </Select>
                   </FormControl>
                   <FormControl fullWidth>
-                    <InputLabel>التوريدة</InputLabel>
+                    <InputLabel>التوريدة أو الالتزام التخصصي</InputLabel>
                     <Select
-                      value={payment.supplyId}
-                      label="التوريدة"
+                      value={payment.sourceKey || (payment.supplyId ? `supply:${payment.supplyId}` : '')}
+                      label="التوريدة أو الالتزام التخصصي"
                       onChange={(e) => {
-                        const supplyId = e.target.value;
-                        const selected = supplies.find((item) => item.id === Number(supplyId));
-                        setPayment({ ...payment, supplyId, projectId: selected ? String(selected.projectId) : payment.projectId });
+                        const val = String(e.target.value);
+                        if (val.startsWith('source:')) {
+                          const [, sType, sId] = val.split(':');
+                          const ob = obligations.find((o) => o.sourceEntityType === sType && o.sourceEntityId === Number(sId));
+                          setPayment({
+                            ...payment,
+                            supplyId: '',
+                            sourceKey: val,
+                            projectId: ob ? String(ob.projectId) : payment.projectId
+                          });
+                        } else if (val.startsWith('supply:')) {
+                          const supId = val.slice(7);
+                          const selected = supplies.find((item) => item.id === Number(supId));
+                          setPayment({
+                            ...payment,
+                            supplyId: supId,
+                            sourceKey: '',
+                            projectId: selected ? String(selected.projectId) : payment.projectId
+                          });
+                        } else {
+                          setPayment({ ...payment, supplyId: '', sourceKey: '' });
+                        }
                       }}
                     >
                       <MenuItem value="">بدون تحديد</MenuItem>
+                      {obligations
+                        .filter((o) => o.remainingAmount > 0 && (!payment.projectId || o.projectId === Number(payment.projectId)))
+                        .map((o) => (
+                          <MenuItem key={`source:${o.sourceEntityType}:${o.sourceEntityId}`} value={`source:${o.sourceEntityType}:${o.sourceEntityId}`}>
+                            {o.sectionName} #{o.sourceEntityId} · {o.description} (متبقي {fmt(o.remainingAmount)})
+                          </MenuItem>
+                        ))}
                       {supplies
                         .filter((s) => !payment.projectId || s.projectId === Number(payment.projectId))
                         .map((s) => (
-                          <MenuItem key={s.id} value={s.id}>
-                            {s.itemName} · {fmt(s.totalAmount)}
+                          <MenuItem key={`supply:${s.id}`} value={`supply:${s.id}`}>
+                            توريدة: {s.itemName} · {fmt(s.totalAmount)}
                           </MenuItem>
                         ))}
                     </Select>

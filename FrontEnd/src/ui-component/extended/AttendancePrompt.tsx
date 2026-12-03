@@ -1,23 +1,53 @@
-import { Alert, Button, Stack } from '@mui/material';
+import { useState } from 'react';
+import { Alert, Button, IconButton, Stack } from '@mui/material';
+import { IconX } from '@tabler/icons-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useTodayAttendanceCache } from 'hooks/useEmgData';
+import { getLocalIsoDate } from 'utils/emgFormatting';
 
 export default function AttendancePrompt() {
   const { pathname } = useLocation();
   const { data: attendance, isLoading } = useTodayAttendanceCache(true);
+  const dismissKey = `emg-attendance-prompt-dismissed:${getLocalIsoDate()}`;
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return window.sessionStorage.getItem(dismissKey) === '1';
+    } catch {
+      return false;
+    }
+  });
 
-  if (isLoading || attendance !== null || pathname.startsWith('/emg/attendance')) {
+  const isRelevantPage =
+    pathname === '/emg' ||
+    pathname === '/emg/dashboard' ||
+    pathname === '/emg/projects';
+
+  if (isLoading || attendance !== null || dismissed || !isRelevantPage) {
     return null;
   }
+
+  const handleDismiss = () => {
+    setDismissed(true);
+    try {
+      window.sessionStorage.setItem(dismissKey, '1');
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   return (
     <Alert
       severity="info"
       sx={{ mb: 2, borderRadius: 2 }}
       action={
-        <Button component={Link} to="/emg/attendance" color="inherit" size="small" sx={{ fontWeight: 700 }}>
-          تسجيل الحضور
-        </Button>
+        <Stack direction="row" spacing={0.5} alignItems="center">
+          <Button component={Link} to="/emg/attendance" color="inherit" size="small" sx={{ fontWeight: 700, minHeight: 36 }}>
+            تسجيل الحضور
+          </Button>
+          <IconButton size="small" color="inherit" aria-label="إخفاء التذكير" onClick={handleDismiss}>
+            <IconX size={16} />
+          </IconButton>
+        </Stack>
       }
     >
       <Stack direction="row" alignItems="center">

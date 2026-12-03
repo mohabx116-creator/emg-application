@@ -1,4 +1,5 @@
 import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
+import { useActiveProject } from 'contexts/ActiveProjectContext';
 import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
 import useProjectWork from '../useProjectWork';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
@@ -57,6 +58,7 @@ import WorkSectionShell, { WorkSectionSkeleton, WorkStatusChip } from '../WorkSe
 
 export default function EmgFinishing() {
   const { projectId } = useParams();
+  const { openOperationEntry } = useActiveProject();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeSectionParam = (searchParams.get('section') || '').trim();
   const id = Number(projectId);
@@ -467,7 +469,14 @@ export default function EmgFinishing() {
         title={activeSectionParam ? `أعمال التشطيبات — ${activeSectionParam}` : 'أعمال التشطيبات'}
         addButtonLabel={activeSectionParam ? `تسجيل عمل (${activeSectionParam})` : 'تسجيل عمل تشطيبات جديد'}
         canCreate={canCreate}
-        onOpenCreate={() => { setMessage(null); setCreateOpen(true); }}
+        onOpenCreate={() => {
+          setMessage(null);
+          openOperationEntry({
+            projectId: id,
+            sectionKey: activeSectionParam || projectFinishingSections[0] || 'finishing',
+            onCreated: () => load()
+          });
+        }}
         onRefresh={load}
         loading={loading}
         detailWarnings={warnings}
@@ -549,7 +558,11 @@ export default function EmgFinishing() {
                         </Typography>
                       </Stack>
                       <Typography variant="caption" color="text.secondary">
-                        {new Date(record.workDate).toLocaleDateString('ar-EG-u-nu-latn')} · {record.quantity} {record.unit} × {formatEmgMoney(record.unitPrice, '')} · {record.areaName || '—'}
+                        {new Date(record.workDate).toLocaleDateString('ar-EG-u-nu-latn')} ·{' '}
+                        {record.valuationBasis === 'direct_amount' || record.quantity == null
+                          ? 'مقطوعية (مبلغ مباشر)'
+                          : `${record.quantity} ${record.unit} × ${record.unitPrice != null ? formatEmgMoney(record.unitPrice, '') : '—'}`}{' '}
+                        · {record.areaName || '—'}
                       </Typography>
                       <Stack direction="row" justifyContent="space-between" alignItems="center">
                         <WorkStatusChip status={record.status} />
@@ -558,7 +571,7 @@ export default function EmgFinishing() {
                             المرفقات
                           </Button>
                           <Button size="small" color="error" onClick={() => void deleteRecord(record)} startIcon={<IconTrash size={14} />}>
-                            حذف
+                            إلغاء
                           </Button>
                         </Stack>
                       </Stack>
@@ -613,12 +626,18 @@ export default function EmgFinishing() {
                       <TableCell>{record.areaName || '—'}</TableCell>
                       <TableCell>{record.supplierName || '—'}</TableCell>
                       <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-                        <Typography variant="body2" fontWeight={600}>
-                          {record.quantity} {record.unit}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {formatEmgMoney(record.unitPrice)}
-                        </Typography>
+                        {record.valuationBasis === 'direct_amount' || record.quantity == null ? (
+                          <Chip size="small" variant="outlined" label="مقطوعية" sx={{ fontWeight: 700 }} />
+                        ) : (
+                          <>
+                            <Typography variant="body2" fontWeight={600}>
+                              {record.quantity} {record.unit}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              {record.unitPrice != null ? formatEmgMoney(record.unitPrice) : '—'}
+                            </Typography>
+                          </>
+                        )}
                       </TableCell>
                       <TableCell align="right" sx={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                         {formatEmgMoney(record.totalAmount)}
@@ -632,7 +651,7 @@ export default function EmgFinishing() {
                             المرفقات
                           </Button>
                           <Button size="small" color="error" onClick={() => void deleteRecord(record)} startIcon={<IconTrash size={14} />}>
-                            حذف
+                            إلغاء
                           </Button>
                         </Stack>
                       </TableCell>
@@ -656,8 +675,8 @@ export default function EmgFinishing() {
       </Dialog>
       <ConfirmDialog
         open={Boolean(pendingDelete)}
-        title="تأكيد حذف السجل"
-        message="هل تريد حذف هذا السجل نهائيًا؟"
+        title="تأكيد إلغاء سجل التشطيبات"
+        message="سيتم تنفيذ إلغاء مالي مدقق لهذا السجل وإخراجه من الأرصدة المرحّلة مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟"
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => void confirmDeleteRecord()}
       />

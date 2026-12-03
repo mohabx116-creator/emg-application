@@ -1,4 +1,5 @@
 import { useEmgSuppliersCache } from 'hooks/useEmgData';
+import { useActiveProject } from 'contexts/ActiveProjectContext';
 import { getLocalIsoDate } from 'utils/emgFormatting';
 import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
 import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
@@ -53,6 +54,7 @@ export default function EmgExcavation() {
   const downMD = useMediaQuery(theme.breakpoints.down('md'));
   const downSM = useMediaQuery(theme.breakpoints.down('sm'));
   const { projectId } = useParams();
+  const { openOperationEntry } = useActiveProject();
   const id = Number(projectId);
   const { user } = useAuth();
   const canCreate = !user?.permissions || user.permissions.includes('excavation.create') || user.permissions.includes('excavation.manage');
@@ -319,7 +321,10 @@ export default function EmgExcavation() {
         title="أعمال الحفر"
         addButtonLabel="تسجيل عمل حفر جديد"
         canCreate={canCreate}
-        onOpenCreate={() => { setMessage(null); setCreateOpen(true); }}
+        onOpenCreate={() => {
+          setMessage(null);
+          openOperationEntry({ projectId: id, sectionKey: 'excavation', onCreated: () => load() });
+        }}
         onRefresh={load}
         loading={loading}
         detailWarnings={warnings}
@@ -360,8 +365,8 @@ export default function EmgExcavation() {
                   subtitle={record.soilType ? `نوع التربة: ${record.soilType}` : undefined}
                   badgeLabel={record.calculationMethod}
                   counterparty={record.supplierName || undefined}
-                  quantityText={`${record.calculatedQuantity} ${record.unit}`}
-                  unitPriceText={formatWorkMoney(record.unitPrice)}
+                  quantityText={record.valuationBasis === 'direct_amount' || record.calculatedQuantity == null ? 'مقطوعية' : `${record.calculatedQuantity} ${record.unit}`}
+                  unitPriceText={record.valuationBasis === 'direct_amount' || record.unitPrice == null ? '—' : formatWorkMoney(record.unitPrice)}
                   totalAmountText={formatWorkMoney(record.totalAmount)}
                   status={record.status}
                   onOpenAttachments={() => setAttachmentTarget(record.id)}
@@ -405,10 +410,16 @@ export default function EmgExcavation() {
                     </TableCell>
                     <TableCell>{record.supplierName || '—'}</TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-                      <Chip size="small" variant="outlined" label={`${record.calculatedQuantity} ${record.unit}`} sx={{ fontWeight: 600 }} />
-                      <Typography variant="caption" color="text.secondary" display="block">
-                        سعر: {formatWorkMoney(record.unitPrice)}
-                      </Typography>
+                      {record.valuationBasis === 'direct_amount' || record.calculatedQuantity == null ? (
+                        <Chip size="small" variant="outlined" label="مقطوعية" sx={{ fontWeight: 700 }} />
+                      ) : (
+                        <>
+                          <Chip size="small" variant="outlined" label={`${record.calculatedQuantity} ${record.unit}`} sx={{ fontWeight: 600 }} />
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            سعر: {record.unitPrice != null ? formatWorkMoney(record.unitPrice) : '—'}
+                          </Typography>
+                        </>
+                      )}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                       {formatWorkMoney(record.totalAmount)}
@@ -417,7 +428,7 @@ export default function EmgExcavation() {
                     <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
                       <Stack direction="row" spacing={0.5} justifyContent="center">
                         <Button size="small" onClick={() => setAttachmentTarget(record.id)} startIcon={<IconPaperclip size={14} />}>المرفقات</Button>
-                        <Button size="small" color="error" onClick={() => void deleteRecord(record)} startIcon={<IconTrash size={14} />}>حذف</Button>
+                        <Button size="small" color="error" onClick={() => void deleteRecord(record)} startIcon={<IconTrash size={14} />}>إلغاء</Button>
                       </Stack>
                     </TableCell>
                   </TableRow>
@@ -440,8 +451,8 @@ export default function EmgExcavation() {
       </Dialog>
       <ConfirmDialog
         open={Boolean(pendingDelete)}
-        title="تأكيد حذف السجل"
-        message="هل تريد حذف هذا السجل نهائيًا؟"
+        title="تأكيد إلغاء سجل الحفر"
+        message="سيتم تنفيذ إلغاء مالي مدقق لهذا السجل وإخراجه من الأرصدة المرحّلة مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟"
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => void confirmDeleteRecord()}
       />

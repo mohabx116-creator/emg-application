@@ -134,6 +134,8 @@ export default function UnifiedOperationModal({
   // Site movement & settlement fields
   const [movementType, setMovementType] = useState<'مصروفات' | 'وارد'>('مصروفات');
   const [workCategory, setWorkCategory] = useState('');
+  const [fundingSource, setFundingSource] = useState('');
+  const [recipient, setRecipient] = useState('');
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('credit');
   const [partialPaidAmount, setPartialPaidAmount] = useState('');
   const [paymentSource, setPaymentSource] = useState<'مكتب' | 'مهندس' | 'مالك مباشر'>('مكتب');
@@ -245,6 +247,33 @@ export default function UnifiedOperationModal({
   const isConcrete = selectedSection?.operationType === 'concrete';
   const isSteel = selectedSection?.operationType === 'steel';
   const isFinishing = selectedSection?.operationType === 'finishing';
+
+  // Reset stale payment modes, movement-only fields & section-specific values whenever switching sections
+  const handleSelectSection = (nextSectionName: string) => {
+    if (nextSectionName === selectedSectionName) return;
+    setSelectedSectionName(nextSectionName);
+    setPaymentMode('credit');
+    setPartialPaidAmount('');
+    setMovementType('مصروفات');
+    setFundingSource('');
+    setRecipient('');
+    setCalculationMethod('كمية مباشرة');
+    setLengthVal('');
+    setWidthVal('');
+    setDepthVal('');
+    setSoilType('');
+    setConcreteType('');
+    setElementType('');
+    setMixGrade('');
+    setDeliveryNoteNumber('');
+    setSteelOperationType('');
+    setSteelType('');
+    setBarDiameter('');
+    setSteelGrade('');
+    setAreaName('');
+    setAccountCategory('');
+    setFeedback(null);
+  };
 
   // Enforce server-confirmed supported currencies & valuation/settlement rules when section changes
   useEffect(() => {
@@ -407,8 +436,8 @@ export default function UnifiedOperationModal({
       let entityId = 0;
       let createdResult: EmgUnifiedOperationResult | null = null;
 
-      // Single canonical endpoint per operation (NEVER double-posts)
-      if (isMovementSection && counterpartyType === 'مورد' && supplierId && currency === 'EGP') {
+      // Single canonical endpoint per operation (NEVER double-posts, NEVER routes incoming movement to supplier invoice)
+      if (isMovementSection && movementType !== 'وارد' && counterpartyType === 'مورد' && supplierId && currency === 'EGP') {
         const initialPayment =
           paymentMode === 'cash' ? computedTotal : paymentMode === 'partial' ? requestedPartial : 0;
         const invoice = await createEmgSupplierInvoice({
@@ -431,6 +460,9 @@ export default function UnifiedOperationModal({
           notes: details.trim() || null,
           movementDescription: description.trim(),
           paymentSource,
+          ...(paymentMode !== 'credit' && paymentSource === 'مهندس'
+            ? { custody: { payingCustodianId, financedAmount: 0 } }
+            : {}),
           expenseCategory: workCategory.trim() || 'خامات',
           details: details.trim() || null
         });
@@ -455,6 +487,7 @@ export default function UnifiedOperationModal({
           contractorId: null
         };
       } else {
+        // Section-specific payload builder: NEVER send movement-only fields (details, reference, fundingSource, recipient) to specialized records!
         const payload: EmgUnifiedOperationRequest = {
           projectId: Number(selectedProjectId),
           targetSection: selectedSection.name,
@@ -465,10 +498,7 @@ export default function UnifiedOperationModal({
           counterpartyType,
           supplierId: counterpartyType === 'مورد' && supplierId ? Number(supplierId) : null,
           contractorId: counterpartyType === 'مقاول' && contractorId ? Number(contractorId) : null,
-          unit: unit.trim() || null,
-          reference: reference.trim() || null,
-          details: details.trim() || null,
-          notes: details.trim() || null
+          unit: unit.trim() || null
         };
 
         // Strictly omit quantity/unitPrice/dimensions for direct_amount
@@ -482,45 +512,56 @@ export default function UnifiedOperationModal({
         if (isMovementSection) {
           payload.movementType = movementType;
           payload.workCategory = workCategory.trim() || null;
-          payload.expenseCategory = movementType === 'مصروفات' ? workCategory.trim() || 'مصروفات الموقع' : null;
-          if (canSettleHere && paymentMode !== 'credit') {
-            payload.initialSettlement = {
-              amount: paymentMode === 'cash' ? computedTotal : requestedPartial,
-              paymentDate: operationDate,
-              paymentMethod: 'نقدي',
-              paymentSource,
-              ...(paymentSource === 'مهندس' ? { custody: { payingCustodianId, financedAmount: 0 } } : {}),
-              reference: reference.trim() || null,
-              notes: details.trim() || null,
-              currency
-            };
-          }
-        } else if (isExcavation) {
-          if (valuationBasis === 'quantity') {
-            payload.calculationMethod = calculationMethod;
-            if (calculationMethod === 'مساحة' || calculationMethod === 'حجم') {
-              payload.length = Number(lengthVal) || null;
-              payload.width = Number(widthVal) || null;
-            }
-            if (calculationMethod === 'حجم') {
-              payload.depth = Number(depthVal) || null;
+          payload.reference = reference.trim() || null;
+          payload.details = details.trim() || null;
+          if (movementType === 'وارد') {
+            payload.fundingSource = fundingSource.trim() || null;
+            payload.recipient = recipient.trim() || null;
+          } else {
+            payload.expenseCategory = workCategory.trim() || 'مصروفات الموقع';
+            if (canSettleHere && paymentMode !== 'credit') {
+              payload.initialSettlement = {
+                amount: paymentMode === 'cash' ? computedTotal : requestedPartial,
+                paymentDate: operationDate,
+                paymentMethod: 'نقدي',
+                paymentSource,
+                ...(paymentSource === 'مهندس' ? { custody: { payingCustodianId, financedAmount: 0 } } : {}),
+                reference: reference.trim() || null,
+                notes: details.trim() || null,
+                currency
+              };
             }
           }
-          payload.soilType = soilType.trim() || null;
-        } else if (isConcrete) {
-          payload.concreteType = concreteType.trim() || null;
-          payload.elementType = elementType.trim() || null;
-          payload.mixGrade = mixGrade.trim() || null;
-          payload.deliveryNoteNumber = deliveryNoteNumber.trim() || null;
-        } else if (isSteel) {
-          payload.operationType = steelOperationType.trim() || null;
-          payload.steelType = steelType.trim() || null;
-          payload.barDiameter = barDiameter.trim() || null;
-          payload.grade = steelGrade.trim() || null;
-          payload.deliveryNoteNumber = deliveryNoteNumber.trim() || null;
-        } else if (isFinishing) {
-          payload.areaName = areaName.trim() || null;
-          payload.accountCategory = accountCategory.trim() || null;
+        } else {
+          // Specialized sections accept notes only (no details/reference — rejected by backend contract)
+          payload.notes = details.trim() || null;
+          if (isExcavation) {
+            if (valuationBasis === 'quantity') {
+              payload.calculationMethod = calculationMethod;
+              if (calculationMethod === 'مساحة' || calculationMethod === 'حجم') {
+                payload.length = Number(lengthVal) || null;
+                payload.width = Number(widthVal) || null;
+              }
+              if (calculationMethod === 'حجم') {
+                payload.depth = Number(depthVal) || null;
+              }
+            }
+            payload.soilType = soilType.trim() || null;
+          } else if (isConcrete) {
+            payload.concreteType = concreteType.trim() || null;
+            payload.elementType = elementType.trim() || null;
+            payload.mixGrade = mixGrade.trim() || null;
+            payload.deliveryNoteNumber = deliveryNoteNumber.trim() || null;
+          } else if (isSteel) {
+            payload.operationType = steelOperationType.trim() || null;
+            payload.steelType = steelType.trim() || null;
+            payload.barDiameter = barDiameter.trim() || null;
+            payload.grade = steelGrade.trim() || null;
+            payload.deliveryNoteNumber = deliveryNoteNumber.trim() || null;
+          } else if (isFinishing) {
+            payload.areaName = areaName.trim() || null;
+            payload.accountCategory = accountCategory.trim() || null;
+          }
         }
 
         const res = await createEmgUnifiedOperation(payload);
@@ -741,7 +782,7 @@ export default function UnifiedOperationModal({
                         key={`${sec.key}-${sec.name}`}
                         label={sec.name}
                         clickable
-                        onClick={() => setSelectedSectionName(sec.name)}
+                        onClick={() => handleSelectSection(sec.name)}
                         color={active ? 'primary' : 'default'}
                         variant={active ? 'filled' : 'outlined'}
                         sx={{
@@ -1146,18 +1187,32 @@ export default function UnifiedOperationModal({
                                 <MenuItem value="وارد">وارد / تمويل</MenuItem>
                               </TextField>
                             </Grid>
+                            {movementType === 'وارد' ? (
+                              <>
+                                <Grid size={{ xs: 12, sm: 6 }}>
+                                  <TextField fullWidth size="small" label="مصدر التمويل" value={fundingSource} onChange={(e) => setFundingSource(e.target.value)} sx={pillInputSx} />
+                                </Grid>
+                                <Grid size={{ xs: 12, sm: 6 }}>
+                                  <TextField fullWidth size="small" label="المستلم" value={recipient} onChange={(e) => setRecipient(e.target.value)} sx={pillInputSx} />
+                                </Grid>
+                              </>
+                            ) : (
+                              <Grid size={{ xs: 12, sm: 6 }}>
+                                <Autocomplete
+                                  freeSolo
+                                  fullWidth
+                                  size="small"
+                                  options={[...APPROVED_WORK_CATEGORIES]}
+                                  value={workCategory}
+                                  inputValue={workCategory}
+                                  onInputChange={(_, val) => setWorkCategory(val)}
+                                  onChange={(_, val) => setWorkCategory(typeof val === 'string' ? val : '')}
+                                  renderInput={(params) => <TextField {...params} label="تصنيف الأعمال" sx={pillInputSx} />}
+                                />
+                              </Grid>
+                            )}
                             <Grid size={{ xs: 12, sm: 6 }}>
-                              <Autocomplete
-                                freeSolo
-                                fullWidth
-                                size="small"
-                                options={[...APPROVED_WORK_CATEGORIES]}
-                                value={workCategory}
-                                inputValue={workCategory}
-                                onInputChange={(_, val) => setWorkCategory(val)}
-                                onChange={(_, val) => setWorkCategory(typeof val === 'string' ? val : '')}
-                                renderInput={(params) => <TextField {...params} label="تصنيف الأعمال" sx={pillInputSx} />}
-                              />
+                              <TextField fullWidth size="small" label="المرجع / رقم الإيصال" value={reference} onChange={(e) => setReference(e.target.value)} sx={pillInputSx} />
                             </Grid>
                           </>
                         )}
@@ -1252,11 +1307,8 @@ export default function UnifiedOperationModal({
                           </>
                         )}
 
-                        <Grid size={{ xs: 12, sm: 6 }}>
-                          <TextField fullWidth size="small" label="المرجع / رقم الإيصال" value={reference} onChange={(e) => setReference(e.target.value)} sx={pillInputSx} />
-                        </Grid>
                         <Grid size={{ xs: 12 }}>
-                          <TextField fullWidth multiline minRows={2} size="small" label="ملاحظات وتفاصيل" value={details} onChange={(e) => setDetails(e.target.value)} sx={pillInputSx} />
+                          <TextField fullWidth multiline minRows={2} size="small" label={isMovementSection ? 'تفاصيل وملاحظات' : 'ملاحظات'} value={details} onChange={(e) => setDetails(e.target.value)} sx={pillInputSx} />
                         </Grid>
                       </Grid>
                     </Box>

@@ -111,12 +111,20 @@ export default function WorkSectionMobileCard({
             }}
           >
             <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={0.75}>
-              <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
-                الكمية: <Box component="span" sx={{ color: 'text.primary', fontWeight: 800 }}>{quantityText}</Box>
-              </Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
-                سعر الوحدة: <Box component="span" sx={{ color: 'text.primary', fontWeight: 800 }}>{unitPriceText}</Box>
-              </Typography>
+              {quantityText === 'مقطوعية' ? (
+                <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+                  التقييم: <Box component="span" sx={{ color: 'text.primary', fontWeight: 800 }}>مقطوعية (مبلغ مباشر)</Box>
+                </Typography>
+              ) : (
+                <>
+                  <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                    الكمية: <Box component="span" sx={{ color: 'text.primary', fontWeight: 800 }}>{quantityText}</Box>
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                    سعر الوحدة: <Box component="span" sx={{ color: 'text.primary', fontWeight: 800 }}>{unitPriceText}</Box>
+                  </Typography>
+                </>
+              )}
             </Stack>
             {paymentInfo && (
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.4, fontVariantNumeric: 'tabular-nums' }}>
@@ -152,7 +160,7 @@ export default function WorkSectionMobileCard({
               )}
               {onDelete && (
                 <Button size="small" color="error" onClick={onDelete} startIcon={<IconTrash size={14} />} sx={{ minWidth: 0, px: 1 }}>
-                  حذف
+                  إلغاء
                 </Button>
               )}
             </Stack>

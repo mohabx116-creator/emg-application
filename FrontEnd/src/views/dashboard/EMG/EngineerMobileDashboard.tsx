@@ -79,8 +79,8 @@ export default function EngineerMobileDashboard() {
   const canSuppliers = hasAnyPermission(user, ['suppliers.view', 'suppliers.manage']);
 
   useEffect(() => {
+    setEntryOptions(null);
     if (!activeProjectId) {
-      setEntryOptions(null);
       return;
     }
     let active = true;
@@ -100,12 +100,30 @@ export default function EngineerMobileDashboard() {
     };
   }, [activeProjectId]);
 
+  const canViewSection = (operationType: string) => {
+    switch (operationType) {
+      case 'movements':
+        return hasAnyPermission(user, ['site-movements.view', 'site-movements.create', 'projects.view']);
+      case 'excavation':
+        return hasAnyPermission(user, ['excavation.view', 'excavation.create']);
+      case 'concrete':
+        return hasAnyPermission(user, ['concrete.view', 'concrete.create']);
+      case 'steel':
+        return hasAnyPermission(user, ['steel.view', 'steel.create']);
+      case 'finishing':
+        return hasAnyPermission(user, ['finishing.view', 'finishing.create']);
+      default:
+        return true;
+    }
+  };
+
   const workModules = useMemo(() => {
     if (!activeProjectId) return [];
     const items: Array<{ key: string; label: string; to: string; icon: React.ReactNode; color: string; bg: string }> = [];
 
-    if (entryOptions && entryOptions.sections.length > 0) {
+    if (entryOptions && entryOptions.projectId === activeProjectId && entryOptions.sections.length > 0) {
       for (const sec of entryOptions.sections) {
+        if (!canViewSection(sec.operationType)) continue;
         const visual = sectionVisual(sec.operationType);
         const query = sec.operationType === 'finishing' ? `?section=${encodeURIComponent(sec.name)}` : '';
         items.push({
