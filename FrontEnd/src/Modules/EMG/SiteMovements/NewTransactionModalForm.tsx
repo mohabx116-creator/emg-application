@@ -283,8 +283,12 @@ export default function NewTransactionModalForm({
     '& .MuiOutlinedInput-root': {
       borderRadius: 99,
       bgcolor: isDark ? '#131d31' : '#ffffff',
+      fontSize: { xs: '16px', sm: '0.875rem' },
       '& fieldset': { borderColor: fieldBorder },
       '&:hover fieldset': { borderColor: '#3b82f6' }
+    },
+    '& .MuiInputBase-input, & .MuiSelect-select, & input': {
+      fontSize: { xs: '16px', sm: '0.875rem' }
     }
   };
 
@@ -946,23 +950,17 @@ export default function NewTransactionModalForm({
                           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 700, mb: 0.4 }}>
                             الوحدة
                           </Typography>
-                          <TextField
-                            select
+                          <Autocomplete
+                            freeSolo
                             fullWidth
                             size="small"
-                            value={COMMON_UNITS.includes(line.unit) ? line.unit : line.unit || 'قطعة'}
-                            onChange={(e) => updateLine(line.id, 'unit', e.target.value)}
-                            sx={pillInputSx}
-                          >
-                            {COMMON_UNITS.map((u) => (
-                              <MenuItem key={u} value={u}>
-                                {u}
-                              </MenuItem>
-                            ))}
-                            {line.unit && !COMMON_UNITS.includes(line.unit) && (
-                              <MenuItem value={line.unit}>{line.unit}</MenuItem>
-                            )}
-                          </TextField>
+                            options={COMMON_UNITS}
+                            value={line.unit || 'قطعة'}
+                            inputValue={line.unit || ''}
+                            onInputChange={(_, val) => updateLine(line.id, 'unit', val)}
+                            onChange={(_, val) => updateLine(line.id, 'unit', typeof val === 'string' ? val : '')}
+                            renderInput={(params) => <TextField {...params} placeholder="قطعة" sx={pillInputSx} />}
+                          />
                         </Grid>
                       </Grid>
                     </Box>

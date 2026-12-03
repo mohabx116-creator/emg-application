@@ -1204,3 +1204,88 @@ export async function updateEmgRolePermissions(
 ): Promise<void> {
   await axios.put(`/api/roles/${roleId}/permissions`, { permissionIds, grants });
 }
+
+export type EmgUnifiedOperationSection = {
+  key: string;
+  name: string;
+  operationType: string;
+  canCreate: boolean;
+  supportsQuantity: boolean;
+  supportsDirectAmount: boolean;
+  supportsSettlement: boolean;
+  requiredFields: string[];
+};
+
+export type EmgUnifiedOperationOptions = {
+  projectId: number;
+  projectName: string;
+  projectType: string | null;
+  legacyProject: boolean;
+  sections: EmgUnifiedOperationSection[];
+  availableUnits: string[];
+};
+
+export type EmgUnifiedOperationRequest = {
+  projectId: number;
+  targetSection: string;
+  description: string;
+  valuationBasis?: 'quantity' | 'direct_amount';
+  quantity?: number | null;
+  unitPrice?: number | null;
+  amount?: number | null;
+  unit?: string | null;
+  operationDate?: string | null;
+  currency?: string | null;
+  supplierId?: number | null;
+  contractorId?: number | null;
+  counterpartyType?: string | null;
+  accountCategory?: string | null;
+  movementType?: string | null;
+  expenseCategory?: string | null;
+  workCategory?: string | null;
+  details?: string | null;
+  reference?: string | null;
+  calculationMethod?: string | null;
+  length?: number | null;
+  width?: number | null;
+  depth?: number | null;
+  soilType?: string | null;
+  concreteType?: string | null;
+  elementType?: string | null;
+  mixGrade?: string | null;
+  deliveryNoteNumber?: string | null;
+  operationType?: string | null;
+  steelType?: string | null;
+  barDiameter?: string | null;
+  grade?: string | null;
+  areaName?: string | null;
+  notes?: string | null;
+  initialSettlement?: Record<string, unknown> | null;
+};
+
+export type EmgUnifiedOperationResult = {
+  entityType: string;
+  entityId: number;
+  projectId: number;
+  targetSection: string;
+  operationType: string;
+  description: string;
+  currency: string;
+  valuationBasis: string;
+  quantity: number | null;
+  unitPrice: number | null;
+  totalAmount: number;
+  unit: string | null;
+  operationDate: string;
+  status: string;
+  supplierId: number | null;
+  contractorId: number | null;
+};
+
+export async function getEmgOperationEntryOptions(projectId: number): Promise<EmgUnifiedOperationOptions> {
+  return (await axios.get<EmgUnifiedOperationOptions>(`/api/projects/${projectId}/operation-entry`)).data;
+}
+
+export async function createEmgUnifiedOperation(payload: EmgUnifiedOperationRequest): Promise<EmgUnifiedOperationResult> {
+  return (await axios.post<EmgUnifiedOperationResult>('/api/operations', payload)).data;
+}

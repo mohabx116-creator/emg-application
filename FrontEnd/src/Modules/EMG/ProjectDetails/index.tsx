@@ -45,9 +45,11 @@ import {
   EmgOperationalAudit,
   EmgProject,
   EmgProjectReport,
+  EmgSiteMovement,
   getEmgProject,
   getEmgProjectAudit,
   getEmgProjectReport,
+  getEmgSiteMovements,
 } from 'api/emg';
 import useAuth from 'hooks/useAuth';
 import useConfig from 'hooks/useConfig';
@@ -363,11 +365,23 @@ function FinancialPanels({
   const projectId = project.id;
   const [report, setReport] = useState<EmgProjectReport | 'failed' | null>(null);
   const [audit, setAudit] = useState<EmgOperationalAudit | 'failed' | null>(null);
+  const [recentMovements, setRecentMovements] = useState<EmgSiteMovement[] | null>(null);
   const [movementSearch, setMovementSearch] = useState('');
 
   useEffect(() => {
     let active = true;
-    if (!canViewReports) return;
+    if (!canViewReports) {
+      getEmgSiteMovements(projectId)
+        .then((rows) => {
+          if (active) setRecentMovements(rows.slice(0, 10));
+        })
+        .catch(() => {
+          if (active) setRecentMovements([]);
+        });
+      return () => {
+        active = false;
+      };
+    }
     getEmgProjectReport(projectId)
       .then((data) => {
         if (active) setReport(data);
@@ -595,6 +609,63 @@ function FinancialPanels({
               </Grid>
             </MainCard>}
           </Stack>
+
+      {!canViewReports && (
+        <MainCard
+          sx={{ borderRadius: 3, mt: 2 }}
+          title={isArabic ? 'أحدث حركات الموقع' : 'Recent site movements'}
+          secondary={
+            <Button component={Link} to={`/emg/projects/${projectId}/movements`} size="small" sx={{ fontWeight: 700 }}>
+              {isArabic ? 'عرض الكل' : 'View all'}
+            </Button>
+          }
+        >
+          {recentMovements === null ? (
+            <Stack spacing={1.25}>
+              {[0, 1, 2].map((i) => (
+                <Skeleton key={i} variant="rounded" height={40} />
+              ))}
+            </Stack>
+          ) : recentMovements.length === 0 ? (
+            <Typography color="text.secondary">{isArabic ? 'لا توجد حركات مسجلة لهذا المشروع بعد.' : 'No site movements yet.'}</Typography>
+          ) : (
+            <Stack spacing={1}>
+              {recentMovements.map((m) => (
+                <Box
+                  key={m.id}
+                  component={Link}
+                  to={`/emg/site-movements/${m.id}`}
+                  sx={{
+                    p: 1.5,
+                    borderRadius: 2,
+                    border: '1px solid',
+                    borderColor: 'divider',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 1.5,
+                    textDecoration: 'none',
+                    color: 'inherit',
+                    '&:hover': { bgcolor: 'action.hover' }
+                  }}
+                >
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography variant="subtitle2" sx={{ fontWeight: 700 }} noWrap>
+                      {m.description}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {new Date(m.movementDate).toLocaleDateString('ar-EG-u-nu-latn')} · {m.contractorName ? `مقاول: ${m.contractorName}` : m.supplierName || 'بدون طرف'}
+                    </Typography>
+                  </Box>
+                  <Typography variant="subtitle2" color="primary.main" sx={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                    {formatMoney(m.totalAmount)} {m.currency}
+                  </Typography>
+                </Box>
+              ))}
+            </Stack>
+          )}
+        </MainCard>
+      )}
 
       {canViewReports && <Grid container spacing={2} sx={{ mt: 1.5, minWidth: 0, maxWidth: '100%' }}>
         <Grid size={{ xs: 12, md: 7 }}>

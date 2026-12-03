@@ -2,6 +2,12 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 import { EmgProject } from 'api/emg';
 import useAuth from 'hooks/useAuth';
 import { useEmgProjectsCache } from 'hooks/useEmgData';
+import UnifiedOperationModal from 'Modules/EMG/UnifiedOperation/UnifiedOperationModal';
+
+type OpenOperationEntryOptions = {
+  projectId?: number | null;
+  sectionKey?: string | null;
+};
 
 type ActiveProjectContextValue = {
   projects: EmgProject[];
@@ -11,6 +17,7 @@ type ActiveProjectContextValue = {
   loading: boolean;
   failed: boolean;
   refreshProjects: () => Promise<EmgProject[] | undefined>;
+  openOperationEntry: (options?: OpenOperationEntryOptions) => void;
 };
 
 const ActiveProjectContext = createContext<ActiveProjectContextValue>({
@@ -20,7 +27,8 @@ const ActiveProjectContext = createContext<ActiveProjectContextValue>({
   setActiveProjectId: () => undefined,
   loading: false,
   failed: false,
-  refreshProjects: async () => undefined
+  refreshProjects: async () => undefined,
+  openOperationEntry: () => undefined
 });
 
 function storageKeyForUser(userId?: string | number | null): string | null {
@@ -99,6 +107,24 @@ export function ActiveProjectProvider({ children }: { children: ReactNode }) {
   }, [activeProjectId, storedId, storageKey]);
 
   const refreshProjects = useCallback(() => mutate(), [mutate]);
+  const [operationModal, setOperationModal] = useState<{ open: boolean; projectId?: number | null; sectionKey?: string | null }>({
+    open: false
+  });
+
+  const openOperationEntry = useCallback(
+    (opts?: OpenOperationEntryOptions) => {
+      setOperationModal({
+        open: true,
+        projectId: opts?.projectId ?? activeProjectId,
+        sectionKey: opts?.sectionKey ?? null
+      });
+    },
+    [activeProjectId]
+  );
+
+  const closeOperationEntry = useCallback(() => {
+    setOperationModal((prev) => ({ ...prev, open: false }));
+  }, []);
 
   const value = useMemo(
     () => ({
@@ -108,12 +134,23 @@ export function ActiveProjectProvider({ children }: { children: ReactNode }) {
       setActiveProjectId,
       loading: isLoading,
       failed: Boolean(error),
-      refreshProjects
+      refreshProjects,
+      openOperationEntry
     }),
-    [projects, activeProjectId, activeProject, setActiveProjectId, isLoading, error, refreshProjects]
+    [projects, activeProjectId, activeProject, setActiveProjectId, isLoading, error, refreshProjects, openOperationEntry]
   );
 
-  return <ActiveProjectContext.Provider value={value}>{children}</ActiveProjectContext.Provider>;
+  return (
+    <ActiveProjectContext.Provider value={value}>
+      {children}
+      <UnifiedOperationModal
+        open={operationModal.open}
+        initialProjectId={operationModal.projectId ?? activeProjectId}
+        initialSectionKey={operationModal.sectionKey}
+        onClose={closeOperationEntry}
+      />
+    </ActiveProjectContext.Provider>
+  );
 }
 
 export function useActiveProject() {

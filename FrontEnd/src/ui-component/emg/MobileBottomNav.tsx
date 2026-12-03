@@ -3,21 +3,26 @@ import { Box, Paper, Stack, Typography } from '@mui/material';
 import { IconBuilding, IconClipboardList, IconClock, IconDashboard, IconPlus, IconTruckDelivery } from '@tabler/icons-react';
 import useAuth from 'hooks/useAuth';
 import { useActiveProject } from 'contexts/ActiveProjectContext';
-import { hasPermission } from 'Modules/EMG/roleAccess';
+import { hasAnyPermission, hasPermission } from 'Modules/EMG/roleAccess';
 
 export default function MobileBottomNav() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { activeProjectId } = useActiveProject();
+  const { activeProjectId, openOperationEntry } = useActiveProject();
 
   const canMovements = hasPermission(user, 'site-movements.view') || hasPermission(user, 'projects.view');
-  const canCreateMovement = hasPermission(user, 'site-movements.create');
+  const canCreateOperation = hasAnyPermission(user, [
+    'site-movements.create',
+    'excavation.create',
+    'concrete.create',
+    'steel.create',
+    'finishing.create'
+  ]);
   const canAttendance = hasPermission(user, 'attendance.view') || hasPermission(user, 'attendance.manage');
   const canSuppliers = hasPermission(user, 'suppliers.view') || hasPermission(user, 'suppliers.manage');
 
   const movementsUrl = activeProjectId ? `/emg/projects/${activeProjectId}/movements` : '/emg/site-movements';
-  const addMovementUrl = activeProjectId ? `/emg/projects/${activeProjectId}/movements?quickAdd=1` : '/emg/site-movements';
 
   const isDashboard = pathname === '/emg' || pathname === '/emg/dashboard';
   const isMovements = pathname.includes('/movements') || pathname.startsWith('/emg/site-movements');
@@ -109,13 +114,13 @@ export default function MobileBottomNav() {
           />
         )}
 
-        {canCreateMovement && (
+        {canCreateOperation && (
           <Box sx={{ display: 'flex', justifyContent: 'center', px: 0.75, mt: -2.25 }}>
             <Box
               component="button"
               type="button"
-              aria-label="إضافة حركة موقع"
-              onClick={() => navigate(addMovementUrl)}
+              aria-label="تسجيل عملية جديدة"
+              onClick={() => openOperationEntry({ projectId: activeProjectId })}
               sx={{
                 width: 54,
                 height: 54,
