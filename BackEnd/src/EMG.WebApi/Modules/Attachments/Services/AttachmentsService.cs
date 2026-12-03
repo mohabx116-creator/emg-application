@@ -83,6 +83,11 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
         {
             await db.SaveChangesAsync(cancellationToken);
         }
+        catch (Exception exception) when (IsSerializationFailure(exception))
+        {
+            if (File.Exists(fullPath)) File.Delete(fullPath);
+            return null;
+        }
         catch
         {
             if (File.Exists(fullPath)) File.Delete(fullPath);
@@ -164,6 +169,12 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
         if (extension is ".jpg" or ".jpeg") return read >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF;
         if (extension == ".png") return read >= 8 && header.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
         return read >= 12 && header.AsSpan(0, 4).SequenceEqual("RIFF"u8) && header.AsSpan(8, 4).SequenceEqual("WEBP"u8);
+    }
+    private static bool IsSerializationFailure(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+            if (current is Npgsql.PostgresException { SqlState: "40001" }) return true;
+        return false;
     }
     private static async Task<(string ContentType, long Size)> NormalizeImageAsync(IFormFile file, string path, string extension, CancellationToken ct)
     {
