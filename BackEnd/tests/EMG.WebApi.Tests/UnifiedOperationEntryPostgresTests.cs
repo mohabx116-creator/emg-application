@@ -87,7 +87,8 @@ public sealed class UnifiedOperationEntryPostgresTests
             var attachments = new AttachmentsService(db, new TestWebHostEnvironment(root));
             // Use a permitted extension while keeping the payload synthetic.
             var payload = new MemoryStream(Encoding.UTF8.GetBytes("synthetic attachment"));
-            var file = new FormFile(payload, 0, payload.Length, "file", "evidence.pdf") { ContentType = "application/pdf" };
+            var file = new FormFile(payload, 0, payload.Length, "file", "evidence.pdf") { Headers = new HeaderDictionary() };
+            file.ContentType = "application/pdf";
             var uploaded = await attachments.UploadAsync("concrete", concrete.EntityId, file, 1, true, CancellationToken.None);
             Assert.NotNull(uploaded);
             Assert.NotNull(await attachments.GetAsync("concrete", concrete.EntityId, 1, true, CancellationToken.None));
