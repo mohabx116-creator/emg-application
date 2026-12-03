@@ -249,6 +249,8 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
         var exact = sections.FirstOrDefault(section => string.Equals(section.Name, trimmed, StringComparison.OrdinalIgnoreCase));
         if (exact is not null) return exact;
         var canonical = CanonicalOperation(trimmed);
+        if (canonical == "finishing" && !NormalizeUnit(trimmed).Equals("التشطيبات", StringComparison.OrdinalIgnoreCase) &&
+            !NormalizeUnit(trimmed).Equals("finishing", StringComparison.OrdinalIgnoreCase)) return null;
         var matches = sections.Where(section => section.OperationType == canonical).ToList();
         return matches.Count == 1 ? matches[0] : null;
     }
