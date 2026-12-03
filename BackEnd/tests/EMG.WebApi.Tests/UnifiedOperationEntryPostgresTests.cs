@@ -111,7 +111,7 @@ public sealed class UnifiedOperationEntryPostgresTests
         project.ProjectType = ProjectTypeCatalog.Structural;
         var supplier = new Supplier { Name = $"PG Supplier {Guid.NewGuid():N}"[..18], IsActive = true };
         var contractor = new Contractor { Name = $"PG Contractor {Guid.NewGuid():N}"[..21], IsActive = true };
-        db.AddRange(project, supplier, contractor);
+        db.AddRange(supplier, contractor);
         await db.SaveChangesAsync();
         db.ProjectWorkCategories.AddRange(
             new ProjectWorkCategory { ProjectId = project.Id, Name = "أعمال الموقع", Classification = "أعمال الموقع", CreatedByUserId = 1 },
