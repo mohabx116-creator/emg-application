@@ -45,6 +45,8 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
         var access = await GetAccessAsync(normalizedType, entityId, userId, isAdmin, PermissionFor(normalizedType, UploadPermission), cancellationToken);
         if (access == AttachmentAccess.None) return null;
         await using var tx = normalizedType == "execution-update" ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken) : null;
+        if (normalizedType == "execution-update" && db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true)
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({(long)entityId});", cancellationToken);
         if (normalizedType == "execution-update" && await db.Attachments.CountAsync(item => item.EntityType == normalizedType && item.EntityId == entityId, cancellationToken) >= 10) return null;
         var uploadsRoot = Path.Combine(environment.ContentRootPath, "uploads", normalizedType, entityId.ToString());
         Directory.CreateDirectory(uploadsRoot);
