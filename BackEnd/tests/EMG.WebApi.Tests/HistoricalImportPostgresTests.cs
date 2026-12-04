@@ -1,4 +1,5 @@
 using EMG.Api.Modules.UniversalImports;
+using EMG.Domain.Security;
 using EMG.Infrastructure.Db;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -21,6 +22,17 @@ public sealed class HistoricalImportPostgresTests
         Assert.Equal("emg_qa_stg01c", settings.Database);
 
         await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseNpgsql(settings.ConnectionString).Options);
+        var admin = new Role { Name = "admin" };
+        var actors = new[]
+        {
+            new AppUser { Id = 2, UserName = "qa-historical-stager", Email = "qa-historical-stager@example.test", DisplayName = "QA historical stager", IsActive = true },
+            new AppUser { Id = 3, UserName = "qa-historical-approver", Email = "qa-historical-approver@example.test", DisplayName = "QA historical approver", IsActive = true },
+            new AppUser { Id = 4, UserName = "qa-historical-poster", Email = "qa-historical-poster@example.test", DisplayName = "QA historical poster", IsActive = true }
+        };
+        db.Add(admin);
+        db.AddRange(actors);
+        await db.SaveChangesAsync();
+        db.UserRoles.AddRange(actors.Select(actor => new UserRole { UserId = actor.Id, RoleId = admin.Id }));
         var project = new EMG.Domain.Entities.Project
         {
             Name = "QA historical rollback project",
