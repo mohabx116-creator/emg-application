@@ -92,6 +92,10 @@ try {
     };
     await request('/api/account/csrf');
     await request('/api/account/login', 'POST', { email: 'pro09a@example.test', password });
+    const rotatedPassword = `${password}R1!`;
+    await request('/api/account/change-password', 'POST', { currentPassword: password, newPassword: rotatedPassword });
+    await request('/api/account/login', 'POST', { email: 'pro09a@example.test', password: rotatedPassword });
+    await request('/api/account/csrf');
     const summary = await request(`/api/projects/${projectId}/execution/summary`);
     assert.deepEqual(summary.sections.map(section => section.name), ['الجبس', 'أعمال لاندسكيب']);
     assert.ok(summary.sections.every(section => section.completionPercentage === null));
