@@ -122,7 +122,7 @@ const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emg-exec-browser-'));
 const storageRoot = path.join(workDir, 'storage');
 fs.mkdirSync(storageRoot, { recursive: true });
 const pngFile = path.join(workDir, 'site-progress-photo.png');
-fs.writeFileSync(pngFile, ONE_PIXEL_PNG);
+fs.copyFileSync(path.join(ROOT, 'FrontEnd', 'public', 'icon-192.png'), pngFile);
 
 let apiProc;
 let proxyServer;
