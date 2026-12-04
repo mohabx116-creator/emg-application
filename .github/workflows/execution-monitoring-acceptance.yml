@@ -60,6 +60,9 @@ jobs:
           --no-restore --no-build --configuration Release
           --filter "FullyQualifiedName~ExecutionMonitoringTests"
 
+      - name: Verify existing-project execution-section backfill
+        run: node BackEnd/tests/pro09a_execution_sections_acceptance.mjs
+
       - name: Apply EF migrations on disposable PostgreSQL
         env:
           ConnectionStrings__EmgDb: Host=127.0.0.1;Port=55436;Database=emg_exec_ci;Username=emg_exec_ci;Password=emg_exec_ci_password

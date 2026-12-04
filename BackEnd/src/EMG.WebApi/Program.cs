@@ -25,6 +25,7 @@ using EMG.Api.Modules.UniversalImports;
 using EMG.Api.Modules.Contractors;
 using EMG.Api.Modules.Transactions;
 using EMG.Api.Modules.ExecutionMonitoring;
+using EMG.Api.Modules.ExecutionMonitoring.Services;
 using EMG.Infrastructure;
 using EMG.Infrastructure.Db;
 using Microsoft.AspNetCore.Authentication;
@@ -144,6 +145,12 @@ if (builder.Configuration.GetValue<bool>("Database:ApplyMigrations"))
 }
 
 await app.SeedSecurityAsync();
+
+await using (var executionScope = app.Services.CreateAsyncScope())
+{
+    var executionMonitoring = executionScope.ServiceProvider.GetRequiredService<IExecutionMonitoringService>();
+    await executionMonitoring.BackfillExistingProjectsAsync(CancellationToken.None);
+}
 
 var uploadsPath = Path.Combine(app.Environment.ContentRootPath, "uploads");
 Directory.CreateDirectory(uploadsPath);

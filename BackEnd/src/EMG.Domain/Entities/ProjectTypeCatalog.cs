@@ -4,6 +4,7 @@ public static class ProjectTypeCatalog
 {
     public const string Structural = "Structural";
     public const string Finishing = "Finishing";
+    public const string GeneralSiteSection = "أعمال الموقع";
 
     public static string? Normalize(string? value) => new[] { Structural, Finishing }
         .FirstOrDefault(type => string.Equals(type, value?.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -27,4 +28,8 @@ public static class ProjectTypeCatalog
         "أعمال الموقع" => "أعمال الموقع",
         _ => "التشطيبات"
     };
+
+    public static bool IsGeneralSiteExpense(string? name, string? classification) =>
+        string.Equals(name?.Trim(), GeneralSiteSection, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(classification?.Trim(), GeneralSiteSection, StringComparison.OrdinalIgnoreCase);
 }

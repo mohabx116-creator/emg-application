@@ -36,6 +36,19 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         return await BuildSummaryAsync(projectId, sections, config, ct);
     }
 
+    public async Task BackfillExistingProjectsAsync(CancellationToken ct)
+    {
+        var actorId = await db.Users
+            .Where(item => item.IsActive && item.UserRoles.Any(role => role.Role.Name == "admin"))
+            .OrderBy(item => item.Id)
+            .Select(item => item.Id)
+            .FirstOrDefaultAsync(ct);
+        if (actorId == 0) return;
+
+        var projectIds = await db.Projects.AsNoTracking().OrderBy(item => item.Id).Select(item => item.Id).ToListAsync(ct);
+        foreach (var projectId in projectIds) await SynchronizeProjectAsync(projectId, actorId, ct);
+    }
+
     public async Task SynchronizeProjectAsync(int projectId, int actorUserId, CancellationToken ct)
     {
         var project = await db.Projects.SingleOrDefaultAsync(item => item.Id == projectId, ct);
@@ -56,7 +69,7 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         }
         await db.SaveChangesAsync(ct);
         var current = await db.ProjectExecutionWeightConfigurations.Include(item => item.Sections).Where(item => item.ProjectId == projectId).OrderByDescending(item => item.Version).FirstOrDefaultAsync(ct);
-        var activeIds = sections.Where(item => item.IsEnabled).Select(item => item.Id).ToHashSet();
+        var activeIds = sections.Where(IsPhysicalSection).Select(item => item.Id).ToHashSet();
         var currentIds = current?.Sections.Select(item => item.SectionId).ToHashSet() ?? [];
         if (activeIds.Count > 0 && (current is null || !activeIds.SetEquals(currentIds)))
         {
@@ -96,7 +109,7 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         if (request.CompletionPercentage is < 0 or > 100) throw new ArgumentException("Completion percentage must be between 0 and 100.");
         if (request.CompletionPercentage.HasValue && request.SectionId is null) throw new ArgumentException("A section is required when recording completion.");
         if (!HasMeaningfulContent(request)) throw new ArgumentException("At least one meaningful execution content item is required.");
-        if (request.SectionId is int sectionId && !await db.ProjectExecutionSections.AnyAsync(item => item.Id == sectionId && item.ProjectId == projectId && item.IsEnabled, ct)) return null;
+        if (request.SectionId is int sectionId && !await db.ProjectExecutionSections.AnyAsync(item => item.Id == sectionId && item.ProjectId == projectId && item.IsEnabled && item.Name != ProjectTypeCatalog.GeneralSiteSection && item.Classification != ProjectTypeCatalog.GeneralSiteSection, ct)) return null;
         var update = new ProjectExecutionUpdate { ProjectId = projectId, SectionId = request.SectionId, Title = Clean(request.Title, 250), Description = Clean(request.Description, 10000), ExternalVideoUrl = ValidateVideoUrl(request.ExternalVideoUrl), CompletionPercentage = request.CompletionPercentage, ExecutionDate = request.ExecutionDate ?? EgyptDate(), AuthorId = actorId, IsPublished = !request.AwaitingMedia, AwaitingMedia = request.AwaitingMedia };
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         db.ProjectExecutionUpdates.Add(update);
@@ -141,7 +154,7 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         if (request.Percentage is < 0 or > 100) throw new ArgumentException("Completion percentage must be between 0 and 100.");
         var project = await db.Projects.SingleOrDefaultAsync(item => item.Id == projectId, ct);
         var sections = await db.ProjectExecutionSections.Where(item => item.ProjectId == projectId).OrderBy(item => item.Id).ToListAsync(ct);
-        var section = sections.SingleOrDefault(item => item.Id == sectionId && item.IsEnabled);
+        var section = sections.SingleOrDefault(item => item.Id == sectionId && IsPhysicalSection(item));
         if (project is null || section is null) return null;
         await SynchronizeProjectAsync(projectId, actorId, ct);
         sections = await db.ProjectExecutionSections.Where(item => item.ProjectId == projectId).OrderBy(item => item.Id).ToListAsync(ct);
@@ -159,6 +172,7 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
         var project = await db.Projects.SingleOrDefaultAsync(item => item.Id == projectId, ct);
         var sections = await db.ProjectExecutionSections.Where(item => item.ProjectId == projectId).ToListAsync(ct);
         if (project is null || sections.Count == 0) return null;
+        sections = sections.Where(IsPhysicalSection).ToList();
         var values = sections.ToDictionary(item => item.Id, item => request.Sections.FirstOrDefault(weight => weight.SectionId == item.Id)?.RawWeight ?? 15m);
         if (values.Values.Any(item => item < 0) || values.Values.Sum() <= 0) throw new ArgumentException("Weights must be non-negative and have a positive total.");
         var version = (await db.ProjectExecutionWeightConfigurations.Where(item => item.ProjectId == projectId).MaxAsync(item => (int?)item.Version, ct) ?? 0) + 1;
@@ -216,7 +230,7 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
     private async Task<ExecutionSummaryDto> BuildSummaryAsync(int projectId, IReadOnlyList<ProjectExecutionSection> sections, ProjectExecutionWeightConfiguration? config, CancellationToken ct)
     {
         var latest = await db.ProjectExecutionProgressEvents.Where(item => item.ProjectId == projectId).GroupBy(item => item.SectionId).Select(group => group.OrderByDescending(item => item.RecordedAtUtc).First()).ToDictionaryAsync(item => item.SectionId, ct);
-        var active = sections.Where(item => item.IsEnabled).ToList(); var weights = config?.Sections.Where(item => active.Any(section => section.Id == item.SectionId)).ToList() ?? []; var weighted = weights.Where(item => item.RawWeight > 0).ToList();
+        var active = sections.Where(IsPhysicalSection).ToList(); var weights = config?.Sections.Where(item => active.Any(section => section.Id == item.SectionId)).ToList() ?? []; var weighted = weights.Where(item => item.RawWeight > 0).ToList();
         var total = weighted.Sum(item => item.RawWeight); var assessed = weighted.Count == 0 ? 0m : weighted.Count(item => latest.ContainsKey(item.SectionId)) * 100m / weighted.Count; var confirmed = total <= 0 ? 0m : weighted.Where(item => latest.ContainsKey(item.SectionId)).Sum(item => item.RawWeight * latest[item.SectionId].NewPercentage / total); var complete = weighted.Count > 0 && weighted.All(item => latest.ContainsKey(item.SectionId));
         var sectionDtos = active.Select(section => { var weight = weights.FirstOrDefault(item => item.SectionId == section.Id); var progress = latest.GetValueOrDefault(section.Id); return new ExecutionSectionDto(section.Id, section.StableKey, section.Name, section.Classification, section.IsEnabled, progress?.NewPercentage, progress?.NewPercentage == 0m, weight?.RawWeight ?? 0m, total == 0 ? 0m : (weight?.RawWeight ?? 0m) * 100m / total); }).ToList();
         var configDto = config is null ? null : new ExecutionWeightConfigurationDto(config.Version, config.CreatedAtUtc, config.Reason, weights.Select(item => new ExecutionWeightDto(item.SectionId, item.RawWeight)).ToList());
@@ -226,8 +240,11 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
     private async Task<(decimal? progress, decimal coverage)> CalculateAsync(int projectId, IReadOnlyList<ProjectExecutionSection> sections, ProjectExecutionWeightConfiguration config, int changedSectionId, decimal changedValue, CancellationToken ct)
     {
         var latest = await db.ProjectExecutionProgressEvents.Where(item => item.ProjectId == projectId && item.SectionId != changedSectionId).GroupBy(item => item.SectionId).Select(group => group.OrderByDescending(item => item.RecordedAtUtc).First()).ToDictionaryAsync(item => item.SectionId, ct); latest[changedSectionId] = new ProjectExecutionProgressEvent { NewPercentage = changedValue };
-        var active = sections.Where(item => item.IsEnabled).ToList(); var weights = config.Sections.Where(item => active.Any(section => section.Id == item.SectionId) && item.RawWeight > 0).ToList(); var total = weights.Sum(item => item.RawWeight); var coverage = weights.Count == 0 ? 0 : weights.Count(item => latest.ContainsKey(item.SectionId)) * 100m / weights.Count; var contribution = total == 0 ? 0 : weights.Where(item => latest.ContainsKey(item.SectionId)).Sum(item => item.RawWeight * latest[item.SectionId].NewPercentage / total); return (weights.Count > 0 && weights.All(item => latest.ContainsKey(item.SectionId)) ? contribution : null, coverage);
+        var active = sections.Where(IsPhysicalSection).ToList(); var weights = config.Sections.Where(item => active.Any(section => section.Id == item.SectionId) && item.RawWeight > 0).ToList(); var total = weights.Sum(item => item.RawWeight); var coverage = weights.Count == 0 ? 0 : weights.Count(item => latest.ContainsKey(item.SectionId)) * 100m / weights.Count; var contribution = total == 0 ? 0 : weights.Where(item => latest.ContainsKey(item.SectionId)).Sum(item => item.RawWeight * latest[item.SectionId].NewPercentage / total); return (weights.Count > 0 && weights.All(item => latest.ContainsKey(item.SectionId)) ? contribution : null, coverage);
     }
+
+    private static bool IsPhysicalSection(ProjectExecutionSection section) =>
+        section.IsEnabled && !ProjectTypeCatalog.IsGeneralSiteExpense(section.Name, section.Classification);
 
     private async Task<bool> CanAsync(int actorId, string permission, int projectId, CancellationToken ct)
     {

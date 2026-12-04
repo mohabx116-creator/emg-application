@@ -6,6 +6,7 @@ public interface IExecutionMonitoringService
 {
     Task<ExecutionSummaryDto?> GetSummaryAsync(int projectId, int actorId, CancellationToken ct);
     Task<ExecutionSummaryDto?> InitializeSectionsAsync(int projectId, int actorId, CancellationToken ct);
+    Task BackfillExistingProjectsAsync(CancellationToken ct);
     Task SynchronizeProjectAsync(int projectId, int actorUserId, CancellationToken ct);
     Task<IReadOnlyList<ExecutionUpdateDto>?> GetUpdatesAsync(int projectId, int actorId, int page, int pageSize, CancellationToken ct);
     Task<IReadOnlyList<ExecutionProgressHistoryDto>?> GetHistoryAsync(int projectId, int actorId, int? sectionId, CancellationToken ct);
