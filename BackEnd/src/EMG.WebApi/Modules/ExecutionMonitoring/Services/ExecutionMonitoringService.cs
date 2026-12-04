@@ -246,16 +246,8 @@ public sealed class ExecutionMonitoringService(EmgDbContext db) : IExecutionMoni
     private static bool IsPhysicalSection(ProjectExecutionSection section) =>
         section.IsEnabled && !ProjectTypeCatalog.IsGeneralSiteExpense(section.Name, section.Classification);
 
-    private async Task<bool> CanAsync(int actorId, string permission, int projectId, CancellationToken ct)
-    {
-        var roleLinks = await db.UserRoles.AsNoTracking().Include(item => item.Role).ThenInclude(item => item.RolePermissions).ThenInclude(item => item.Permission).Where(item => item.UserId == actorId && item.User.IsActive).ToListAsync(ct);
-        if (roleLinks.Any(item => item.Role.Name == "admin")) return true;
-        var grants = roleLinks.SelectMany(item => item.Role.RolePermissions.Where(grant => grant.Permission.Code == permission).Select(grant => new { item.Role.Name, grant.Scope })).ToList();
-        if (grants.Count == 0) return false;
-        var assigned = await db.UserProjectAssignments.AnyAsync(item => item.UserId == actorId && item.ProjectId == projectId && item.IsActive, ct);
-        if (grants.Any(item => item.Name.Contains("engineer", StringComparison.OrdinalIgnoreCase)) && !assigned) return false;
-        return grants.Any(item => item.Scope == "all" || item.Scope == "project" || item.Scope == "assigned" && assigned);
-    }
+    private Task<bool> CanAsync(int actorId, string permission, int projectId, CancellationToken ct) =>
+        db.GrantedAsync(actorId, permission, projectId, ct);
     private async Task<List<int>> AttachmentIdsAsync(int id, CancellationToken ct) => await db.Attachments.Where(item => item.EntityType == "execution-update" && item.EntityId == id).Select(item => item.Id).ToListAsync(ct);
     private static ExecutionUpdateDto ToUpdate(ProjectExecutionUpdate item, IReadOnlyList<int> attachments) => new(item.Id, item.ProjectId, item.SectionId, item.Section?.Name, item.Section?.StableKey, item.Title, item.Description, item.ExternalVideoUrl, item.CompletionPercentage, item.ExecutionDate, item.AuthorId, item.Author?.DisplayName ?? string.Empty, item.ConcurrencyVersion, item.CreatedAtUtc, item.UpdatedAtUtc, item.IsPublished, item.IsHidden, item.AwaitingMedia && attachments.Count == 0, attachments);
     private static Expression<Func<ProjectExecutionCamera, ExecutionCameraDto>> ToCamera() => item => new(item.Id, item.ProjectId, item.DisplayName, item.ViewingUrl, item.Description, item.LocationLabel, item.IsOwnerVisible, item.IsActive);

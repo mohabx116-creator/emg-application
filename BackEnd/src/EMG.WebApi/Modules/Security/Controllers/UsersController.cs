@@ -55,13 +55,36 @@ public sealed class UsersController(IUsersService usersService, EmgDbContext db)
 
     [HttpPost("{userId:int}/projects/{projectId:int}")]
     [PermissionAuthorize("users.assign-project")]
-    public async Task<IActionResult> AssignProject(int userId, int projectId, CancellationToken cancellationToken) =>
-        await usersService.AssignProjectAsync(userId, projectId, cancellationToken) ? NoContent() : NotFound();
+    public async Task<IActionResult> AssignProject(int userId, int projectId, CancellationToken cancellationToken)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return Forbid();
+        if (!await usersService.AssignProjectAsync(userId, projectId, cancellationToken)) return NotFound();
+        db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
+        {
+            UserId = actor, Action = "project.assignment.added", EntityType = "user-project",
+            EntityId = projectId, Details = $"UserId={userId}"
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
 
     [HttpDelete("{userId:int}/projects/{projectId:int}")]
     [PermissionAuthorize("users.assign-project")]
-    public async Task<IActionResult> UnassignProject(int userId, int projectId, CancellationToken cancellationToken) =>
-        await usersService.UnassignProjectAsync(userId, projectId, cancellationToken) ? NoContent() : NotFound();
+    public async Task<IActionResult> UnassignProject(int userId, int projectId, CancellationToken cancellationToken)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return Forbid();
+        if (!await usersService.UnassignProjectAsync(userId, projectId, cancellationToken))
+            return await CustodyAssignmentGuard.HasOpenPositionAsync(db, projectId, userId, cancellationToken)
+                ? Conflict(new { message = "توجد عهدة مالية مرتبطة بهذا المستخدم." })
+                : NotFound();
+        db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
+        {
+            UserId = actor, Action = "project.assignment.removed", EntityType = "user-project",
+            EntityId = projectId, Details = $"UserId={userId}"
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
 
     [HttpPut("{userId:int}/projects/{projectId:int}/custodian")]
     [PermissionAuthorize("custody.designate")]

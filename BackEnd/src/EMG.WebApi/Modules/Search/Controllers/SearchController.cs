@@ -15,8 +15,7 @@ public sealed class SearchController(ISearchService searchService) : ControllerB
 {
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<SearchResult>>> Search([FromQuery] string q, CancellationToken cancellationToken) =>
-        Ok(await searchService.SearchAsync(q ?? string.Empty, CurrentUserId(), IsAdmin(), cancellationToken));
+        Ok(await searchService.SearchAsync(q ?? string.Empty, CurrentUserId(), cancellationToken));
 
-private bool IsAdmin() => HttpContext?.User?.IsInRole("admin") == true || HttpContext?.User?.IsInRole("director") == true;
     private int? CurrentUserId() => HttpContext?.User is not null && int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 }

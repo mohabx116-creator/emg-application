@@ -108,7 +108,7 @@ public sealed class UsersService(
 
     public async Task<bool> AssignProjectAsync(int userId, int projectId, CancellationToken cancellationToken)
     {
-        if (!await db.Users.AnyAsync(user => user.Id == userId, cancellationToken) ||
+        if (!await db.Users.AnyAsync(user => user.Id == userId && user.IsActive, cancellationToken) ||
             !await db.Projects.AnyAsync(project => project.Id == projectId, cancellationToken)) return false;
         var assignment = await db.UserProjectAssignments.FindAsync([userId, projectId], cancellationToken);
         if (assignment is null) db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = userId, ProjectId = projectId });

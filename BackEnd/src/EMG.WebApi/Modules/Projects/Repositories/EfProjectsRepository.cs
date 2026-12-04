@@ -12,13 +12,9 @@ public sealed class EfProjectsRepository(EmgDbContext db) : IProjectsRepository
 {
     public async Task<IReadOnlyList<ProjectSummary>> GetProjectsAsync(int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
-        var query = db.Projects.AsNoTracking();
-        if (!isAdmin)
-        {
-            if (userId is null) return [];
-            query = query.Where(project => db.UserProjectAssignments.Any(assignment =>
-                assignment.ProjectId == project.Id && assignment.UserId == userId && assignment.IsActive));
-        }
+        var query = isAdmin
+            ? db.Projects.AsNoTracking()
+            : db.Projects.AsNoTracking().Where(project => db.AccessibleProjectIds(userId).Contains(project.Id));
 
         var projects = await query.OrderBy(project => project.Name).Select(project => new ProjectSummary(
             project.Id, project.Name, project.Code, project.ClientName ?? string.Empty, project.Location ?? string.Empty,
@@ -32,13 +28,9 @@ public sealed class EfProjectsRepository(EmgDbContext db) : IProjectsRepository
 
     public async Task<ProjectSummary?> GetProjectAsync(int id, int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
-        var query = db.Projects.AsNoTracking().Where(item => item.Id == id);
-        if (!isAdmin)
-        {
-            if (userId is null) return null;
-            query = query.Where(item => db.UserProjectAssignments.Any(assignment =>
-                assignment.ProjectId == item.Id && assignment.UserId == userId && assignment.IsActive));
-        }
+        var query = isAdmin
+            ? db.Projects.AsNoTracking().Where(item => item.Id == id)
+            : db.Projects.AsNoTracking().Where(project => db.AccessibleProjectIds(userId).Contains(project.Id)).Where(item => item.Id == id);
 
         var project = await query.Select(item => new ProjectSummary(
             item.Id, item.Name, item.Code, item.ClientName ?? string.Empty, item.Location ?? string.Empty,

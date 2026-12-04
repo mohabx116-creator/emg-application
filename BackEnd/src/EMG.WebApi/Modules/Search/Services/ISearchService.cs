@@ -4,5 +4,5 @@ namespace EMG.Api.Modules.Search.Services;
 
 public interface ISearchService
 {
-    Task<IReadOnlyList<SearchResult>> SearchAsync(string query, int? userId, bool isAdmin, CancellationToken cancellationToken);
+    Task<IReadOnlyList<SearchResult>> SearchAsync(string query, int? userId, CancellationToken cancellationToken);
 }

@@ -8,12 +8,24 @@ import UserCountCard from 'ui-component/cards/UserCountCard';
 import useAuth from 'hooks/useAuth';
 import { EmgPermission, EmgRole, EmgSecurityAuditLog, getEmgPermissions, getEmgRoleAudit, getEmgRoles, updateEmgRolePermissions } from 'api/emg';
 
-const groupLabels: Record<string, string> = { projects: 'المشروعات', users: 'المستخدمون', roles: 'الأدوار والصلاحيات', suppliers: 'الموردون', 'site-movements': 'حركة الموقع', advances: 'الدفعات تحت الحساب', 'work-items': 'بنود الأعمال', 'final-accounts': 'كشف الحساب النهائي', reports: 'التقارير', attachments: 'المرفقات', attendance: 'الحضور والانصراف', notifications: 'الإشعارات', workflow: 'سير العمل', transactions: 'المعاملات المباشرة', search: 'البحث', data: 'البيانات', excavation: 'أعمال الحفر', concrete: 'أعمال الخرسانات', steel: 'أعمال الحديد', finishing: 'أعمال التشطيبات' };
+const groupLabels: Record<string, string> = {
+  projects: 'المشروعات', 'project-imports': 'المشروعات', data: 'المشروعات', search: 'المشروعات',
+  'site-movements': 'العمليات', excavation: 'العمليات', concrete: 'العمليات', steel: 'العمليات',
+  finishing: 'العمليات', 'work-items': 'العمليات', attachments: 'العمليات', transactions: 'العمليات',
+  suppliers: 'الموردون', contractors: 'المقاولون', custody: 'الإدارة المالية والعهدة',
+  advances: 'الإدارة المالية والعهدة', 'final-accounts': 'الإدارة المالية والعهدة',
+  'execution-monitoring': 'متابعة التنفيذ', reports: 'التقارير', users: 'المستخدمون والصلاحيات',
+  roles: 'المستخدمون والصلاحيات', notifications: 'المستخدمون والصلاحيات', attendance: 'الحضور والانصراف'
+};
 const actionLabels: Record<string, string> = { view: 'عرض', create: 'إضافة', update: 'تعديل', correct: 'تصحيح', cancel: 'إلغاء', history: 'السجل', approve: 'اعتماد', reject: 'رفض', submit: 'إرسال للمراجعة', post: 'ترحيل', export: 'تصدير', manage: 'إدارة', allocate: 'توزيع', upload: 'رفع', delete: 'حذف', 'assign-project': 'إسناد مشاريع', 'reset-password': 'إعادة كلمة المرور', 'payments-create': 'تسجيل دفعة', 'supplies-create': 'تسجيل توريد', 'check-in': 'حضور', 'check-out': 'انصراف', migrate: 'ترحيل بيانات' };
 const legacyRoutineApprovalCodes = new Set(['site-movements.submit', 'site-movements.approve', 'site-movements.reject', 'site-movements.post', 'advances.submit', 'advances.approve', 'advances.reject', 'advances.post', 'excavation.submit', 'excavation.approve', 'excavation.reject', 'excavation.post', 'concrete.submit', 'concrete.approve', 'concrete.reject', 'concrete.post', 'steel.submit', 'steel.approve', 'steel.reject', 'steel.post', 'finishing.submit', 'finishing.approve', 'finishing.reject', 'finishing.post', 'custody.approve', 'custody.reject']);
 const isManagedPermission = (code: string) => !legacyRoutineApprovalCodes.has(code.replace(/\.(usd|eur)$/i, ''));
 const scopeLabels: Record<string, string> = { all: 'كل المشاريع', assigned: 'المشاريع المسندة', own: 'السجلات الخاصة بي' };
-const permissionGroup = (code: string) => code.split('.')[0];
+const permissionGroup = (code: string) => {
+  if (code === 'suppliers.post' || code.startsWith('suppliers.post.')) return groupLabels.contractors;
+  const module = code.split('.')[0];
+  return groupLabels[module] || module;
+};
 const permissionAction = (code: string) => code.split('.').at(-1) || code;
 
 export default function EmgRoles() {

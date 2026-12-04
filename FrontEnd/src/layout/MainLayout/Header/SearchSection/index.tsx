@@ -15,8 +15,8 @@ import { useTheme } from '@mui/material/styles';
 import { IconAdjustmentsHorizontal, IconSearch } from '@tabler/icons-react';
 import { searchEmg, type EmgSearchResult } from 'api/emg';
 
-const labels: Record<string, string> = { project: 'مشروع', supplier: 'مورد', 'site-movement': 'حركة موقع', 'advance-payment': 'دفعة تحت الحساب', excavation: 'حفر', concrete: 'خرسانات', steel: 'حديد', finishing: 'تشطيبات' };
-const routeFor = (item: EmgSearchResult) => item.entityType === 'project' ? `/emg/projects/${item.entityId}` : item.entityType === 'supplier' ? `/emg/suppliers/${item.entityId}` : item.entityType === 'site-movement' ? `/emg/site-movements/${item.entityId}` : item.entityType === 'advance-payment' ? `/emg/advances/${item.entityId}` : item.projectId ? `/emg/projects/${item.projectId}` : '/emg/projects';
+const labels: Record<string, string> = { project: 'مشروع', supplier: 'مورد', contractor: 'مقاول', 'site-movement': 'حركة موقع', 'advance-payment': 'دفعة تحت الحساب', excavation: 'حفر', concrete: 'خرسانات', steel: 'حديد', finishing: 'تشطيبات' };
+const routeFor = (item: EmgSearchResult) => item.entityType === 'project' ? `/emg/projects/${item.entityId}` : item.entityType === 'supplier' ? `/emg/suppliers/${item.entityId}` : item.entityType === 'contractor' ? `/emg/contractors/${item.entityId}` : item.entityType === 'site-movement' ? `/emg/site-movements/${item.entityId}` : item.entityType === 'advance-payment' ? `/emg/advances/${item.entityId}` : item.projectId ? `/emg/projects/${item.projectId}` : '/emg/projects';
 
 export default function SearchSection() {
   const theme = useTheme(); const navigate = useNavigate(); const [value, setValue] = useState(''); const [items, setItems] = useState<EmgSearchResult[]>([]); const [open, setOpen] = useState(false); const [anchor, setAnchor] = useState<HTMLElement | null>(null);

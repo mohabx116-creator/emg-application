@@ -114,6 +114,8 @@ public sealed class SecuritySeederPreservationTests
             var engineer = await db.Roles.SingleAsync(row => row.Name == "engineer");
             var view = await db.Permissions.SingleAsync(row => row.Code == "projects.view");
             db.RolePermissions.Remove(await db.RolePermissions.SingleAsync(row => row.RoleId == engineer.Id && row.PermissionId == view.Id));
+            db.RolePermissions.Remove(await db.RolePermissions.SingleAsync(row =>
+                row.RoleId == engineer.Id && row.Permission.Code == "execution-monitoring.view"));
             var disabled = new AppUser
             {
                 UserName = "disabled-user",
@@ -148,6 +150,8 @@ public sealed class SecuritySeederPreservationTests
             var engineer = await db.Roles.SingleAsync(row => row.Name == "engineer");
             var view = await db.Permissions.SingleAsync(row => row.Code == "projects.view");
             Assert.False(await db.RolePermissions.AnyAsync(row => row.RoleId == engineer.Id && row.PermissionId == view.Id));
+            Assert.False(await db.RolePermissions.AnyAsync(row =>
+                row.RoleId == engineer.Id && row.Permission.Code == "execution-monitoring.view"));
             var disabled = await db.Users.SingleAsync(row => row.UserName == "disabled-user");
             Assert.False(disabled.IsActive);
             Assert.False(await db.Users.AnyAsync(row => row.UserName == "deleted-user"));

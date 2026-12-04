@@ -1,6 +1,7 @@
 using System.Text.Json;
 using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
+using EMG.Api.Modules.Security.Authorization;
 using Microsoft.EntityFrameworkCore;
 
 namespace EMG.Api.Modules.UniversalImports;
@@ -11,7 +12,7 @@ public interface IHistoricalImportPostingService
     Task<HistoricalImportBatchReport> ApproveAsync(int batchId, int actorUserId, CancellationToken cancellationToken);
     Task<HistoricalImportBatchReport> PostAsync(int batchId, int actorUserId, CancellationToken cancellationToken);
     Task<HistoricalImportBatchReport> RejectAsync(int batchId, int actorUserId, string reason, CancellationToken cancellationToken);
-    Task<HistoricalImportBatchReport> GetAsync(int batchId, CancellationToken cancellationToken);
+    Task<HistoricalImportBatchReport> GetAsync(int batchId, int actorUserId, CancellationToken cancellationToken);
 }
 
 public interface IHistoricalImportPostingFaultInjector
@@ -31,7 +32,7 @@ public sealed class HistoricalImportPostingService(EmgDbContext db, IHistoricalI
         ArgumentNullException.ThrowIfNull(request);
         if (request.Preview is null) throw new InvalidOperationException("A preview is required before staging.");
         if (string.IsNullOrWhiteSpace(request.SourceApprovalReference)) throw new InvalidOperationException("An owner approval reference is required.");
-        if (!await db.Projects.AnyAsync(item => item.Id == request.ProjectId, cancellationToken)) throw new KeyNotFoundException("Project was not found.");
+        if (!await db.CanViewProjectAsync(actorUserId, request.ProjectId, cancellationToken)) throw new KeyNotFoundException("Project was not found.");
 
         var existing = await db.HistoricalImportBatches.Include(item => item.Records)
             .SingleOrDefaultAsync(item => item.ProjectId == request.ProjectId && item.SourceSha256 == request.Preview.SourceSha256, cancellationToken);
@@ -92,7 +93,7 @@ public sealed class HistoricalImportPostingService(EmgDbContext db, IHistoricalI
 
     public async Task<HistoricalImportBatchReport> ApproveAsync(int batchId, int actorUserId, CancellationToken cancellationToken)
     {
-        var batch = await Load(batchId, cancellationToken);
+        var batch = await Load(batchId, actorUserId, cancellationToken);
         if (string.IsNullOrWhiteSpace(batch.SourceApprovalReference)) throw new InvalidOperationException("Owner approval reference is required.");
         if (batch.Status is HistoricalImportStatuses.Posted or HistoricalImportStatuses.Rejected) throw new InvalidOperationException($"Batch is already {batch.Status}.");
         if (batch.CreatedByUserId == actorUserId) throw new InvalidOperationException("The batch creator cannot approve the same historical batch.");
@@ -110,7 +111,7 @@ public sealed class HistoricalImportPostingService(EmgDbContext db, IHistoricalI
 
     public async Task<HistoricalImportBatchReport> PostAsync(int batchId, int actorUserId, CancellationToken cancellationToken)
     {
-        var batch = await Load(batchId, cancellationToken);
+        var batch = await Load(batchId, actorUserId, cancellationToken);
         if (batch.Status == HistoricalImportStatuses.Posted) return ToReport(batch);
         if (batch.Status != HistoricalImportStatuses.ApprovedForPosting) throw new InvalidOperationException("Batch must be approved before posting.");
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -167,7 +168,7 @@ public sealed class HistoricalImportPostingService(EmgDbContext db, IHistoricalI
     public async Task<HistoricalImportBatchReport> RejectAsync(int batchId, int actorUserId, string reason, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A rejection reason is required.");
-        var batch = await Load(batchId, cancellationToken);
+        var batch = await Load(batchId, actorUserId, cancellationToken);
         if (batch.Status == HistoricalImportStatuses.Posted) throw new InvalidOperationException("A posted batch cannot be rejected.");
         batch.Status = HistoricalImportStatuses.Rejected;
         batch.RejectionReason = reason.Trim();
@@ -179,11 +180,15 @@ public sealed class HistoricalImportPostingService(EmgDbContext db, IHistoricalI
         return ToReport(batch);
     }
 
-    public async Task<HistoricalImportBatchReport> GetAsync(int batchId, CancellationToken cancellationToken) => ToReport(await Load(batchId, cancellationToken));
+    public async Task<HistoricalImportBatchReport> GetAsync(int batchId, int actorUserId, CancellationToken cancellationToken) => ToReport(await Load(batchId, actorUserId, cancellationToken));
 
-    private async Task<HistoricalImportBatch> Load(int id, CancellationToken cancellationToken) =>
-        await db.HistoricalImportBatches.Include(item => item.Records).Include(item => item.AuditEvents).SingleOrDefaultAsync(item => item.Id == id, cancellationToken)
+    private async Task<HistoricalImportBatch> Load(int id, int actorUserId, CancellationToken cancellationToken)
+    {
+        var batch = await db.HistoricalImportBatches.Include(item => item.Records).Include(item => item.AuditEvents).SingleOrDefaultAsync(item => item.Id == id, cancellationToken)
         ?? throw new KeyNotFoundException("Historical import batch was not found.");
+        if (!await db.CanViewProjectAsync(actorUserId, batch.ProjectId, cancellationToken)) throw new KeyNotFoundException("Historical import batch was not found.");
+        return batch;
+    }
 
     private static string StreamFor(HistoricalImportRecord record) => record.MappingFamily == "F06_ADVANCE_PARALLEL" ? record.BusinessEventType == nameof(UniversalRecordType.Allocation) ? "allocation" : "payment_or_funding" : record.MappingFamily;
 

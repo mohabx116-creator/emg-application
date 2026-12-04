@@ -54,8 +54,11 @@ public sealed class ContractorsController(IContractorStatementService service, E
 
     [HttpPost("statements/draft")]
     [PermissionAuthorize("reports.view")]
+    [PermissionAuthorize("suppliers.post")]
     public async Task<ActionResult<ContractorStatementSummary>> Draft(CreateStatementRequest request, CancellationToken cancellationToken)
     {
+        var amount = request.Lines?.Sum(line => line.Quantity * line.UnitRate) ?? 0m;
+        if (!await CanPostStatementAsync(request.ProjectId, request.Currency, amount, cancellationToken)) return Forbid();
         try { return (await service.CreateDraftAsync(request, CurrentUserId(), GlobalAccess(), cancellationToken)) is { } result ? Ok(result) : BadRequest(new { message = "بيانات المسودة أو ربط الأعمال المعتمد غير صحيح." }); }
         catch (InvalidOperationException exception) { return Conflict(new { message = exception.Message }); }
     }

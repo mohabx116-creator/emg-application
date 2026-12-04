@@ -84,6 +84,20 @@ public sealed class AuthSecurityRegressionTests
         Assert.IsType<ForbidResult>(await SetGrant("assigned", 101m));
         Assert.IsType<ForbidResult>(await SetGrant("all", 50m));
         Assert.IsType<BadRequestObjectResult>(await SetGrant("assigned", -1m));
+        Assert.IsType<BadRequestObjectResult>(await SetGrant("unknown-scope", null));
+    }
+
+    [Fact]
+    public async Task InactiveUsersCannotReceiveProjectAssignments()
+    {
+        await using var db = CreateSqliteDb();
+        var inactive = new AppUser { UserName = "inactive", Email = "inactive@example.test", IsActive = false };
+        var project = new EMG.Domain.Entities.Project { Name = "Inactive QA", Code = "INACTIVE-QA" };
+        db.AddRange(inactive, project);
+        await db.SaveChangesAsync();
+        var users = new UsersService(db, new PasswordHasher<AppUser>(), new RecordingSessions());
+        Assert.False(await users.AssignProjectAsync(inactive.Id, project.Id, default));
+        Assert.Empty(await db.UserProjectAssignments.ToListAsync());
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using EMG.Api.Modules.UniversalImports;
 using EMG.Domain.Entities;
+using EMG.Domain.Security;
 using EMG.Infrastructure.Db;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -173,6 +174,16 @@ public sealed class HistoricalImportPostingTests
             var db = new EmgDbContext(options);
             await db.Database.EnsureCreatedAsync();
             db.Projects.Add(new Project { Id = 1, Name = "Synthetic", Code = "SYN-POST" });
+            var adminRole = new Role { Id = 1, Name = "admin", DisplayName = "Admin" };
+            db.Roles.Add(adminRole);
+            db.Users.AddRange(
+                new AppUser { Id = 10, UserName = "stage", Email = "stage@example.test", DisplayName = "Stage", IsActive = true },
+                new AppUser { Id = 11, UserName = "approve", Email = "approve@example.test", DisplayName = "Approve", IsActive = true },
+                new AppUser { Id = 12, UserName = "post", Email = "post@example.test", DisplayName = "Post", IsActive = true });
+            db.UserRoles.AddRange(
+                new UserRole { UserId = 10, RoleId = 1 },
+                new UserRole { UserId = 11, RoleId = 1 },
+                new UserRole { UserId = 12, RoleId = 1 });
             await db.SaveChangesAsync();
             return new Fixture(connection, db);
         }

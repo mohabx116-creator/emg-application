@@ -40,13 +40,18 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
         if (role.Name.Equals("admin", StringComparison.OrdinalIgnoreCase) && !User.IsInRole("admin"))
             return Forbid();
 
+        var existing = role.RolePermissions.ToDictionary(grant => grant.PermissionId);
         var requestedGrants = (request.Grants ?? request.PermissionIds
-                .Select(permissionId => new RolePermissionGrantRequest(permissionId)))
+                .Select(permissionId => existing.TryGetValue(permissionId, out var current)
+                    ? new RolePermissionGrantRequest(permissionId, current.Scope, current.AmountLimit)
+                    : new RolePermissionGrantRequest(permissionId)))
             .Select(grant => new RolePermissionGrantRequest(
                 grant.PermissionId,
                 NormalizeScope(grant.Scope),
                 grant.AmountLimit))
             .ToArray();
+        if (requestedGrants.Any(grant => grant.Scope is null))
+            return BadRequest(new { code = "INVALID_PERMISSION_SCOPE", message = "نطاق الصلاحية غير صالح." });
         if (requestedGrants.Any(grant => grant.AmountLimit < 0))
             return BadRequest(new { message = "حد الصلاحية يجب أن يكون صفراً أو أكبر." });
         if (requestedGrants.GroupBy(grant => grant.PermissionId).Any(group => group.Count() > 1))
@@ -79,7 +84,6 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
                 (grant.AmountLimit == null || requested.AmountLimit <= grant.AmountLimit)))) return Forbid();
         }
 
-        var existing = role.RolePermissions.ToDictionary(grant => grant.PermissionId);
         var desired = requestedGrants.ToDictionary(grant => grant.PermissionId);
         var revoked = existing.Keys.Except(desired.Keys).ToArray();
         var added = desired.Keys.Except(existing.Keys).ToArray();
@@ -140,11 +144,12 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
             .Select(item => new { item.Id, item.Action, item.EntityType, item.EntityId, item.Details, item.CreatedAtUtc, UserName = item.User == null ? "" : item.User.DisplayName })
             .ToListAsync(cancellationToken));
 
-    private static string NormalizeScope(string? scope) => scope?.Trim().ToLowerInvariant() switch
+    private static string? NormalizeScope(string? scope) => scope?.Trim().ToLowerInvariant() switch
     {
-        "assigned" or "assigned-projects" => "assigned",
+        "project" or "assigned" or "assigned-projects" => "assigned",
         "own" or "own-records" => "own",
-        _ => "all"
+        "all" => "all",
+        _ => null
     };
 
     private static int ScopeRank(string? scope) => NormalizeScope(scope) switch

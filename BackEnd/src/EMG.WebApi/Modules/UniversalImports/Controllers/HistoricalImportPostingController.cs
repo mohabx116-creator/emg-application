@@ -25,7 +25,8 @@ public sealed class HistoricalImportPostingController(IHistoricalImportPostingSe
     [PermissionAuthorize("data.migrate")]
     public async Task<ActionResult<HistoricalImportBatchReport>> Get(int batchId, CancellationToken cancellationToken)
     {
-        try { return Ok(await postingService.GetAsync(batchId, cancellationToken)); }
+        if (!TryActor(out var actor)) return Forbid();
+        try { return Ok(await postingService.GetAsync(batchId, actor, cancellationToken)); }
         catch (KeyNotFoundException exception) { return NotFound(new { message = exception.Message }); }
     }
 
