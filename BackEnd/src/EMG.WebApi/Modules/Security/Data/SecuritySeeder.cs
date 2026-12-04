@@ -255,7 +255,7 @@ public static class SecuritySeeder
         var permissions = await db.Permissions.Where(permission => requiredCodes.Contains(permission.Code)).ToDictionaryAsync(permission => permission.Code);
         foreach (var (roleName, codes) in defaults)
         {
-            if (!newlyCreatedRoles.Contains(roleName) || !seedRoles.TryGetValue(roleName, out var role)) continue;
+            if (!seedRoles.TryGetValue(roleName, out var role)) continue;
             var existingGrants = await db.RolePermissions
                 .Include(link => link.Permission)
                 .Where(link => link.RoleId == role.Id)
