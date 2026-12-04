@@ -247,6 +247,10 @@ public static class SecuritySeeder
         };
 
         var requiredCodes = defaults.Values.SelectMany(codes => codes).Distinct().ToArray();
+        var additiveExecutionCodes = defaults.Values.SelectMany(codes => codes)
+            .Where(code => code.StartsWith("execution-monitoring.", StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToHashSet(StringComparer.Ordinal);
         var seedRoles = await db.Roles.Where(role => defaults.Keys.Contains(role.Name)).ToDictionaryAsync(role => role.Name);
         var permissions = await db.Permissions.Where(permission => requiredCodes.Contains(permission.Code)).ToDictionaryAsync(permission => permission.Code);
         foreach (var (roleName, codes) in defaults)
@@ -256,9 +260,13 @@ public static class SecuritySeeder
                 .Include(link => link.Permission)
                 .Where(link => link.RoleId == role.Id)
                 .ToListAsync();
+            var hasExistingExecutionGrants = existingGrants.Any(grant =>
+                grant.Permission.Code.StartsWith("execution-monitoring.", StringComparison.Ordinal));
 
             foreach (var code in codes)
             {
+                if (!newlyCreatedRoles.Contains(roleName) &&
+                    (!additiveExecutionCodes.Contains(code) || hasExistingExecutionGrants)) continue;
                 if (!permissions.TryGetValue(code, out var permission) || existingGrants.Any(grant => grant.PermissionId == permission.Id)) continue;
                 // Initialize new grants with the existing role's approval scope and cap.
                 var priorCode = code switch
