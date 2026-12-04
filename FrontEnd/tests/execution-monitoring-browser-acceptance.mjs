@@ -284,7 +284,7 @@ try {
   assert.ok(steelSec && excSec, 'Structural sections must include Steel and Excavation');
 
   // Record Steel=80% via UI Progress dialog
-  await page.locator('div.MuiCard-root', { hasText: steelSec.name }).getByRole('button', { name: 'تحديث النسبة' }).click();
+  await page.locator('div.MuiCard-root.MuiPaper-outlined', { hasText: steelSec.name }).first().getByRole('button', { name: 'تحديث النسبة' }).click();
   const progDialog = page.getByRole('dialog');
   await progDialog.waitFor({ state: 'visible' });
   await progDialog.getByLabel(/نسبة الإنجاز الجديدة/).fill('80');
@@ -292,7 +292,7 @@ try {
   await progDialog.waitFor({ state: 'hidden', timeout: 15000 });
 
   // Record Excavation=100% via UI Progress dialog
-  await page.locator('div.MuiCard-root', { hasText: excSec.name }).getByRole('button', { name: 'تحديث النسبة' }).click();
+  await page.locator('div.MuiCard-root.MuiPaper-outlined', { hasText: excSec.name }).first().getByRole('button', { name: 'تحديث النسبة' }).click();
   await progDialog.waitFor({ state: 'visible' });
   await progDialog.getByLabel(/نسبة الإنجاز الجديدة/).fill('100');
   await progDialog.getByRole('button', { name: 'حفظ النسبة' }).click();
@@ -309,7 +309,7 @@ try {
 
   // 4. Audited downward correction (Concrete 60% -> 50% with required reason) -> 67%
   const concreteSec = strSummary72.sections.find((s) => s.name.includes('الخرسانة'));
-  await page.locator('div.MuiCard-root', { hasText: concreteSec.name }).getByRole('button', { name: 'تحديث النسبة' }).click();
+  await page.locator('div.MuiCard-root.MuiPaper-outlined', { hasText: concreteSec.name }).first().getByRole('button', { name: 'تحديث النسبة' }).click();
   await progDialog.waitFor({ state: 'visible' });
   await progDialog.getByLabel(/نسبة الإنجاز الجديدة/).fill('50');
   await progDialog.getByLabel(/سبب التصحيح المدقق/).fill('إعادة قياس ميداني للخرسانة');
