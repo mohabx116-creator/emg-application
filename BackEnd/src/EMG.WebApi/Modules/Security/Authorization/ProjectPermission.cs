@@ -10,7 +10,7 @@ internal static class ProjectPermission
         db.Projects.Where(project => db.UserRoles.Any(role => role.UserId == actor && role.User.IsActive &&
             (role.Role.Name == "admin" || role.Role.RolePermissions.Any(grant => grant.Permission.Code == permission &&
                 ((grant.Scope == "all" && role.Role.Name != "engineer" && role.Role.Name != "project_manager") ||
-                 ((grant.Scope == "assigned" || grant.Scope == "project" || grant.Scope == "own") &&
+                 ((grant.Scope == "assigned" || grant.Scope == "project" || grant.Scope == "own" || grant.Scope == "all") &&
                   db.UserProjectAssignments.Any(a => a.IsActive && a.UserId == actor && a.ProjectId == project.Id)))))))
             .Select(project => project.Id);
 
