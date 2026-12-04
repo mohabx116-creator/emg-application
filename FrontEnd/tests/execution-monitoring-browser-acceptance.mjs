@@ -384,8 +384,10 @@ try {
   engPage.on('pageerror', (e) => pageErrors.push(e.message));
   await engCtx.addCookies(Object.entries(engineer.cookies).map(([name, value]) => ({ name, value, url: origin })));
   await engPage.goto(`${origin}/emg/dashboard`, { waitUntil: 'networkidle' });
-  await engPage.getByText('متابعة التنفيذ').first().waitFor({ state: 'visible', timeout: 15000 });
-  await engPage.getByText('متابعة التنفيذ').first().click();
+  const execQuickAction = engPage.locator('a[href*="/execution"]', { hasText: 'متابعة التنفيذ' }).first();
+  await execQuickAction.waitFor({ state: 'visible', timeout: 15000 });
+  await execQuickAction.click();
+  await engPage.waitForURL(/\/emg\/projects\/\d+\/execution/, { timeout: 15000 });
   await engPage.getByText('مؤشر الإنجاز الموزون للمشروع').first().waitFor({ state: 'visible', timeout: 15000 });
   // Engineer must NOT be able to manage cameras
   assert.equal(await engineer.rawStatus(`projects/${structural.id}/execution/cameras`, 'POST', {
