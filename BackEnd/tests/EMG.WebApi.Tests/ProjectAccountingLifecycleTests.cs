@@ -32,12 +32,14 @@ public sealed class ProjectAccountingLifecycleTests
         await connection.OpenAsync();
         await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options);
         await db.Database.EnsureCreatedAsync();
-        var user = new AppUser { UserName = "accounting-test", Email = "accounting@example.test", DisplayName = "Test account" };
+        var user = new AppUser { UserName = "accounting-test", Email = "accounting@example.test", DisplayName = "Test account", IsActive = true };
+        var admin = new Role { Name = "admin" };
         var project = new Project { Name = "Synthetic contract", Code = "QA", OfficeSharePercentage = 10 };
         var supplier = new Supplier { Name = "Synthetic supplier" };
         var contractor = new Contractor { Name = "Synthetic contractor" };
-        db.AddRange(user, project, supplier, contractor);
+        db.AddRange(user, admin, project, supplier, contractor);
         await db.SaveChangesAsync();
+        db.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = admin.Id });
         db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = user.Id, ProjectId = project.Id, IsActive = true });
         if (historical)
         {

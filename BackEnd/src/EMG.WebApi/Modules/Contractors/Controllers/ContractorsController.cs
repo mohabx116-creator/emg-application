@@ -53,7 +53,6 @@ public sealed class ContractorsController(IContractorStatementService service, E
     public async Task<ActionResult<IReadOnlyList<ContractorPaymentSummary>>> Payments([FromQuery] int? projectId, [FromQuery] int? contractorId, CancellationToken cancellationToken) => Ok(await service.GetPaymentsAsync(projectId, contractorId, CurrentUserId(), GlobalAccess(), cancellationToken));
 
     [HttpPost("statements/draft")]
-    [PermissionAuthorize("reports.view")]
     [PermissionAuthorize("suppliers.post")]
     public async Task<ActionResult<ContractorStatementSummary>> Draft(CreateStatementRequest request, CancellationToken cancellationToken)
     {
