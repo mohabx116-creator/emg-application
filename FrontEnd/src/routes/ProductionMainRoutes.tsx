@@ -17,6 +17,7 @@ const Excavation = Loadable(lazy(() => import('Modules/EMG/Excavation')));
 const Concrete = Loadable(lazy(() => import('Modules/EMG/Concrete')));
 const Steel = Loadable(lazy(() => import('Modules/EMG/Steel')));
 const Finishing = Loadable(lazy(() => import('Modules/EMG/Finishing')));
+const ExecutionMonitoring = Loadable(lazy(() => import('Modules/EMG/ExecutionMonitoring')));
 const Suppliers = Loadable(lazy(() => import('Modules/EMG/Suppliers')));
 const SupplierDetails = Loadable(lazy(() => import('Modules/EMG/SupplierDetails')));
 const ContractorStatements = Loadable(lazy(() => import('Modules/EMG/contractorstatements')));
@@ -60,6 +61,8 @@ const ProductionMainRoutes = {
     { path: '/emg/projects/:projectId/concrete', element: guard(['projects.view'], <Concrete />) },
     { path: '/emg/projects/:projectId/steel', element: guard(['projects.view'], <Steel />) },
     { path: '/emg/projects/:projectId/finishing', element: guard(['projects.view'], <Finishing />) },
+    { path: '/emg/projects/:projectId/execution', element: guard(['execution-monitoring.view'], <ExecutionMonitoring />) },
+    { path: '/emg/execution-monitoring', element: guard(['execution-monitoring.view'], <ActiveProjectRedirect section="execution" />) },
     { path: '/emg/suppliers', element: guard(['suppliers.manage', 'suppliers.view'], <Suppliers />) },
     { path: '/emg/suppliers/:supplierId', element: guard(['suppliers.manage', 'suppliers.view'], <SupplierDetails />) },
     { path: '/emg/contractor-statements', element: guard(['suppliers.view'], <ContractorStatements />) },
