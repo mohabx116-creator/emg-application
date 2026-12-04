@@ -223,7 +223,14 @@ try {
   const adminCtx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
   const page = await adminCtx.newPage();
   const pageErrors = [];
+  const apiErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
+  page.on('response', async (res) => {
+    if (res.url().includes('/api/') && res.status() >= 400) {
+      const body = await res.text().catch(() => '');
+      apiErrors.push(`${res.request().method()} ${res.url()} -> ${res.status()} ${body.slice(0, 300)}`);
+    }
+  });
   await adminCtx.addCookies(Object.entries(admin.cookies).map(([name, value]) => ({ name, value, url: origin })));
 
   // 1. Open Structural Execution Monitoring page & verify incomplete coverage (never substituting missing measurements with zero)
@@ -247,8 +254,15 @@ try {
   await dialog.getByLabel(/وصف الأعمال المنفّذة/).fill('تم صب جميع أعمدة الدور الأرضي بنجاح في الموقع');
   await dialog.getByLabel(/نسبة إنجاز القسم/).fill('60');
   await dialog.locator('input[type="file"][multiple]').setInputFiles(pngFile);
+  await dialog.locator('img').first().waitFor({ state: 'visible', timeout: 10000 });
+  await dialog.getByText('جاري تجهيز المرفق...').waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {});
   await dialog.getByRole('button', { name: 'نشر التحديث الآن' }).click();
-  await dialog.waitFor({ state: 'hidden', timeout: 15000 });
+  try {
+    await dialog.waitFor({ state: 'hidden', timeout: 15000 });
+  } catch (err) {
+    const dialogText = await dialog.innerText().catch(() => '');
+    throw new Error(`Update dialog did not close. dialogText=${JSON.stringify(dialogText)} apiErrors=${JSON.stringify(apiErrors)}`, { cause: err });
+  }
 
   await page.getByText('صب أعمدة الدور الأرضي').first().waitFor({ state: 'visible', timeout: 10000 });
   const updatesAfterCreate = await admin.req(`projects/${structural.id}/execution/updates`);

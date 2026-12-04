@@ -240,7 +240,7 @@ export default function ExecutionUpdateDialog({
         externalVideoUrl: trimmedVideo || null,
         completionPercentage: canRecordProgress && hasPct ? parsedPct : null,
         executionDate: executionDate || null,
-        awaitingMedia: hasPhotos
+        awaitingMedia: hasPhotos && !trimmedTitle && !trimmedDesc && !trimmedVideo && !hasPct
       });
       setCreatedUpdate(created);
 
