@@ -136,10 +136,14 @@ try {
       ASPNETCORE_ENVIRONMENT: 'Development',
       ASPNETCORE_URLS: 'http://127.0.0.1:0',
       ConnectionStrings__EmgDb: PG_CONN,
-      EmgAuth__BootstrapAdminEmail: ADMIN_EMAIL,
-      EmgAuth__BootstrapAdminPassword: ADMIN_PASSWORD,
-      EmgAuth__BootstrapAdminDisplayName: 'Execution CI Admin',
-      EmgStorage__AttachmentsRoot: storageRoot
+      Security__BootstrapAdmin__Enabled: 'true',
+      Security__BootstrapAdmin__Email: ADMIN_EMAIL,
+      Security__BootstrapAdmin__DisplayName: 'Execution CI Admin',
+      Security__BootstrapAdmin__UserName: 'execciadmin',
+      Security__BootstrapAdmin__Password: ADMIN_PASSWORD,
+      EmgStorage__AttachmentsRoot: storageRoot,
+      Logging__LogLevel__Default: 'Warning',
+      'Logging__LogLevel__Microsoft.Hosting.Lifetime': 'Information'
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -200,9 +204,10 @@ try {
     email: engEmail,
     displayName: 'مهندس متابعة التنفيذ',
     password: engPassword,
-    roles: ['engineer'],
-    projectIds: [structural.id, finishing.id]
+    roles: ['engineer']
   });
+  await admin.req(`users/${engUser.id}/projects/${structural.id}`, 'POST');
+  await admin.req(`users/${engUser.id}/projects/${finishing.id}`, 'POST');
 
   const engineer = makeApiClient(origin);
   await engineer.req('account/csrf');
