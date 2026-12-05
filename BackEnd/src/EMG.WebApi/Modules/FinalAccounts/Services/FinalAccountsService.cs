@@ -47,10 +47,16 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var standaloneSupplierSupplies = await db.SupplierSupplies
             .Where(item => item.ProjectId == projectId && item.InvoiceId == null && (item.Status == "معتمد" || item.Status == "مرحّل"))
             .SumAsync(item => item.TotalAmount, cancellationToken);
-        var supplierPaid = supplierPayments.Values.Sum();
+        var supplierPaid = await db.SupplierPayments
+            .Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل") &&
+                (item.SupplyId == null || item.Supply == null || item.Supply.Status != "ملغى"))
+            .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
+        var supplierCreditApplied = await db.FinancialResolutions
+            .Where(item => item.ProjectId == projectId && item.ResolutionType == "credit-consumption" && item.Status == "فعّال")
+            .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
         var historicalSupplierWorks = await db.HistoricalWorkLines.Where(w => w.Batch.ProjectId == projectId && w.SupplierId != null && w.Currency == "EGP").SumAsync(w => w.Amount,cancellationToken);
         var historicalSupplierPaid = await db.HistoricalSettlements.Where(s => s.Batch.ProjectId == projectId && s.SupplierId != null && s.Currency == "EGP").SumAsync(s => s.Amount,cancellationToken);
-        var supplierOutstanding = supplierSupplies + historicalSupplierWorks - supplierPaid - historicalSupplierPaid;
+        var supplierOutstanding = supplierSupplies + historicalSupplierWorks - supplierPaid - supplierCreditApplied - historicalSupplierPaid;
         var outgoingByCategory = new Dictionary<string, decimal>(StringComparer.Ordinal);
         var history = db.HistoricalWorkLines.AsNoTracking().Where(w => w.Batch.ProjectId == projectId);
         var unlinked = await history.Where(w => w.OperationalId == null)

@@ -73,18 +73,18 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         var reason = string.IsNullOrWhiteSpace(request.Reason) ? "تصحيح متوافق مع السجل السابق" : request.Reason.Trim();
         var type = Normalize(entityType);
         if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
-        if (!string.IsNullOrWhiteSpace(request.PreviewStateVersion))
-        {
-            var preview = await PreviewAsync(type, entityId, request.Values, userId, globalAccess, hasCorrectionPermission, cancellationToken, permissionCode);
-            if (preview is null || !string.Equals(preview.StateVersion, request.PreviewStateVersion, StringComparison.OrdinalIgnoreCase))
-                throw new TransactionValidationException(["المعاينة المالية قديمة؛ أعد تحميل المعاينة قبل التنفيذ."]);
-        }
         await using var transaction = await db.Database.BeginTransactionAsync(type is "site-movement" or "contractor-payment" ? IsolationLevel.ReadCommitted : IsolationLevel.Serializable, cancellationToken);
         await LockSourceProjectAsync(type, entityId, cancellationToken);
         if (type == "site-settlement") await LockSettlementAsync(entityId, cancellationToken);
         if (type == "contractor-payment") await LockContractorPaymentAsync(entityId, cancellationToken);
         var record = await FindAsync(type, entityId, cancellationToken);
         if (record is null || !await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken) || IsCancelled(record)) return null;
+        if (!string.IsNullOrWhiteSpace(request.PreviewStateVersion))
+        {
+            var preview = await PreviewAsync(type, entityId, request.Values, userId, globalAccess, hasCorrectionPermission, cancellationToken, permissionCode);
+            if (preview is null || !string.Equals(preview.StateVersion, request.PreviewStateVersion, StringComparison.OrdinalIgnoreCase))
+                throw new TransactionValidationException(["المعاينة المالية قديمة؛ أعد تحميل المعاينة قبل التنفيذ."]);
+        }
         if (type == "contractor-payment" && record is ContractorPayment contractorPayment && contractorPayment.ContractorStatementId is int statementId)
             await LockContractorStatementAsync(statementId, cancellationToken);
         if (!ValidateValues(type, request.Values, out var validation)) throw new TransactionValidationException(validation!);
@@ -118,6 +118,13 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
                 throw new TransactionValidationException(["رصيد العهدة لا يغطي زيادة الدفعة."]);
         }
         Recalculate(record, type);
+        // A direct total correction is authoritative when the caller did not
+        // also change the quantity/price basis. Recalculate must not silently
+        // erase an explicitly proposed financial amount.
+        if (type == "supplier-supply" && request.Values.TryGetValue("TotalAmount", out var proposedTotal) &&
+            proposedTotal.ValueKind == JsonValueKind.Number && proposedTotal.TryGetDecimal(out var directTotal) &&
+            !request.Values.ContainsKey("Quantity") && !request.Values.ContainsKey("UnitPrice"))
+            record.GetType().GetProperty("TotalAmount")?.SetValue(record, decimal.Round(directTotal, 2, MidpointRounding.AwayFromZero));
         await SynchronizeSettlementAllocationAsync(type, record, entityId, cancellationToken);
         if (type == "site-settlement") await SynchronizeSettlementMovementFlagsAsync(entityId, cancellationToken);
         if (!await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken, originalAmount))

@@ -974,8 +974,8 @@ export async function updateEmgSiteMovement(id: number, payload: Record<string, 
 export async function deleteEmgSiteMovement(id: number): Promise<void> {
   await axios.delete(`/api/site-movements/${id}`);
 }
-export async function correctEmgTransaction(entityType: string, entityId: number, values: Record<string, unknown>, reason: string): Promise<void> {
-  await axios.put(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}`, { values, reason });
+export async function correctEmgTransaction(entityType: string, entityId: number, values: Record<string, unknown>, reason: string, previewStateVersion?: string): Promise<void> {
+  await axios.put(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}`, { values, reason, previewStateVersion });
 }
 export type EmgTransactionImpactPreview = {
   entityType: string; entityId: number; originalAmount: number; proposedAmount: number; existingPayments: number;

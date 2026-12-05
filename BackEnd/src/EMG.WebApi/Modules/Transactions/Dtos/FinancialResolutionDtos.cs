@@ -23,4 +23,4 @@ public sealed record FinancialResolutionResult(
 
 public sealed record FinancialCreditConsumptionRequest(decimal Amount, string Reason, string TargetEntityType, int TargetEntityId);
 public sealed record SupplierCancellationResolutionRequest(string Reason, IReadOnlyList<FinancialResolutionRequest> Resolutions, string? PreviewStateVersion = null);
-public sealed record SupplierCancellationResolutionResult(int SupplyId, decimal PaidResolved, decimal RefundToCustody, decimal SupplierCredit, string Status);
+public sealed record SupplierCancellationResolutionResult(int SupplyId, decimal PaidResolved, decimal RefundToCustody, decimal SupplierCredit, string Status, int? CreditResolutionId = null);

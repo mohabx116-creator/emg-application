@@ -2,6 +2,7 @@ using System.Data;
 using System.Text.Json;
 using EMG.Api.Modules.Advances.Services;
 using EMG.Api.Modules.Security.Services;
+using EMG.Api.Modules.Security.Authorization;
 using EMG.Api.Modules.Transactions.Dtos;
 using EMG.Domain.Entities;
 using EMG.Domain.Security;
@@ -24,7 +25,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var source = await LoadSourceAsync(type, entityId, ct);
         if (source is null || source.Value.ProjectId is null || source.Value.Status is "ملغى" or "مسودة") return null;
-        if (!globalAccess && !await db.UserProjectAssignments.AnyAsync(a => a.UserId == userId && a.ProjectId == source.Value.ProjectId && a.IsActive, ct)) return null;
+        if (!globalAccess && !await db.GrantedAsync(userId, "transactions.cancel", source.Value.ProjectId, ct, request.Amount)) return null;
         if (!string.Equals(source.Value.Currency, request.Currency.Trim(), StringComparison.OrdinalIgnoreCase))
             throw new TransactionValidationException(["عملة التسوية لا تطابق عملة الدفع الأصلي."]);
 
@@ -123,7 +124,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var credit = await db.FinancialResolutions.SingleOrDefaultAsync(r => r.Id == resolutionId && r.ResolutionType == "credit" && r.Status == "فعّال", ct);
         if (credit is null) return null;
-        if (!globalAccess && !await db.UserProjectAssignments.AnyAsync(a => a.UserId == userId && a.ProjectId == credit.ProjectId && a.IsActive, ct)) return null;
+        if (!globalAccess && !await db.GrantedAsync(userId, "transactions.correct", credit.ProjectId, ct, amount)) return null;
         await CustodyAssignmentGuard.LockProjectAsync(db, credit.ProjectId, ct);
         if (amount > credit.RemainingAmount) throw new TransactionValidationException(["قيمة الاستهلاك تتجاوز الرصيد المتاح."]);
         if (Normalize(targetEntityType) != "supplier-supply") throw new TransactionValidationException(["تطبيق رصيد المورد يتطلب توريدة مستهدفة."]);
@@ -155,7 +156,8 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var supply = await db.SupplierSupplies.Include(item => item.Payments).SingleOrDefaultAsync(item => item.Id == supplyId, ct);
         if (supply is null || supply.Status == "ملغى") return null;
-        if (!globalAccess && !await db.UserProjectAssignments.AnyAsync(a => a.UserId == userId && a.ProjectId == supply.ProjectId && a.IsActive, ct)) return null;
+        if (supply.InvoiceId is not null) throw new TransactionValidationException(["التوريد المرتبط بفاتورة يجب إلغاؤه من مسار الفاتورة."]);
+        if (!globalAccess && !await db.GrantedAsync(userId, "transactions.cancel", supply.ProjectId, ct, supply.TotalAmount)) return null;
         await CustodyAssignmentGuard.LockProjectAsync(db, supply.ProjectId, ct);
         if (!string.IsNullOrWhiteSpace(request.PreviewStateVersion))
         {
@@ -171,6 +173,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         if (requested != unresolved) throw new TransactionValidationException([$"يجب حل كامل المبلغ غير المحسوم: {unresolved:0.00}."]);
         var refundTotal = 0m;
         var creditTotal = 0m;
+        FinancialResolution? creditResolution = null;
         var paymentIndex = 0;
         var paymentRemaining = payments.Count == 0 ? 0m : payments[0].Amount - resolvedByPayment.GetValueOrDefault(payments[0].Id);
         foreach (var item in request.Resolutions)
@@ -184,14 +187,16 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
                 var applied = Math.Min(left, paymentRemaining);
                 if (item.ResolutionType == "refund" && item.ReceivingCustodianId is int custodian && !await CustodyTransferReader.EligibleAsync(db, supply.ProjectId, custodian, ct))
                     throw new TransactionValidationException(["مستلم refund ليس أمين عهدة مؤهلًا للمشروع."]);
-                db.FinancialResolutions.Add(new FinancialResolution
+                var resolution = new FinancialResolution
                 {
                     OriginalPaymentEntityType = "supplier-payment", OriginalPaymentEntityId = payments[paymentIndex].Id, ProjectId = supply.ProjectId,
                     PartyType = "supplier", PartyId = supply.SupplierId, Currency = "EGP", ResolutionType = item.ResolutionType, Amount = applied,
                     RemainingAmount = item.ResolutionType == "credit" ? applied : 0m, ReceivingCustodianId = item.ReceivingCustodianId,
                     RecipientType = item.DirectOwnerRecipient ? "direct-owner" : item.ReceivingCustodianId is null ? "office" : "engineer",
                     Reference = item.Reference?.Trim(), Reason = item.Reason.Trim(), Evidence = item.Evidence, CreatedByUserId = userId
-                });
+                };
+                db.FinancialResolutions.Add(resolution);
+                if (item.ResolutionType == "credit") creditResolution ??= resolution;
                 if (item.ResolutionType == "refund") refundTotal += applied; else creditTotal += applied;
                 left -= applied; paymentRemaining -= applied;
                 if (paymentRemaining == 0m)
@@ -207,7 +212,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
             Details = JsonSerializer.Serialize(new { request.Reason, Refund = refundTotal, Credit = creditTotal, PaidResolved = requested }) });
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        return new(supplyId, requested, refundTotal, creditTotal, "ملغى");
+        return new(supplyId, requested, refundTotal, creditTotal, "ملغى", creditResolution?.Id);
     }
 
     private async Task<(int? ProjectId, decimal Amount, string Currency, string PartyType, int PartyId, string Status)?> LoadSourceAsync(string type, int id, CancellationToken ct) => type switch

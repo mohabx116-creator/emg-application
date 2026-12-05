@@ -317,7 +317,41 @@ try {
     console.log(`PASS 8: Legacy project compatibility catalog verified (${legOpts.sections.length} sections)`);
   }
 
-  // 9. Capture 320px Light, Desktop 1440 Light & Dark, and Mobile 390 Dark screenshots
+  // 9. PRO-04A supplier lifecycle: the same canonical correction, mixed
+  // cancellation and supplier-credit application is exercised through the
+  // authenticated PostgreSQL-backed API before opening the real supplier UI.
+  const lifecycleProject = await apiReq('projects', 'POST', {
+    name: 'PRO-04A supplier UI lifecycle', code: 'CI-PRO04A', clientName: 'CI Owner', projectType: 'Structural', officeSharePercentage: 5
+  });
+  await apiReq('advances', 'POST', { projectId: lifecycleProject.id, amount: 200000, currency: 'EGP', reference: 'PRO04A-UI-FUND' });
+  const lifecycleSupplier = await apiReq('suppliers', 'POST', { name: 'PRO-04A UI supplier', supplierType: 'خامات' });
+  const lifecycleSupply = await apiReq(`suppliers/${lifecycleSupplier.id}/supplies`, 'POST', { projectId: lifecycleProject.id, itemName: 'UI material', supplyType: 'خامات', unit: 'طن', quantity: 1, unitPrice: 100000, invoiceNumber: 'PRO04A-UI-1' });
+  await apiReq(`suppliers/${lifecycleSupplier.id}/payments`, 'POST', { projectId: lifecycleProject.id, supplyId: lifecycleSupply.id, amount: 40000, currency: 'EGP', paymentSource: 'مكتب', reference: 'PRO04A-UI-P1' });
+  let lifecycle = await apiReq(`final-accounts/projects/${lifecycleProject.id}`);
+  assert.deepEqual([lifecycle.totalWorks, lifecycle.recognizedOwnerFunding, lifecycle.officeCashBalance, lifecycle.supplierOutstanding], [100000, 200000, 160000, 60000]);
+  const lifecyclePreview = await apiReq(`transactions/supplier-supply/${lifecycleSupply.id}/impact-preview`, 'POST', { values: { TotalAmount: 80000 }, reason: 'UI correction preview' });
+  await apiReq(`transactions/supplier-supply/${lifecycleSupply.id}`, 'PUT', { values: { TotalAmount: 80000 }, reason: 'UI correction', previewStateVersion: lifecyclePreview.stateVersion });
+  lifecycle = await apiReq(`final-accounts/projects/${lifecycleProject.id}`);
+  assert.deepEqual([lifecycle.totalWorks, lifecycle.recognizedOwnerFunding, lifecycle.officeCashBalance, lifecycle.supplierOutstanding], [80000, 200000, 160000, 40000]);
+  const cancelPreview = await apiReq(`transactions/supplier-supply/${lifecycleSupply.id}/impact-preview`, 'POST', { values: {}, reason: 'UI cancellation preview' });
+  const cancelled = await apiReq(`transactions/supplier-supply/${lifecycleSupply.id}/cancel-with-resolution`, 'POST', { reason: 'UI mixed cancellation', previewStateVersion: cancelPreview.stateVersion, resolutions: [
+    { resolutionType: 'refund', amount: 15000, currency: 'EGP', reason: 'returned to office' },
+    { resolutionType: 'credit', amount: 25000, currency: 'EGP', reason: 'supplier credit' }
+  ] });
+  assert.equal(cancelled.supplierCredit, 25000);
+  const lifecycleTarget = await apiReq(`suppliers/${lifecycleSupplier.id}/supplies`, 'POST', { projectId: lifecycleProject.id, itemName: 'UI replacement', supplyType: 'خامات', unit: 'طن', quantity: 1, unitPrice: 30000, invoiceNumber: 'PRO04A-UI-2' });
+  await apiReq(`transactions/resolutions/${cancelled.creditResolutionId}/consume`, 'POST', { amount: 25000, reason: 'UI credit application', targetEntityType: 'supplier-supply', targetEntityId: lifecycleTarget.id });
+  lifecycle = await apiReq(`final-accounts/projects/${lifecycleProject.id}`);
+  assert.deepEqual([lifecycle.totalWorks, lifecycle.recognizedOwnerFunding, lifecycle.officeCashBalance, lifecycle.supplierOutstanding], [30000, 200000, 175000, 5000]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/emg/suppliers/${lifecycleSupplier.id}`, { waitUntil: 'networkidle' });
+  await page.getByText('PRO-04A UI supplier').waitFor({ state: 'visible', timeout: 10000 });
+  await page.getByRole('button', { name: 'إلغاء مع حل مالي', exact: true }).last().waitFor({ state: 'visible', timeout: 10000 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 1, 'supplier mobile overflow');
+  console.log('PASS 9: Supplier correction, mixed resolution, credit application and responsive UI');
+
+  // 10. Capture 320px Light, Desktop 1440 Light & Dark, and Mobile 390 Dark screenshots
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto(`${origin}/emg/projects/${structural.id}`, { waitUntil: 'networkidle' });
   assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 1, '320px overflow');

@@ -35,6 +35,8 @@ import AttachmentGallery from 'ui-component/emg/AttachmentGallery';
 import {
   correctEmgTransaction,
   createEmgFinancialResolution,
+  cancelEmgSupplierSupplyWithResolution,
+  previewEmgTransaction,
   deleteEmgTransaction,
   createEmgSupplierPayment,
   createEmgSupply,
@@ -89,6 +91,8 @@ export default function SupplierDetails() {
   const [paymentCorrection, setPaymentCorrection] = useState<PaymentCorrectionFields | null>(null);
   const [resolutionTarget, setResolutionTarget] = useState<{ id: number; amount: number } | null>(null);
   const [resolution, setResolution] = useState({ resolutionType: 'refund', amount: '', reason: '', reference: '', directOwnerRecipient: false });
+  const [supplyResolutionTarget, setSupplyResolutionTarget] = useState<EmgSupply | null>(null);
+  const [supplyResolution, setSupplyResolution] = useState({ refund: '', credit: '', reason: '', previewStateVersion: '' });
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
   const [attachmentTarget, setAttachmentTarget] = useState<{ type: string; id: number; title: string } | null>(null);
   const [supply, setSupply] = useState({
@@ -262,7 +266,10 @@ export default function SupplierDetails() {
     setWorkflowError('');
     setWorkflowBusy(true);
     try {
-      await correctEmgTransaction('supplier-supply', workflowTarget.id, { ...correction, quantity: Number(correction.quantity), unitPrice: Number(correction.unitPrice) }, 'تصحيح مباشر');
+      const values = { ...correction, quantity: Number(correction.quantity), unitPrice: Number(correction.unitPrice) };
+      const preview = await previewEmgTransaction('supplier-supply', workflowTarget.id, values);
+      if (preview.requiresResolution) throw new Error(preview.blockingDependencies.join(' '));
+      await correctEmgTransaction('supplier-supply', workflowTarget.id, values, 'تصحيح بعد معاينة مالية', preview.stateVersion);
       setWorkflowTarget(null);
       setMessage({ severity: 'success', text: 'تم حفظ التصحيح مباشرة.' });
       load();
@@ -271,6 +278,35 @@ export default function SupplierDetails() {
     } finally {
       setWorkflowBusy(false);
     }
+  };
+  const openSupplyResolution = async (item: EmgSupply) => {
+    try {
+      const preview = await previewEmgTransaction('supplier-supply', item.id, {});
+      setSupplyResolutionTarget(item);
+      setSupplyResolution({ refund: '', credit: '', reason: '', previewStateVersion: preview.stateVersion });
+    } catch (e: any) { setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر إنشاء المعاينة المالية.' }); }
+  };
+  const saveSupplyResolution = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!supplyResolutionTarget || !supplyResolution.reason.trim()) return;
+    const refund = Number(supplyResolution.refund || 0);
+    const credit = Number(supplyResolution.credit || 0);
+    if (refund <= 0 && credit <= 0) return;
+    setSaving(true);
+    try {
+      await cancelEmgSupplierSupplyWithResolution(supplyResolutionTarget.id, {
+        reason: supplyResolution.reason,
+        previewStateVersion: supplyResolution.previewStateVersion,
+        resolutions: [
+          ...(refund > 0 ? [{ resolutionType: 'refund', amount: refund, currency: 'EGP', reason: supplyResolution.reason }] : []),
+          ...(credit > 0 ? [{ resolutionType: 'credit', amount: credit, currency: 'EGP', reason: supplyResolution.reason }] : [])
+        ]
+      });
+      setSupplyResolutionTarget(null);
+      setMessage({ severity: 'success', text: 'تم إلغاء التوريدة وتسجيل الحل المالي.' });
+      load();
+    } catch (e: any) { setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر تنفيذ الحل المالي.' }); }
+    finally { setSaving(false); }
   };
   const savePaymentCorrection = async (event: FormEvent) => {
     event.preventDefault();
@@ -493,7 +529,7 @@ export default function SupplierDetails() {
                           المرفقات
                         </Button>
                         <Button size="small" onClick={() => openWorkflow({ type: 'supplier-supply', id: item.id, supply: item })}>تصحيح</Button>
-                        <Button size="small" color="error" onClick={() => void remove('supplier-supply', item.id)} startIcon={<IconTrash size={15} />}>إلغاء</Button>
+                        <Button size="small" color="error" onClick={() => void openSupplyResolution(item)} startIcon={<IconTrash size={15} />}>إلغاء مع حل مالي</Button>
                         <Typography variant="caption" color={item.status === 'معتمد' || item.status === 'مرحّل' ? 'success.main' : 'warning.main'}>
                           {item.status}
                         </Typography>
@@ -842,6 +878,18 @@ export default function SupplierDetails() {
             {resolution.resolutionType === 'refund' && <FormControlLabel control={<Checkbox checked={resolution.directOwnerRecipient} onChange={event => setResolution({ ...resolution, directOwnerRecipient: event.target.checked })} />} label="المبلغ عاد مباشرة إلى المالك، وليس إلى عهدة المشروع" />}
           </Stack></DialogContent>
           <DialogActions><Button onClick={() => setResolutionTarget(null)} disabled={saving}>إلغاء</Button><Button type="submit" variant="contained" disabled={saving || !resolution.reason.trim()}>تسجيل التسوية</Button></DialogActions>
+        </Box>
+      </Dialog>
+      <Dialog open={Boolean(supplyResolutionTarget)} onClose={() => !saving && setSupplyResolutionTarget(null)} fullWidth maxWidth="sm">
+        <Box component="form" onSubmit={saveSupplyResolution}>
+          <DialogTitle>إلغاء التوريدة وحل الالتزام المالي</DialogTitle>
+          <DialogContent dividers><Stack spacing={2}>
+            <Alert severity="info">المعاينة مرتبطة بالتوريدة الحالية. أدخل المبالغ الفعلية فقط؛ لن ينشئ الحل تمويلًا جديدًا.</Alert>
+            <TextField label="استرداد فعلي إلى المكتب" type="number" inputProps={{ min: 0, step: '0.01' }} value={supplyResolution.refund} onChange={event => setSupplyResolution({ ...supplyResolution, refund: event.target.value })} />
+            <TextField label="رصيد لدى المورد" type="number" inputProps={{ min: 0, step: '0.01' }} value={supplyResolution.credit} onChange={event => setSupplyResolution({ ...supplyResolution, credit: event.target.value })} />
+            <TextField required multiline minRows={2} label="سبب الإلغاء والحل المالي" value={supplyResolution.reason} onChange={event => setSupplyResolution({ ...supplyResolution, reason: event.target.value })} />
+          </Stack></DialogContent>
+          <DialogActions><Button onClick={() => setSupplyResolutionTarget(null)} disabled={saving}>إلغاء</Button><Button type="submit" variant="contained" disabled={saving || !supplyResolution.reason.trim()}>تأكيد الحل المالي</Button></DialogActions>
         </Box>
       </Dialog>
       <ConfirmDialog open={Boolean(pendingDelete)} title="تأكيد حذف السجل" message="سيتم حذف السجل نهائيًا. هل تريد المتابعة؟" onCancel={() => setPendingDelete(null)} onConfirm={() => void confirmRemove()} />

@@ -17,7 +17,8 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             .Where(item => (item.Status == "معتمد" || item.Status == "مرحّل") && (globalAccess || projectIds.Contains(item.ProjectId)))
             .ToListAsync(cancellationToken);
         var payments = await db.SupplierPayments.AsNoTracking()
-            .Where(item => (item.Status == "معتمد" || item.Status == "مرحّل") && (globalAccess ||
+            .Where(item => (item.Status == "معتمد" || item.Status == "مرحّل") &&
+                (item.SupplyId == null || item.Supply == null || item.Supply.Status != "ملغى") && (globalAccess ||
                 item.ProjectId.HasValue && projectIds.Contains(item.ProjectId.Value) ||
                 item.ProjectId == null && item.Supply != null && projectIds.Contains(item.Supply.ProjectId)))
             .ToListAsync(cancellationToken);
@@ -52,9 +53,16 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         var settled = await db.HistoricalSettlements.Where(w => w.SupplierId != null && w.Currency == "EGP" &&
             (globalAccess || projectIds.Contains(w.Batch.ProjectId))).GroupBy(w => w.SupplierId!.Value)
             .Select(g => new { Id = g.Key, Amount = g.Sum(w => w.Amount) }).ToDictionaryAsync(g => g.Id,g => g.Amount,cancellationToken);
+        var creditApplied = await db.FinancialResolutions.AsNoTracking()
+            .Where(item => item.ResolutionType == "credit-consumption" && item.Status == "فعّال" &&
+                (globalAccess || projectIds.Contains(item.ProjectId)))
+            .GroupBy(item => item.PartyId)
+            .Select(group => new { SupplierId = group.Key, Amount = group.Sum(item => item.Amount) })
+            .ToDictionaryAsync(item => item.SupplierId, item => item.Amount, cancellationToken);
         var visibleSupplierIds = suppliers.Where(item => globalAccess ||
                 supplies.Any(row => row.SupplierId == item.Id) ||
                 payments.Any(row => row.SupplierId == item.Id) ||
+                creditApplied.ContainsKey(item.Id) ||
                 specializedSupplies.Any(row => row.SupplierId == item.Id) ||
                 historicalWorks.ContainsKey(item.Id) ||
                 settled.ContainsKey(item.Id))
@@ -67,7 +75,7 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             var historical = historicalWorks.GetValueOrDefault(item.Id);
             var specialized = specializedSupplies.Where(supply => supply.SupplierId == item.Id).ToList();
             var totalSupplies = supplierSupplies.Sum(supply => supply.TotalAmount) + specialized.Sum(supply => supply.Amount) + (historical?.Amount ?? 0m);
-            var totalPaid = supplierPayments.Sum(payment => payment.Amount) + settled.GetValueOrDefault(item.Id);
+            var totalPaid = supplierPayments.Sum(payment => payment.Amount) + settled.GetValueOrDefault(item.Id) + creditApplied.GetValueOrDefault(item.Id);
             return new SupplierSummary(item.Id, item.Name, item.SupplierType, item.Phone ?? string.Empty,
                 item.TaxNumber ?? string.Empty, item.Notes ?? string.Empty, item.IsActive,
                 supplierSupplies.Count + specialized.Count + (historical?.Count ?? 0), totalSupplies, totalPaid, totalSupplies - totalPaid);
@@ -194,10 +202,17 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         }).ToArray());
     }
 
-    public async Task<IReadOnlyList<SupplySummary>> GetSuppliesAsync(int supplierId, int? userId, bool globalAccess, CancellationToken cancellationToken) =>
-        await db.SupplierSupplies.AsNoTracking().Where(item => item.SupplierId == supplierId && (globalAccess || userId.HasValue && db.UserProjectAssignments.Any(a => a.ProjectId == item.ProjectId && a.UserId == userId && a.IsActive)))
-            .OrderByDescending(item => item.SupplyDate)
-            .Select(ToSummary()).ToListAsync(cancellationToken);
+    public async Task<IReadOnlyList<SupplySummary>> GetSuppliesAsync(int supplierId, int? userId, bool globalAccess, CancellationToken cancellationToken)
+    {
+        var rows = await db.SupplierSupplies.AsNoTracking()
+            .Where(item => item.SupplierId == supplierId && (globalAccess || userId.HasValue && db.UserProjectAssignments.Any(a => a.ProjectId == item.ProjectId && a.UserId == userId && a.IsActive)))
+            .OrderByDescending(item => item.SupplyDate).Select(ToSummary()).ToListAsync(cancellationToken);
+        var creditBySupply = await db.FinancialResolutions.AsNoTracking()
+            .Where(item => item.PartyType == "supplier" && item.PartyId == supplierId && item.ResolutionType == "credit-consumption" && item.Status == "فعّال" && item.TargetEntityType == "supplier-supply")
+            .GroupBy(item => item.TargetEntityId!.Value).Select(group => new { Id = group.Key, Amount = group.Sum(item => item.Amount) })
+            .ToDictionaryAsync(item => item.Id, item => item.Amount, cancellationToken);
+        return rows.Select(row => { var paid = row.PaidAmount + creditBySupply.GetValueOrDefault(row.Id); return row with { PaidAmount = paid, RemainingAmount = Math.Max(0m, decimal.Round(row.TotalAmount - paid, 2)) }; }).ToList();
+    }
 
     public async Task<IReadOnlyList<SupplierObligationSummary>> GetObligationsAsync(int supplierId, int? userId, bool globalAccess, CancellationToken cancellationToken)
     {
@@ -249,6 +264,22 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         {
             var paid = paidBySource.GetValueOrDefault(("finishing", x.Id));
             rows.Add(new SupplierObligationSummary("finishing", x.Id, x.ProjectId, x.ProjectName, string.IsNullOrWhiteSpace(x.WorkType) ? "التشطيبات" : x.WorkType, x.Description, "EGP", x.ValuationBasis ?? "quantity", x.Quantity, x.UnitPrice, x.Unit ?? "مقطوعية", x.TotalAmount, paid, Math.Max(0m, decimal.Round(x.TotalAmount - paid, 2)), x.WorkDate, x.Status));
+        }
+
+        var creditBySupply = await db.FinancialResolutions.AsNoTracking()
+            .Where(item => item.PartyType == "supplier" && item.PartyId == supplierId && item.ResolutionType == "credit-consumption" && item.Status == "فعّال" && item.TargetEntityType == "supplier-supply")
+            .GroupBy(item => item.TargetEntityId!.Value)
+            .Select(group => new { SupplyId = group.Key, Amount = group.Sum(item => item.Amount) })
+            .ToDictionaryAsync(item => item.SupplyId, item => item.Amount, cancellationToken);
+        var supplies = await db.SupplierSupplies.AsNoTracking()
+            .Where(item => item.SupplierId == supplierId && effective.Contains(item.Status) && (globalAccess || assigned.Contains(item.ProjectId)))
+            .Select(item => new { item.Id, item.ProjectId, ProjectName = item.Project.Name, item.SupplyType, item.ItemName, item.Unit, item.Quantity, item.UnitPrice, item.TotalAmount, item.SupplyDate, item.Status })
+            .ToListAsync(cancellationToken);
+        foreach (var item in supplies)
+        {
+            var paid = await db.SupplierPayments.AsNoTracking().Where(payment => payment.SupplyId == item.Id && effective.Contains(payment.Status)).SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0m;
+            paid += creditBySupply.GetValueOrDefault(item.Id);
+            rows.Add(new SupplierObligationSummary("supplier-supply", item.Id, item.ProjectId, item.ProjectName, item.SupplyType, item.ItemName, "EGP", "quantity", item.Quantity, item.UnitPrice, item.Unit, item.TotalAmount, paid, Math.Max(0m, decimal.Round(item.TotalAmount - paid, 2)), item.SupplyDate, item.Status));
         }
 
         return rows.OrderByDescending(r => r.ObligationDate).ThenByDescending(r => r.SourceEntityId).ToList();
@@ -330,7 +361,9 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             invoiceId = supply.InvoiceId;
             var settled = await db.SupplierPayments.Where(item => item.SupplyId == supply.Id && (item.Status == "معتمد" || item.Status == "مرحّل"))
                 .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
-            if (request.Amount > supply.TotalAmount - settled)
+            var creditApplied = await db.FinancialResolutions.Where(item => item.TargetEntityType == "supplier-supply" && item.TargetEntityId == supply.Id && item.ResolutionType == "credit-consumption" && item.Status == "فعّال")
+                .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
+            if (request.Amount > supply.TotalAmount - settled - creditApplied)
                 throw new DuplicateSupplierTransactionException("قيمة الدفع تتجاوز المتبقي على التوريدة بعد الدفعات المعتمدة.");
         }
         else if (!globalAccess && effectiveProjectId is null)
