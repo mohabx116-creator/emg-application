@@ -1,59 +1,108 @@
-# DEP-08.3 — Owner-Controlled Immutable Image Deployment
+# DEP-08.3 — EMG Owner-Controlled Immutable Production Deployment
 
-This runbook is prepared for review only. It is not an authorization to deploy.
+This is the canonical production deployment procedure shared by Codex and Antigravity. It is a procedure, not an authorization: the owner must authorize the specific accepted release and production environment immediately before mutation.
 
-## Preconditions
+## Operational reference
 
-- Run only on the approved Hostinger VPS as the restricted deployment operator.
-- Use the approved `docker-compose.prod.yml` and a secret `.env` outside Git.
-- `DATABASE_APPLY_MIGRATIONS=false` and `SECURITY_BOOTSTRAP_ADMIN_ENABLED=false` are mandatory.
-- `BACKUP_MARKER` and `BACKUP_MANIFEST` must identify a fresh, verified encrypted backup.
-- `BACKUP_REQUIRED_FILES` must list the encrypted database dump, uploads archive, Data Protection keys and recovery configuration artifacts from that same set.
-- `PUBLIC_ACCOUNT_URL` must identify the unauthenticated account endpoint; deployment acceptance requires HTTP 401 there so a shallow health response cannot mask database authentication failure.
-- `AUTH_ACCEPTANCE_URL` and `AUTH_ACCEPTANCE_COOKIE_FILE` must provide an owner-authorized authenticated `/api/account/me` request; deployment and rollback cannot be marked successful from HTTP 401 alone.
-- `AUTH_ACCEPTANCE_SCRIPT` must perform a fresh CSRF → login → authenticated `/api/account/me` flow before mutation and after replacement; expired cookie jars are never accepted as the only proof.
-- `AUTH_ACCEPTANCE_PASSWORD_FILE` is mode `0600` and is read only by the local acceptance helper; credentials must not appear in command arguments or logs.
-- The helper requires `AUTH_ACCEPTANCE_LOGIN_URL`, `AUTH_ACCEPTANCE_CSRF_URL`, `AUTH_ACCEPTANCE_USERNAME`, `AUTH_ACCEPTANCE_PASSWORD_FILE`, and `AUTH_ACCEPTANCE_COOKIE_FILE`; it writes a fresh mode-`0600` cookie jar only after CSRF, login, and `/api/account/me` all return HTTP 200.
-- The deployment gate performs a password-authenticated TCP `select 1` against the existing PostgreSQL container using the protected production environment file before application mutation.
-- `BACKEND_IMAGE` and `FRONTEND_IMAGE` must be full immutable GHCR digest references from the same source SHA.
-- Confirm adequate disk and memory before execution.
+The successful 2026-12-05 PRO-02/PRO-03 rollout is the reference implementation of this procedure. Its evidence included application revision `10a8cf6b753782b3a8e14fc2e5b17d91ec516b8f`, 44 preserved migrations, unchanged business counts, encrypted pre/post-deployment backups, immutable images, application-only replacement, and preserved PostgreSQL and persistent volumes. Those values are historical evidence only; future deployments must discover the accepted SHA, image digests, backup timestamp, counts, and migration state dynamically.
 
-## Deployment
+## Canonical infrastructure
 
-```bash
-export EXPECTED_SOURCE_SHA='approved-40-character-commit-sha'
-export BACKEND_IMAGE='ghcr.io/mohabx116-creator/emg-application/backend@sha256:...'
-export FRONTEND_IMAGE='ghcr.io/mohabx116-creator/emg-application/frontend@sha256:...'
-export BACKUP_MARKER='/opt/emg/backups/manual/<verified-set>/COMPLETE'
-export BACKUP_MANIFEST='/opt/emg/backups/manual/<verified-set>/SHA256SUMS'
-export BACKUP_REQUIRED_FILES='/opt/emg/backups/manual/<verified-set>/<database-dump.enc>,/opt/emg/backups/manual/<verified-set>/<uploads.enc>,/opt/emg/backups/manual/<verified-set>/<keys.enc>,/opt/emg/backups/manual/<verified-set>/<config.enc>'
-export PUBLIC_HEALTH_URL='https://emg.example.test/'
-export PUBLIC_API_HEALTH_URL='https://emg.example.test/api/health'
-export PUBLIC_ACCOUNT_URL='https://emg.example.test/api/account/me'
-export AUTH_ACCEPTANCE_URL='https://emg.example.test/api/account/me'
-export AUTH_ACCEPTANCE_COOKIE_FILE='/run/emg-deploy/auth.cookies'
-export COMPOSE_FILE='/opt/emg/deployment/docker-compose.prod.yml'
-export ENV_FILE='/opt/emg/deployment/.env'
-sudo -u emg-deploy /opt/emg/deployment/deploy-approved-images.sh
-```
+Discover and verify these values on every deployment; do not assume that a different host, release directory, or Compose file is equivalent.
 
-The script uses an exclusive lock, verifies the backup evidence, validates both image digests and OCI revision labels, pulls both images before changing application containers, and checks Backend/Frontend health. PostgreSQL, uploads, Data Protection keys and Caddy are not restarted.
+| Item | Established reference |
+|---|---|
+| Hostname | `srv2193601` |
+| IP | `2.24.154.82` |
+| SSH user | `root` for the established one-time/root-based workflow |
+| Domain | `https://emg-juzor.online` |
+| Compose project | `emg-dep03b` |
+| Database | `emg` |
+| Compose file | `/opt/emg/releases/dep03b-20261124-01/docker-compose.prod.yml` |
+| Environment file | `/opt/emg/.env` |
+| Persistent image override | `/opt/emg/deploy-state/emg-dep03b-images.override.yml` |
 
-## Rollback
+The active Compose configuration may use the base Compose file plus the persistent image override. Verify the effective configuration before replacement. If the approved deployment helper cannot represent the active configuration faithfully, stop; do not silently omit an override, service, volume, network, port, or security setting.
 
-```bash
-sudo -u emg-deploy /opt/emg/deployment/rollback-approved-images.sh
-```
+## Authorized workstations
 
-Rollback changes only the application image references recorded in the last successful deployment. It never restores or downgrades PostgreSQL and never runs migrations.
+Detect the active workstation and verify its paths before using them:
 
-## Credential handling
+| Workstation | Workspace | SSH key | Backup root |
+|---|---|---|---|
+| Main PC | `E:\mohabx_116\EMG-application` | `%USERPROFILE%\.ssh\emg_hostinger` | `E:\mohabx_116\EMG-backups` |
+| Laptop | `D:\mohabx116\EMG-application` | `%USERPROFILE%\.ssh\emg_hostinger_laptop` | `D:\mohabx116\EMG-backups` |
 
-- Use a dedicated least-privilege `emg-deploy` account.
-- Permit Docker Compose operations only through a reviewed, root-owned deployment directory or narrowly scoped sudo rule.
-- Keep `.env`, registry credentials and backup decryption material outside Git with mode `0600`.
-- Do not place tokens in command arguments, logs, image labels or release manifests.
+GitHub `main` is the source of truth. Do not create another checkout, worktree, branch, or independent deployment procedure.
 
-## Recovery and safety
+## Deployment modes
 
-The pre-deployment backup must be independently verified before the script is invoked. Database and upload restoration are separate owner-approved recovery operations; neither is automatic during application rollback.
+### Routine application deployment — manual owner acceptance
+
+This is the normal path for an accepted code-only release:
+
+1. Synchronize `main` using fast-forward-safe Git operations and verify the accepted source SHA.
+2. Connect with the existing SSH key using strict host-key verification and verify the host fingerprint, hostname, current revision, Compose project, images, volumes, PostgreSQL identity, Caddy/HTTPS, and active configuration.
+3. Verify the target Backend and Frontend images are immutable GHCR digest references whose OCI revision and `linux/amd64` architecture match the accepted SHA. Do not rebuild or use `latest`.
+4. Create a fresh encrypted pre-deployment backup using the established backup process. It must contain the PostgreSQL dump, uploads, Data Protection keys, recovery configuration and deployment metadata as applicable.
+5. Verify `COMPLETE` and `SHA256SUMS` on the VPS, independently transfer the complete encrypted set to the active workstation backup root, and verify every checksum locally. Preserve earlier backups.
+6. Verify PostgreSQL password-authenticated readiness, disk/memory capacity, migration compatibility, `DATABASE_APPLY_MIGRATIONS=false`, and `SECURITY_BOOTSTRAP_ADMIN_ENABLED=false`.
+7. Preserve the current persistent image override and rollback references. Update only the approved API and Frontend image references in the established override, retaining a timestamped rollback copy and the previous immutable digests.
+8. Recreate only API and Frontend through the verified Compose configuration with `--no-deps --no-build --pull never`. Never recreate PostgreSQL, Caddy, or persistent volumes.
+9. Verify exact running image digests and OCI revisions, health, HTTPS, CSRF, anonymous account/project protection, database identity, migration history, business counts, permissions, financial controls, uploads, Data Protection keys, SEO routes, and rollback state.
+10. Create an encrypted post-deployment backup and independently verify its off-host copy.
+11. Record authenticated application verification as `MANUAL OWNER ACCEPTANCE PENDING` until the owner verifies login and the authenticated application experience in the browser. Health `200`, CSRF `200`, or anonymous `401` is never authenticated acceptance.
+
+Routine deployment does not request the owner’s personal application password, create a smoke account, create an `emg-deploy` Linux account, create temporary credential launchers, open a maintenance tunnel, or modify SSH/sudoers/firewall configuration.
+
+### Optional strict automated authenticated acceptance
+
+The existing `authenticated-acceptance.sh` and `deploy-approved-images.sh` remain available when the owner specifically authorizes strict automated authentication and protected credentials are already available through the approved secure mechanism. In that mode, the helper may require CSRF `200`, login `200`, and authenticated `/api/account/me` `200` before and after replacement. Never weaken or modify the helper to fake, bypass, or infer authentication. Clean temporary credentials and cookies after the complete deployment or rollback outcome.
+
+### Separately authorized migration deployment
+
+A deployment that changes database schema is a separate procedure and authorization. It must identify and review migrations, establish a recovery point and rollback/recovery plan, and obtain explicit owner approval. The routine code-only workflow must not enable automatic migrations, run migrations, bootstrap an admin, restore a database, or access `emg_restore`.
+
+## Required preflight evidence
+
+Use dynamic values for every release. At minimum record:
+
+- accepted source SHA and exact Backend/Frontend image digests;
+- strict SSH host-key verification and current production revision;
+- effective Compose files, environment path, persistent override, and project identity;
+- current API, Frontend, PostgreSQL, and Caddy container/service identities;
+- PostgreSQL database name/version, password-authenticated readiness, and exact migration identifiers;
+- PostgreSQL, uploads, and Data Protection volume identities;
+- backup marker, manifest, artifact paths, age, server-side checksums, and off-host checksums;
+- pre-deployment business counts and financial control totals;
+- prior image references and the exact rollback override/state copy;
+- migration/admin-bootstrap switch values.
+
+Do not print secrets, `.env` values, passwords, tokens, cookies, private keys, or connection strings.
+
+## Post-deployment acceptance
+
+Verify, without synthetic production transactions:
+
+- public HTTPS homepage and API health;
+- CSRF endpoint and anonymous `401` for protected account and project endpoints;
+- exact immutable running images and source revision;
+- PostgreSQL identity, container, migration history, and all persistent volumes unchanged;
+- business counts, financial controls, users, projects, permissions, uploads and Data Protection keys preserved;
+- Caddy, HTTPS, sitemap and robots routes preserved;
+- no migration errors, crash loops, unexpected authorization failures, or unexpected `5xx` responses;
+- post-deployment encrypted backup and independent off-host checksum verification;
+- manual owner browser acceptance, recorded separately from automated checks.
+
+## Application-only rollback
+
+If health or integrity fails after application replacement, keep PostgreSQL and business writes protected as appropriate and use the established application-only rollback procedure or restore the timestamped persistent override backup. Roll back only the Backend and Frontend immutable image references after verifying the previous images are available. Re-run health and security checks, and record manual owner acceptance separately.
+
+Never automatically downgrade migrations, restore PostgreSQL, delete volumes, run `docker compose down -v`, or modify historical financial data. If application-only rollback cannot be verified, stop and preserve evidence for owner/infrastructure review.
+
+## Final statuses
+
+- `PRO-02 + PRO-03 — LIVE IN PRODUCTION` only after all required automated checks and owner acceptance required by the selected mode are complete.
+- `DEPLOYMENT FAILED — ROLLBACK COMPLETED` only when an application-only rollback was completed and verified.
+- `DEPLOYMENT BLOCKED — NO PRODUCTION MUTATION` when a preflight or authorization gate fails before replacement.
+- When routine deployment has completed technically but manual owner browser acceptance is pending, report the running release and explicitly keep final acceptance pending; do not call it authenticated acceptance or claim LIVE prematurely.

@@ -21,11 +21,17 @@ The runbook is the single source of truth for environment discovery, accepted re
 - Work from the canonical `main` checkout and verify the accepted SHA, remote ancestry, live production identity, Compose project, volumes, and current image digests before mutation.
 - Use only verified immutable Backend and Frontend image digests from the accepted source revision. Never deploy `latest`, rebuild ad hoc production images, or replace PostgreSQL, Caddy, or persistent volumes.
 - Require a fresh, encrypted, checksum-verified recovery point with an off-host copy before application replacement. Never access `emg_restore`.
-- Perform the runbook’s authentication contract and health checks. A health response or anonymous `401` alone is not authenticated acceptance; if the owner chooses manual acceptance, record it explicitly as pending until the owner verifies it.
+- Follow the runbook’s selected authentication mode. Routine deployment does not request personal application credentials: verify HTTPS, health, CSRF, and anonymous protected-route responses, then record authenticated application verification as `MANUAL OWNER ACCEPTANCE PENDING` until the owner verifies login in the browser. The strict automated authenticated helper is an optional separately authorized mode when protected credentials are already available. A health response, CSRF `200`, or anonymous `401` alone is never authenticated acceptance.
 - Preserve migration-disabled and admin-bootstrap-disabled settings unless a separately authorized migration procedure says otherwise. Do not run destructive migrations or modify business data during an application-only rollout.
 - Use the approved Compose/deployment mechanism, replace only the application services, retain the prior immutable image references, and verify rollback readiness before declaring success.
 - On any failed preflight or post-deployment gate, stop safely. If application-only rollback is authorized and safe, use the canonical rollback procedure; never downgrade or restore the database automatically.
 - Return evidence for every gate and use a blocked/failed status rather than claiming LIVE when any required acceptance is missing.
+
+## Deployment modes
+
+- Routine code-only deployment: persistent Compose image override, API/Frontend-only replacement, encrypted pre/post backups, security and data-preservation checks, and manual owner browser acceptance.
+- Optional strict automated authentication: use the existing helper without weakening or bypassing it and only when the owner specifically authorizes it and protected credentials are available.
+- Migration deployment: separate owner authorization and procedure; never enable migrations as part of routine deployment.
 
 ## Scope boundary
 
