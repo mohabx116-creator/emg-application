@@ -130,6 +130,37 @@ public sealed class AttachmentScopeTests
         Assert.IsType<BadRequestObjectResult>((await controller.Upload("project-import", project, form, Cancellation)).Result);
     }
 
+    [Fact]
+    public async Task RestrictedAttachmentGrantCannotBeExpandedByAnUnrelatedGlobalModuleGrant()
+    {
+        await using var fixture = new Fixture();
+        var project = await fixture.ProjectAsync("INTERSECTION");
+        var movement = new SiteMovement { ProjectId = project, Description = "Scoped movement" };
+        fixture.Db.SiteMovements.Add(movement);
+        await fixture.Db.SaveChangesAsync(Cancellation);
+
+        var role = new Role { Name = "accountant", DisplayName = "Accountant" };
+        role.RolePermissions.Add(new RolePermission { Permission = new Permission { Code = "attachments.view", DisplayName = "Attachments" }, Scope = "assigned" });
+        role.RolePermissions.Add(new RolePermission { Permission = new Permission { Code = "site-movements.view", DisplayName = "Site movements" }, Scope = "all" });
+        var actor = new AppUser { Email = "intersection@example.test", UserName = "intersection", IsActive = true };
+        actor.UserRoles.Add(new UserRole { Role = role });
+        actor.ProjectAssignments.Add(new UserProjectAssignment { ProjectId = project, IsActive = true });
+        fixture.Db.Users.Add(actor);
+        await fixture.Db.SaveChangesAsync(Cancellation);
+        var controller = new AttachmentsController(new AttachmentsService(fixture.Db, new TestEnvironment(fixture.RootPath)))
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, actor.Id.ToString()), new Claim(ClaimTypes.Role, "accountant")], "test"))
+                }
+            }
+        };
+
+        Assert.Empty(await ListAsync(controller, "site-movement", movement.Id));
+    }
+
     private static async Task<IReadOnlyList<AttachmentSummary>> ListAsync(
         AttachmentsController controller, string type, int id)
     {
@@ -144,6 +175,7 @@ public sealed class AttachmentScopeTests
         internal EmgDbContext Db { get; } = new(new DbContextOptionsBuilder<EmgDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         internal int ActorId { get; private set; }
+        internal string RootPath => root.FullName;
 
         internal async Task<int> ProjectAsync(string code)
         {

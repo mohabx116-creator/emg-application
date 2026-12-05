@@ -151,16 +151,21 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
             .SelectMany(link => link.Role.RolePermissions.Where(grant => requiredPermissions.Contains(grant.Permission.Code))
                 .Select(grant => new { Code = grant.Permission.Code, grant.Scope, Role = link.Role.Name }))
             .ToListAsync(cancellationToken);
-        if (!requiredPermissions.All(code => grants.Any(grant => grant.Code == code && grant.Scope is ("all" or "assigned" or "project" or "own"))))
+        var grantsByCode = requiredPermissions.ToDictionary(code => code,
+            code => grants.Where(grant => grant.Code == code).ToList(), StringComparer.Ordinal);
+        if (grantsByCode.Values.Any(items => items.Count == 0))
             return AttachmentAccess.None;
-        if (grants.Any(grant => grant.Scope == "all" && grant.Role is "director" or "accountant"))
+        var hasGlobalIntersection = grantsByCode.Values.All(items =>
+            items.Any(grant => grant.Scope == "all" && (grant.Role == "director" || grant.Role == "accountant")));
+        if (hasGlobalIntersection)
             return AttachmentAccess.Project;
 
         if (!await db.UserProjectAssignments.AnyAsync(item => item.UserId == accountId && item.ProjectId == project && item.IsActive, cancellationToken))
             return AttachmentAccess.None;
-        if (grants.Any(grant => grant.Scope is "all" or "assigned" or "project"))
+        if (grantsByCode.Values.All(items => items.Any(grant => grant.Scope is "all" or "assigned" or "project")))
             return AttachmentAccess.Project;
-        return grants.Any(grant => grant.Scope == "own") ? AttachmentAccess.Own : AttachmentAccess.None;
+        var genericPermissionGrants = grantsByCode[upload ? UploadPermission : ViewPermission];
+        return genericPermissionGrants.Any(grant => grant.Scope == "own") ? AttachmentAccess.Own : AttachmentAccess.None;
     }
 
     private static string Normalize(string value) => value.Trim().ToLowerInvariant();

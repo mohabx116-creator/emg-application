@@ -223,6 +223,8 @@ public sealed class SupplierInvoiceTests
         var service = new SupplierInvoiceService(db, TestEnvironment());
         var invoice = await service.CreateAsync(new CreateSupplierInvoiceRequest(supplier.Id, project.Id, null, null,
             [new SupplierInvoiceLineRequest("بند أول", "طن", 1m, 1000m, null)], 0, "آجل", null, null), 7, true, CancellationToken.None);
+        (await db.SupplierInvoices.SingleAsync(item => item.Id == invoice!.Id)).Status = "مسودة";
+        await db.SaveChangesAsync();
         var updated = await service.UpdateAsync(invoice!.Id, new UpdateSupplierInvoiceRequest(
             [new SupplierInvoiceLineRequest("بند مصحح", "طن", 2m, 500m, null)], null, "تصحيح"), 7, true, CancellationToken.None);
         Assert.Equal(1000m, updated!.TotalAmount);

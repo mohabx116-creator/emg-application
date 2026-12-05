@@ -119,7 +119,7 @@ public sealed class SupplierInvoiceService(EmgDbContext db, IWebHostEnvironment 
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var invoice = await db.SupplierInvoices.Include(item => item.SiteMovement).Include(item => item.Lines).ThenInclude(line => line.SupplierSupply)
             .Include(item => item.Payments).SingleOrDefaultAsync(item => item.Id == invoiceId, cancellationToken);
-        if (invoice is null || !await CanManage(invoice.ProjectId, invoice.CreatedByUserId, userId, globalAccess,
+        if (invoice is null || !await CanManage(invoice.ProjectId, invoice.CreatedByUserId, invoice.Status, userId, globalAccess,
                 invoice.Lines.Sum(item => item.SupplierSupply.TotalAmount), "transactions.correct", cancellationToken)) return null;
         var paid = invoice.Payments.Where(payment => payment.Status is "معتمد" or "مرحّل").Sum(payment => payment.Amount);
         var total = request.Lines.Sum(line => decimal.Round(line.Quantity * line.UnitPrice, 2));
@@ -166,7 +166,7 @@ public sealed class SupplierInvoiceService(EmgDbContext db, IWebHostEnvironment 
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var invoice = await db.SupplierInvoices.Include(item => item.SiteMovement).Include(item => item.Lines).ThenInclude(line => line.SupplierSupply)
             .Include(item => item.Payments).SingleOrDefaultAsync(item => item.Id == invoiceId, cancellationToken);
-        if (invoice is null || !await CanManage(invoice.ProjectId, invoice.CreatedByUserId, userId, globalAccess,
+        if (invoice is null || !await CanManage(invoice.ProjectId, invoice.CreatedByUserId, invoice.Status, userId, globalAccess,
                 invoice.Lines.Sum(item => item.SupplierSupply.TotalAmount), "transactions.cancel", cancellationToken)) return false;
         if (invoice.Payments.Any(payment => payment.Status is "معتمد" or "مرحّل"))
             throw new InvalidOperationException("لا يمكن حذف فاتورة عليها دفعات؛ عالج الدفعات المرتبطة أولاً.");
@@ -194,14 +194,14 @@ public sealed class SupplierInvoiceService(EmgDbContext db, IWebHostEnvironment 
         return true;
     }
 
-    private async Task<bool> CanManage(int projectId, int? ownerId, int? userId, bool globalAccess, decimal amount,
+    private async Task<bool> CanManage(int projectId, int? ownerId, string status, int? userId, bool globalAccess, decimal amount,
         string permissionCode, CancellationToken cancellationToken)
     {
         if (userId is not int accountId) return false;
         var assigned = await db.UserProjectAssignments.AnyAsync(item =>
             item.UserId == accountId && item.ProjectId == projectId && item.IsActive, cancellationToken);
         if (!assigned && !globalAccess) return false;
-        if (ownerId == accountId) return true;
+        if (ownerId == accountId && status is not ("معتمد" or "مرحّل" or "مقبول فنياً")) return true;
 
         var grants = await db.UserRoles.Where(item => item.UserId == accountId && item.User.IsActive)
             .SelectMany(item => item.Role.RolePermissions)

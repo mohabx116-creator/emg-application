@@ -14,7 +14,7 @@ public sealed class ContractorsController(IContractorStatementService service, E
 {
     [HttpGet]
     [PermissionAuthorize("suppliers.view")]
-    public async Task<ActionResult<IReadOnlyList<ContractorSummary>>> Get(CancellationToken cancellationToken) => Ok(await service.GetContractorsAsync(CurrentUserId(), GlobalAccess(), cancellationToken));
+    public async Task<ActionResult<IReadOnlyList<ContractorSummary>>> Get(CancellationToken cancellationToken) => Ok(await service.GetContractorsAsync(CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", cancellationToken), cancellationToken));
 
     [HttpPost]
     [PermissionAuthorize("suppliers.create")]
@@ -22,35 +22,35 @@ public sealed class ContractorsController(IContractorStatementService service, E
 
     [HttpGet("contracts")]
     [PermissionAuthorize("suppliers.view")]
-    public async Task<ActionResult<IReadOnlyList<ContractorContractSummary>>> Contracts([FromQuery] int? projectId, [FromQuery] int? contractorId, CancellationToken cancellationToken) => Ok(await service.GetContractsAsync(projectId, contractorId, CurrentUserId(), GlobalAccess(), cancellationToken));
+    public async Task<ActionResult<IReadOnlyList<ContractorContractSummary>>> Contracts([FromQuery] int? projectId, [FromQuery] int? contractorId, CancellationToken cancellationToken) => Ok(await service.GetContractsAsync(projectId, contractorId, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", cancellationToken), cancellationToken));
 
     [HttpPost("{contractorId:int}/contracts")]
     [PermissionAuthorize("suppliers.manage")]
     public async Task<ActionResult<ContractorContractSummary>> CreateContract(int contractorId, CreateContractRequest request, CancellationToken cancellationToken)
     {
-        try { return (await service.CreateContractAsync(contractorId, request, CurrentUserId(), GlobalAccess(), cancellationToken)) is { } result ? Ok(result) : BadRequest(new { message = "بيانات العقد أو نطاق المشروع غير صحيحة." }); }
+        try { return (await service.CreateContractAsync(contractorId, request, CurrentUserId(), await HasGlobalProjectAccess("suppliers.manage", cancellationToken), cancellationToken)) is { } result ? Ok(result) : BadRequest(new { message = "بيانات العقد أو نطاق المشروع غير صحيحة." }); }
         catch (InvalidOperationException exception) { return Conflict(new { message = exception.Message }); }
     }
 
     [HttpGet("contracts/{contractId:int}/items")]
     [PermissionAuthorize("suppliers.view")]
-    public async Task<ActionResult<IReadOnlyList<ContractorContractItemSummary>>> Items(int contractId, CancellationToken cancellationToken) => Ok(await service.GetItemsAsync(contractId, CurrentUserId(), GlobalAccess(), cancellationToken));
+    public async Task<ActionResult<IReadOnlyList<ContractorContractItemSummary>>> Items(int contractId, CancellationToken cancellationToken) => Ok(await service.GetItemsAsync(contractId, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", cancellationToken), cancellationToken));
 
     [HttpGet("contracts/{contractId:int}/eligible-work")]
     [PermissionAuthorize("reports.view")]
-    public async Task<ActionResult<IReadOnlyList<EligibleContractorWorkSummary>>> EligibleWork(int contractId, CancellationToken cancellationToken) => Ok(await service.GetEligibleWorkAsync(contractId, CurrentUserId(), GlobalAccess(), cancellationToken));
+    public async Task<ActionResult<IReadOnlyList<EligibleContractorWorkSummary>>> EligibleWork(int contractId, CancellationToken cancellationToken) => Ok(await service.GetEligibleWorkAsync(contractId, CurrentUserId(), await HasGlobalProjectAccess("reports.view", cancellationToken), cancellationToken));
 
     [HttpPost("contracts/{contractId:int}/items")]
     [PermissionAuthorize("suppliers.manage")]
-    public async Task<ActionResult<ContractorContractItemSummary>> AddItem(int contractId, CreateContractItemRequest request, CancellationToken cancellationToken) => (await service.AddItemAsync(contractId, request, CurrentUserId(), GlobalAccess(), cancellationToken)) is { } result ? Ok(result) : BadRequest(new { message = "بيانات بند العقد غير صحيحة." });
+    public async Task<ActionResult<ContractorContractItemSummary>> AddItem(int contractId, CreateContractItemRequest request, CancellationToken cancellationToken) => (await service.AddItemAsync(contractId, request, CurrentUserId(), await HasGlobalProjectAccess("suppliers.manage", cancellationToken), cancellationToken)) is { } result ? Ok(result) : BadRequest(new { message = "بيانات بند العقد غير صحيحة." });
 
     [HttpGet("statements")]
     [PermissionAuthorize("reports.view")]
-    public async Task<ActionResult<IReadOnlyList<ContractorStatementSummary>>> Statements([FromQuery] int? projectId, CancellationToken cancellationToken) => Ok(await service.GetStatementsAsync(projectId, CurrentUserId(), GlobalAccess(), cancellationToken));
+    public async Task<ActionResult<IReadOnlyList<ContractorStatementSummary>>> Statements([FromQuery] int? projectId, CancellationToken cancellationToken) => Ok(await service.GetStatementsAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess("reports.view", cancellationToken), cancellationToken));
 
     [HttpGet("payments")]
     [PermissionAuthorize("suppliers.view")]
-    public async Task<ActionResult<IReadOnlyList<ContractorPaymentSummary>>> Payments([FromQuery] int? projectId, [FromQuery] int? contractorId, CancellationToken cancellationToken) => Ok(await service.GetPaymentsAsync(projectId, contractorId, CurrentUserId(), GlobalAccess(), cancellationToken));
+    public async Task<ActionResult<IReadOnlyList<ContractorPaymentSummary>>> Payments([FromQuery] int? projectId, [FromQuery] int? contractorId, CancellationToken cancellationToken) => Ok(await service.GetPaymentsAsync(projectId, contractorId, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", cancellationToken), cancellationToken));
 
     [HttpPost("statements/draft")]
     [PermissionAuthorize("suppliers.post")]
@@ -58,7 +58,7 @@ public sealed class ContractorsController(IContractorStatementService service, E
     {
         var amount = request.Lines?.Sum(line => line.Quantity * line.UnitRate) ?? 0m;
         if (!await CanPostStatementAsync(request.ProjectId, request.Currency, amount, cancellationToken)) return Forbid();
-        try { return (await service.CreateDraftAsync(request, CurrentUserId(), GlobalAccess(), cancellationToken)) is { } result ? Ok(result) : BadRequest(new { message = "بيانات المسودة أو ربط الأعمال المعتمد غير صحيح." }); }
+        try { return (await service.CreateDraftAsync(request, CurrentUserId(), await HasGlobalProjectAccess("suppliers.post", cancellationToken), cancellationToken)) is { } result ? Ok(result) : BadRequest(new { message = "بيانات المسودة أو ربط الأعمال المعتمد غير صحيح." }); }
         catch (InvalidOperationException exception) { return Conflict(new { message = exception.Message }); }
     }
 
@@ -68,7 +68,7 @@ public sealed class ContractorsController(IContractorStatementService service, E
     {
         var amount = request.Lines?.Sum(line => line.Quantity * line.UnitRate) ?? 0m;
         if (!await CanPostStatementAsync(request.ProjectId, request.Currency, amount, cancellationToken)) return Forbid();
-        try { return (await service.CreateAsync(request, CurrentUserId(), GlobalAccess(), cancellationToken)) is { } result ? Ok(result) : BadRequest(new { message = "بيانات كشف المقاول أو ربط الأعمال المرحّل غير صحيح." }); }
+        try { return (await service.CreateAsync(request, CurrentUserId(), await HasGlobalProjectAccess("suppliers.post", cancellationToken), cancellationToken)) is { } result ? Ok(result) : BadRequest(new { message = "بيانات كشف المقاول أو ربط الأعمال المرحّل غير صحيح." }); }
         catch (InvalidOperationException exception) { return Conflict(new { message = exception.Message }); }
     }
 
@@ -76,16 +76,22 @@ public sealed class ContractorsController(IContractorStatementService service, E
     [PermissionAuthorize("suppliers.payments-create")]
     public async Task<ActionResult<ContractorPaymentSummary>> Payment(int contractorId, CreateContractorPaymentRequest request, CancellationToken cancellationToken)
     {
-        try { return (await service.AddPaymentAsync(contractorId, request, CurrentUserId(), GlobalAccess(), cancellationToken)) is { } result ? Ok(result) : BadRequest(new { message = "بيانات دفعة المقاول أو نطاق المشروع غير صحيحة." }); }
+        try { return (await service.AddPaymentAsync(contractorId, request, CurrentUserId(), await HasGlobalProjectAccess("suppliers.payments-create", cancellationToken), cancellationToken)) is { } result ? Ok(result) : BadRequest(new { message = "بيانات دفعة المقاول أو نطاق المشروع غير صحيحة." }); }
         catch (InvalidOperationException exception) { return Conflict(new { message = exception.Message }); }
     }
 
     [HttpGet("statements/{statementId:int}.xlsx")]
     [PermissionAuthorize("reports.export")]
-    public async Task<IActionResult> Export(int statementId, CancellationToken cancellationToken) => (await service.ExportDraftAsync(statementId, CurrentUserId(), GlobalAccess(), cancellationToken)) is { } bytes ? File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"contractor-statement-{statementId}-draft.xlsx") : NotFound();
+    public async Task<IActionResult> Export(int statementId, CancellationToken cancellationToken) => (await service.ExportDraftAsync(statementId, CurrentUserId(), await HasGlobalProjectAccess("reports.export", cancellationToken), cancellationToken)) is { } bytes ? File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"contractor-statement-{statementId}-draft.xlsx") : NotFound();
 
     private int? CurrentUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
-    private bool GlobalAccess() => User.IsInRole("admin") || User.IsInRole("director") || User.IsInRole("accountant");
+    private async Task<bool> HasGlobalProjectAccess(string permission, CancellationToken cancellationToken)
+    {
+        if (User.IsInRole("admin")) return true;
+        if (CurrentUserId() is not int userId) return false;
+        return await db.UserRoles.AnyAsync(role => role.UserId == userId && role.User.IsActive &&
+            role.Role.RolePermissions.Any(grant => grant.Permission.Code == permission && grant.Scope == "all"), cancellationToken);
+    }
 
     private async Task<bool> CanPostStatementAsync(int projectId, string currency, decimal amount, CancellationToken cancellationToken)
     {
@@ -98,6 +104,6 @@ public sealed class ContractorsController(IContractorStatementService service, E
             .SelectMany(item => item.Role.RolePermissions)
             .Where(item => item.Permission.Code == permissionCode)
             .AnyAsync(grant => (grant.AmountLimit == null || amount <= grant.AmountLimit) &&
-                ((grant.Scope == "all" && GlobalAccess()) || (assigned && (grant.Scope == "assigned" || grant.Scope == "project"))), cancellationToken);
+                (grant.Scope == "all" || assigned && (grant.Scope == "assigned" || grant.Scope == "project")), cancellationToken);
     }
 }

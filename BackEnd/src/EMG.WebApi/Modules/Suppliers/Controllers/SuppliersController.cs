@@ -4,24 +4,25 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using EMG.Api.Modules.Security.Authorization;
 using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
 
 namespace EMG.Api.Modules.Suppliers.Controllers;
 
 [ApiController]
 [Authorize]
 [Route("api/suppliers")]
-public sealed class SuppliersController(ISuppliersService suppliersService, ISupplierInvoiceService invoiceService) : ControllerBase
+public sealed class SuppliersController(ISuppliersService suppliersService, ISupplierInvoiceService invoiceService, EMG.Infrastructure.Db.EmgDbContext db) : ControllerBase
 {
     [HttpGet]
     [PermissionAuthorize("suppliers.view")]
     public async Task<ActionResult<IReadOnlyList<SupplierSummary>>> GetSuppliers(CancellationToken cancellationToken) =>
-        Ok(await suppliersService.GetSuppliersAsync(CurrentUserId(), HasGlobalProjectAccess(), cancellationToken));
+        Ok(await suppliersService.GetSuppliersAsync(CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", cancellationToken), cancellationToken));
 
     [HttpGet("{id:int}")]
     [PermissionAuthorize("suppliers.view")]
     public async Task<ActionResult<SupplierSummary>> GetSupplier(int id, CancellationToken cancellationToken)
     {
-        var supplier = await suppliersService.GetSupplierAsync(id, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken);
+        var supplier = await suppliersService.GetSupplierAsync(id, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", cancellationToken), cancellationToken);
         return supplier is null ? NotFound() : Ok(supplier);
     }
 
@@ -49,7 +50,7 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
     [HttpGet("{supplierId:int}/supplies")]
     [PermissionAuthorize("suppliers.view")]
     public async Task<ActionResult<IReadOnlyList<SupplySummary>>> GetSupplies(int supplierId, CancellationToken cancellationToken) =>
-        Ok(await suppliersService.GetSuppliesAsync(supplierId, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken));
+        Ok(await suppliersService.GetSuppliesAsync(supplierId, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", cancellationToken), cancellationToken));
 
     [HttpPost("{supplierId:int}/supplies")]
     [PermissionAuthorize("suppliers.supplies-create")]
@@ -58,7 +59,7 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
         if (request.ProjectId <= 0 || string.IsNullOrWhiteSpace(request.ItemName) || string.IsNullOrWhiteSpace(request.Unit) || request.Quantity <= 0 || request.UnitPrice < 0)
             return BadRequest(new { message = "المشروع والبند والوحدة والكمية والسعر مطلوبة بشكل صحيح." });
         SupplySummary? supply;
-        try { supply = await suppliersService.AddSupplyAsync(supplierId, request, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken); }
+        try { supply = await suppliersService.AddSupplyAsync(supplierId, request, CurrentUserId(), await HasGlobalProjectAccess("suppliers.supplies-create", cancellationToken), cancellationToken); }
         catch (DuplicateSupplierTransactionException exception) { return Conflict(new { message = exception.Message }); }
         return supply is null ? NotFound() : Ok(supply);
     }
@@ -73,7 +74,7 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
             return BadRequest(new { message = "بيانات المورد والمشروع والبند والكمية والسعر مطلوبة بشكل صحيح." });
         try
         {
-            var result = await suppliersService.AddInlineSupplyAsync(request, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken);
+            var result = await suppliersService.AddInlineSupplyAsync(request, CurrentUserId(), await HasGlobalProjectAccess("suppliers.supplies-create", cancellationToken), cancellationToken);
             return result is null ? BadRequest(new { message = "بيانات التوريدة أو صلاحية المشروع غير صحيحة." }) : Ok(result);
         }
         catch (DuplicateSupplierException exception)
@@ -92,7 +93,7 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
     {
         try
         {
-            var invoice = await invoiceService.CreateAsync(request, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken);
+            var invoice = await invoiceService.CreateAsync(request, CurrentUserId(), await HasGlobalProjectAccess("suppliers.supplies-create", cancellationToken), cancellationToken);
             return invoice is null ? BadRequest(new { message = "بيانات الفاتورة أو صلاحية المشروع غير صحيحة." }) : Ok(invoice);
         }
         catch (InvalidOperationException exception) { return BadRequest(new { message = exception.Message }); }
@@ -103,7 +104,7 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
     [PermissionAuthorize("suppliers.view")]
     public async Task<ActionResult<SupplierInvoiceSummary>> GetInvoice(int invoiceId, CancellationToken cancellationToken)
     {
-        var invoice = await invoiceService.GetAsync(invoiceId, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken);
+        var invoice = await invoiceService.GetAsync(invoiceId, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", cancellationToken), cancellationToken);
         return invoice is null ? NotFound() : Ok(invoice);
     }
 
@@ -113,7 +114,7 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
     {
         try
         {
-            var invoice = await invoiceService.UpdateAsync(invoiceId, request, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken);
+            var invoice = await invoiceService.UpdateAsync(invoiceId, request, CurrentUserId(), await HasGlobalProjectAccess("transactions.correct", cancellationToken), cancellationToken);
             return invoice is null ? Forbid() : Ok(invoice);
         }
         catch (InvalidOperationException exception) { return Conflict(new { message = exception.Message }); }
@@ -125,7 +126,7 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
     {
         try
         {
-            var deleted = await invoiceService.DeleteAsync(invoiceId, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken);
+            var deleted = await invoiceService.DeleteAsync(invoiceId, CurrentUserId(), await HasGlobalProjectAccess("transactions.cancel", cancellationToken), cancellationToken);
             return deleted ? NoContent() : NotFound();
         }
         catch (InvalidOperationException exception) { return Conflict(new { message = exception.Message }); }
@@ -134,12 +135,12 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
     [HttpGet("{supplierId:int}/obligations")]
     [PermissionAuthorize("suppliers.view")]
     public async Task<ActionResult<IReadOnlyList<SupplierObligationSummary>>> GetObligations(int supplierId, CancellationToken cancellationToken) =>
-        Ok(await suppliersService.GetObligationsAsync(supplierId, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken));
+        Ok(await suppliersService.GetObligationsAsync(supplierId, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", cancellationToken), cancellationToken));
 
     [HttpGet("{supplierId:int}/payments")]
     [PermissionAuthorize("suppliers.view")]
     public async Task<ActionResult<IReadOnlyList<PaymentSummary>>> GetPayments(int supplierId, CancellationToken cancellationToken) =>
-        Ok(await suppliersService.GetPaymentsAsync(supplierId, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken));
+        Ok(await suppliersService.GetPaymentsAsync(supplierId, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", cancellationToken), cancellationToken));
 
     [HttpPost("{supplierId:int}/payments")]
     [PermissionAuthorize("suppliers.payments-create")]
@@ -147,7 +148,7 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
     {
         if (request.Amount <= 0) return BadRequest(new { message = "قيمة الدفع يجب أن تكون أكبر من صفر." });
         PaymentSummary? payment;
-        try { payment = await suppliersService.AddPaymentAsync(supplierId, request, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken); }
+            try { payment = await suppliersService.AddPaymentAsync(supplierId, request, CurrentUserId(), await HasGlobalProjectAccess("suppliers.payments-create", cancellationToken), cancellationToken); }
         catch (Advances.Services.PaymentCustodyException exception) { return Conflict(new { message = exception.Message }); }
         catch (DuplicateSupplierTransactionException exception) { return Conflict(new { message = exception.Message }); }
         catch (InvalidOperationException exception) { return Conflict(new { message = exception.Message }); }
@@ -158,6 +159,11 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
 
     private int? CurrentUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
-    private bool HasGlobalProjectAccess() =>
-        User.IsInRole("admin") || User.IsInRole("director") || User.IsInRole("accountant");
+    private async Task<bool> HasGlobalProjectAccess(string permission, CancellationToken cancellationToken)
+    {
+        if (User.IsInRole("admin")) return true;
+        if (CurrentUserId() is not int userId) return false;
+        return await db.UserRoles.AnyAsync(role => role.UserId == userId && role.User.IsActive &&
+            role.Role.RolePermissions.Any(grant => grant.Permission.Code == permission && grant.Scope == "all"), cancellationToken);
+    }
 }

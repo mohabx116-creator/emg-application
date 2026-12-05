@@ -121,7 +121,7 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
         if (await HistoricalWorkReader.IsLinkedAsync(db, "site-movement", id, cancellationToken) ||
             await db.SupplierInvoices.AnyAsync(item => item.SiteMovementId == id, cancellationToken)) return null;
         var movement = await db.SiteMovements.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
-        if (movement is null || (!isAdmin && (userId is null || !await CanManageAsync(movement, userId.Value, hasOverridePermission, cancellationToken)))) return null;
+        if (movement is null || (!isAdmin && (userId is null || !await CanManageAsync(movement, userId.Value, hasOverridePermission, request, cancellationToken)))) return null;
         if (movement.Status is "محذوف" or "ملغى" || request.ProjectId != movement.ProjectId) return null;
         if (!await ValidateCounterpartyAsync(request, cancellationToken)) return null;
 
@@ -176,9 +176,22 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
     private async Task<bool> HasProjectAccessAsync(int projectId, int userId, CancellationToken cancellationToken) =>
         await db.UserProjectAssignments.AnyAsync(item => item.ProjectId == projectId && item.UserId == userId && item.IsActive, cancellationToken);
 
-    private async Task<bool> CanManageAsync(SiteMovement movement, int userId, bool hasOverridePermission, CancellationToken cancellationToken) =>
-        await HasProjectAccessAsync(movement.ProjectId, userId, cancellationToken) &&
-        (hasOverridePermission || movement.CreatedByUserId == userId);
+    private async Task<bool> CanManageAsync(SiteMovement movement, int userId, bool hasOverridePermission, CreateSiteMovementRequest request, CancellationToken cancellationToken)
+    {
+        if (!await HasProjectAccessAsync(movement.ProjectId, userId, cancellationToken)) return false;
+        if (movement.Status is not ("معتمد" or "مرحّل" or "مقبول فنياً"))
+            return movement.CreatedByUserId == userId || hasOverridePermission;
+        if (!hasOverridePermission) return false;
+
+        var amount = request.Amount ?? (request.Quantity ?? 0m) * (request.UnitPrice ?? 0m);
+        var currency = (request.Currency ?? movement.Currency ?? "EGP").Trim().ToUpperInvariant();
+        var permission = currency == "EGP" ? "transactions.correct" : $"transactions.correct.{currency.ToLowerInvariant()}";
+        return await db.UserRoles.Where(role => role.UserId == userId && role.User.IsActive)
+            .SelectMany(role => role.Role.RolePermissions)
+            .Where(grant => grant.Permission.Code == permission)
+            .AnyAsync(grant => (grant.AmountLimit == null || grant.AmountLimit >= Math.Max(Math.Abs(movement.TotalAmount), Math.Abs(amount))) &&
+                (grant.Scope == "all" || grant.Scope == "assigned" || grant.Scope == "project"), cancellationToken);
+    }
 
     private async Task<bool> ValidateCounterpartyAsync(CreateSiteMovementRequest request, CancellationToken cancellationToken)
     {
