@@ -35,10 +35,12 @@ public sealed class ReportBuilderController(IReportBuilderService service, ILogg
 
         try
         {
+            if (db is null || !int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actorId)) return Forbid();
             var globalExportAccess = await HasGlobalProjectAccess(["reports.view", "reports.export"], cancellationToken);
-            if (!globalExportAccess && db is not null && int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actorId))
+            if (!globalExportAccess)
             {
                 var allowedProjectIds = await db.AccessibleProjectIdsIntersection(actorId, "reports.view", "reports.export").ToArrayAsync(cancellationToken);
+                if (allowedProjectIds.Length == 0) return Forbid();
                 normalizedQuery = normalizedQuery with { ProjectIds = allowedProjectIds.ToList() };
             }
             var preview = await service.PreviewAsync(normalizedQuery, CurrentUserId(), globalExportAccess, cancellationToken,
@@ -65,7 +67,7 @@ public sealed class ReportBuilderController(IReportBuilderService service, ILogg
 
     private async Task<bool> HasGlobalProjectAccess(string[] permissions, CancellationToken ct)
     {
-        if (db is null) return HttpContext?.User?.IsInRole("admin") == true;
+        if (db is null) return false;
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)) return false;
         foreach (var permission in permissions)
             if (!await db.HasGlobalProjectAccessAsync(id, permission, ct)) return false;

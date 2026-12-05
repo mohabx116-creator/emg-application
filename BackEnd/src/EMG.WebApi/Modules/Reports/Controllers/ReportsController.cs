@@ -92,7 +92,7 @@ public sealed class ReportsController(IReportsService reportsService, EmgDbConte
 
     private async Task<bool> HasReportProjectAccess(int projectId, string[] permissions, CancellationToken ct)
     {
-        if (db is null) return true;
+        if (db is null) return false;
         return int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) &&
             await db.AccessibleProjectIdsIntersection(id, permissions).ContainsAsync(projectId, ct);
     }

@@ -16,7 +16,9 @@ public sealed class ReportBuilderService(EmgDbContext db, IAccountingClassificat
             if (userId is null) return Empty(query, "لا توجد صلاحية فعالة لعرض المشاريع.");
             projectsQuery = projectsQuery.Where(project => db.UserProjectAssignments.Any(assignment => assignment.ProjectId == project.Id && assignment.UserId == userId && assignment.IsActive));
         }
-        if (query.ProjectIds is { Count: > 0 }) projectsQuery = projectsQuery.Where(project => query.ProjectIds.Contains(project.Id));
+        // A non-null empty project set is an explicit empty authorization result,
+        // never an instruction to fall back to assigned projects.
+        if (query.ProjectIds is not null) projectsQuery = projectsQuery.Where(project => query.ProjectIds.Contains(project.Id));
         var projects = await projectsQuery.OrderBy(project => project.Code).ThenBy(project => project.Id).Select(project => new ProjectRef(project.Id)).ToListAsync(cancellationToken);
 
         var lines = new List<BuilderLine>();

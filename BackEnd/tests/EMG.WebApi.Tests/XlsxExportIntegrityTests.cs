@@ -3,6 +3,7 @@ using EMG.Api.Modules.Reports.Dtos;
 using EMG.Api.Modules.Reports.Controllers;
 using EMG.Api.Modules.Reports.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Http;
 using System.IO.Compression;
 using System.Globalization;
 using System.Text.Json;
@@ -10,6 +11,12 @@ using System.Xml.Linq;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Validation;
+using System.Security.Claims;
+using EMG.Domain.Entities;
+using EMG.Domain.Security;
+using EMG.Infrastructure.Db;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace EMG.WebApi.Tests;
 
@@ -102,7 +109,26 @@ public sealed class XlsxExportIntegrityTests
     [Fact]
     public async Task ControllerReturnsStructured422ForCapacityFailure()
     {
-        var controller = new ReportsController(new CapacityFailingReportsService());
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var admin = new AppUser { UserName = "xlsx-admin", Email = "xlsx-admin@example.test", IsActive = true };
+        var role = new Role { Name = "admin", DisplayName = "Admin" };
+        db.AddRange(admin, role, new Project { Id = 1, Name = "XLSX", Code = "XLSX" });
+        await db.SaveChangesAsync();
+        db.UserRoles.Add(new UserRole { UserId = admin.Id, RoleId = role.Id });
+        await db.SaveChangesAsync();
+        var controller = new ReportsController(new CapacityFailingReportsService(), db)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, admin.Id.ToString()), new Claim(ClaimTypes.Role, "admin")], "test"))
+                }
+            }
+        };
         var result = await controller.ProjectWorkbook(1, CancellationToken.None);
         var response = Assert.IsType<UnprocessableEntityObjectResult>(result);
         Assert.Equal(422, response.StatusCode);
