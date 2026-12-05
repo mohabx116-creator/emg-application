@@ -153,7 +153,9 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         {
             OriginalPaymentEntityType = "financial-credit", OriginalPaymentEntityId = credit.Id, ProjectId = credit.ProjectId,
             PartyType = credit.PartyType, PartyId = credit.PartyId, Currency = credit.Currency, ResolutionType = "credit-consumption",
-            Amount = amount, RemainingAmount = 0m, RecipientType = "supplier-credit", TargetEntityType = "supplier-supply", TargetEntityId = targetEntityId,
+            Amount = amount, RemainingAmount = 0m,
+            RecipientType = credit.PartyType == "contractor" ? "contractor-credit" : "supplier-credit",
+            TargetEntityType = targetType, TargetEntityId = targetEntityId,
             Reason = reason.Trim(), CreatedByUserId = userId
         };
         db.FinancialResolutions.Add(application);
@@ -268,6 +270,20 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
                 db.FinancialResolutions.Add(resolution); if (item.ResolutionType == "credit") creditResolution ??= resolution; if (item.ResolutionType == "refund") refundTotal += applied; else creditTotal += applied;
                 left -= applied; paymentRemaining -= applied;
                 if (paymentRemaining == 0m) { paymentIndex++; paymentRemaining = paymentIndex < payments.Count ? payments[paymentIndex].Amount - resolvedByPayment.GetValueOrDefault(payments[paymentIndex].Id) : 0m; }
+            }
+        }
+        if (request.CancelUnderlyingWork)
+        {
+            var lines = await db.ContractorStatementLines.Where(line => line.StatementId == statementId).ToListAsync(ct);
+            foreach (var line in lines)
+            {
+                if (line.SourceEntityType != "site-movement")
+                    throw new TransactionValidationException(["إلغاء الالتزام المرتبط بهذا الكشف غير مدعوم لهذا النوع من المصدر."]);
+                var source = await db.SiteMovements.SingleOrDefaultAsync(item => item.Id == line.SourceEntityId && item.ProjectId == statement.ProjectId, ct);
+                if (source is null || source.Status == "ملغى") continue;
+                var previousStatus = source.Status;
+                source.Status = "ملغى";
+                db.WorkflowActions.Add(new WorkflowAction { EntityType = "site-movement", EntityId = source.Id, Action = "إلغاء مع كشف المقاول", FromStatus = previousStatus, ToStatus = "ملغى", UserId = userId, Notes = request.Reason.Trim() });
             }
         }
         statement.Status = "ملغى";

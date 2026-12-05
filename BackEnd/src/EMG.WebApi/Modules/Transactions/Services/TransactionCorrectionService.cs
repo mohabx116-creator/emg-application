@@ -62,6 +62,19 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             var contractorPaymentVersion = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(contractorPaymentState)));
             return new TransactionImpactPreview(type, entityId, contractorPayment.Amount, contractorPaymentProposed, contractorPayment.Amount, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, false, [], contractorPaymentVersion);
         }
+        if (type == "site-movement" && record is SiteMovement movement && movement.Status is not ("ملغى" or "مسودة") &&
+            await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken))
+        {
+            var proposedMovement = ReadDecimal(proposedValues, "TotalAmount") ??
+                ((ReadDecimal(proposedValues, "Quantity") ?? movement.Quantity ?? 0m) * (ReadDecimal(proposedValues, "UnitPrice") ?? movement.UnitPrice ?? 0m));
+            if (proposedMovement <= 0m || proposedMovement != decimal.Round(proposedMovement, 2, MidpointRounding.AwayFromZero))
+                throw new TransactionValidationException(["قيمة حركة الموقع المقترحة يجب أن تكون موجبة وبمنزلتين عشريتين."]);
+            var movementPaid = (await db.ContractorPayments.Where(payment => payment.SiteMovementId == entityId && payment.Status != "ملغى").SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0m) +
+                (await db.SiteMovementSettlementAllocations.Where(allocation => allocation.SiteMovementId == entityId && allocation.Settlement.Status != "ملغى").SumAsync(allocation => (decimal?)allocation.Amount, cancellationToken) ?? 0m);
+            var movementState = JsonSerializer.Serialize(new { movement.Id, movement.TotalAmount, movement.Quantity, movement.UnitPrice, movement.Status, movementPaid });
+            var movementVersion = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(movementState)));
+            return new TransactionImpactPreview(type, entityId, movement.TotalAmount, proposedMovement, movementPaid, proposedMovement - movementPaid, 0m, movement.TotalAmount, proposedMovement, 0m, 0m, 0m, proposedMovement - movementPaid, proposedMovement < movementPaid, proposedMovement < movementPaid ? [$"القيمة المقترحة أقل من المدفوع بمقدار {movementPaid - proposedMovement:0.00}؛ يلزم حل مالي صريح."] : [], movementVersion);
+        }
         if (record is not SupplierSupply supply || IsCancelled(record) ||
             !await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken)) return null;
 
@@ -98,6 +111,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
         await using var transaction = await db.Database.BeginTransactionAsync(type is "site-movement" or "contractor-payment" ? IsolationLevel.ReadCommitted : IsolationLevel.Serializable, cancellationToken);
         await LockSourceProjectAsync(type, entityId, cancellationToken);
+        if (type == "site-movement") await LockContractorStatementsForSourceAsync(entityId, cancellationToken);
         if (type == "site-settlement") await LockSettlementAsync(entityId, cancellationToken);
         if (type == "contractor-payment") await LockContractorPaymentAsync(entityId, cancellationToken);
         var record = await FindAsync(type, entityId, cancellationToken);
@@ -115,7 +129,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         if (record is SupplierSupply { InvoiceId: not null }) throw new TransactionValidationException(["صحح بند التوريد من خلال فاتورة المورد المرتبطة."]);
         if (record is SiteMovement && await db.SupplierInvoices.AnyAsync(i => i.SiteMovementId == entityId, cancellationToken))
             throw new TransactionValidationException(["صحح الحركة من خلال فاتورة المورد المرتبطة."]);
-        if (record is SiteMovement && request.Values.Keys.Any(k => k is "MovementType" or "IsPaid" or "Unit" or "Quantity" or "UnitPrice" or "TotalAmount") &&
+        if (record is SiteMovement && request.Values.Keys.Any(k => k is "MovementType" or "IsPaid") &&
             await db.ContractorStatementLines.AnyAsync(l => l.SourceEntityType == type && l.SourceEntityId == entityId, cancellationToken))
             throw new TransactionValidationException(["لا يمكن تغيير القياس أو القيمة بعد ربط الحركة بكشف مقاول."]);
         if (record is SiteMovement && request.Values.Keys.Any(k => k is "IsPaid" or "MovementType") && await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken))
@@ -150,6 +164,12 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             proposedTotal.ValueKind == JsonValueKind.Number && proposedTotal.TryGetDecimal(out var directTotal) &&
             !request.Values.ContainsKey("Quantity") && !request.Values.ContainsKey("UnitPrice"))
             record.GetType().GetProperty("TotalAmount")?.SetValue(record, decimal.Round(directTotal, 2, MidpointRounding.AwayFromZero));
+        if (type == "site-movement" && request.Values.TryGetValue("TotalAmount", out var movementTotal) &&
+            movementTotal.ValueKind == JsonValueKind.Number && movementTotal.TryGetDecimal(out var directMovementTotal) &&
+            !request.Values.ContainsKey("Quantity") && !request.Values.ContainsKey("UnitPrice"))
+            record.GetType().GetProperty("TotalAmount")?.SetValue(record, decimal.Round(directMovementTotal, 2, MidpointRounding.AwayFromZero));
+        if (type == "site-movement" && record is SiteMovement correctedMovement)
+            await SynchronizeContractorStatementsFromSourceAsync(correctedMovement, cancellationToken);
         await SynchronizeSettlementAllocationAsync(type, record, entityId, cancellationToken);
         if (type == "site-settlement") await SynchronizeSettlementMovementFlagsAsync(entityId, cancellationToken);
         if (!await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken, originalAmount))
@@ -509,6 +529,42 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         var paid = await ContractorSourcePayments.ForStatement(db, statementId).SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
         statement.PreviousPaymentsAmount = decimal.Round(paid, 2);
         statement.NetAmount = decimal.Round(statement.GrossAmount - statement.PreviousPaymentsAmount - statement.DeductionsAmount, 2);
+    }
+
+    private async Task SynchronizeContractorStatementsFromSourceAsync(SiteMovement source, CancellationToken cancellationToken)
+    {
+        var lines = await db.ContractorStatementLines
+            .Where(line => line.SourceEntityType == "site-movement" && line.SourceEntityId == source.Id && line.Statement.Status != "ملغى")
+            .ToListAsync(cancellationToken);
+        if (lines.Count == 0) return;
+        var ordered = lines.OrderBy(line => line.Id).ToList();
+        var oldTotal = ordered.Sum(line => line.GrossAmount);
+        if (oldTotal <= 0m) throw new TransactionValidationException(["لا يمكن مزامنة سطور كشف المقاول دون قيمة مصدر سابقة."]);
+        var remaining = decimal.Round(source.TotalAmount, 2, MidpointRounding.AwayFromZero);
+        for (var index = 0; index < ordered.Count; index++)
+        {
+            var line = ordered[index];
+            var value = index == ordered.Count - 1
+                ? remaining
+                : decimal.Round(source.TotalAmount * line.GrossAmount / oldTotal, 2, MidpointRounding.AwayFromZero);
+            line.GrossAmount = value;
+            remaining -= value;
+        }
+        foreach (var statementId in ordered.Select(line => line.StatementId).Distinct())
+        {
+            var statement = await db.ContractorStatements.SingleAsync(item => item.Id == statementId, cancellationToken);
+            statement.GrossAmount = decimal.Round(ordered.Where(line => line.StatementId == statementId).Sum(line => line.GrossAmount), 2);
+            statement.NetAmount = decimal.Round(statement.GrossAmount - statement.PreviousPaymentsAmount - statement.DeductionsAmount, 2, MidpointRounding.AwayFromZero);
+        }
+    }
+
+    private async Task LockContractorStatementsForSourceAsync(int sourceId, CancellationToken cancellationToken)
+    {
+        var statementIds = await db.ContractorStatementLines
+            .Where(line => line.SourceEntityType == "site-movement" && line.SourceEntityId == sourceId)
+            .Select(line => line.StatementId).Distinct().ToListAsync(cancellationToken);
+        foreach (var statementId in statementIds)
+            await LockContractorStatementAsync(statementId, cancellationToken);
     }
 
     private async Task<int?> EffectiveStatementAsync(ContractorPayment payment, CancellationToken ct) =>

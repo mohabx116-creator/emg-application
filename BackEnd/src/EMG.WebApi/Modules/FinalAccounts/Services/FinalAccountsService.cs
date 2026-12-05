@@ -52,7 +52,7 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
                 (item.SupplyId == null || item.Supply == null || item.Supply.Status != "ملغى"))
             .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
         var supplierCreditApplied = await db.FinancialResolutions
-            .Where(item => item.ProjectId == projectId && item.ResolutionType == "credit-consumption" && item.Status == "فعّال")
+            .Where(item => item.ProjectId == projectId && item.PartyType == "supplier" && item.ResolutionType == "credit-consumption" && item.Status == "فعّال")
             .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
         var historicalSupplierWorks = await db.HistoricalWorkLines.Where(w => w.Batch.ProjectId == projectId && w.SupplierId != null && w.Currency == "EGP").SumAsync(w => w.Amount,cancellationToken);
         var historicalSupplierPaid = await db.HistoricalSettlements.Where(s => s.Batch.ProjectId == projectId && s.SupplierId != null && s.Currency == "EGP").SumAsync(s => s.Amount,cancellationToken);

@@ -25,6 +25,12 @@ def account(project):
     row = call(f"/final-accounts/projects/{project}")
     return tuple(Decimal(str(row[key])) for key in ("totalWorks", "recognizedOwnerFunding", "officeCashBalance"))
 
+def contractor_balance(contractor_id, project):
+    rows = call("/contractors")
+    contractor = next(row for row in rows if row["id"] == contractor_id)
+    balance = next(row for row in contractor["accountBalances"] if row["projectId"] == project and row["currency"] == "EGP")
+    return Decimal(str(balance["outstanding"]))
+
 def assert_account(project, expected, label):
     actual = account(project); assert actual == tuple(map(Decimal, expected)), f"{label}: {actual} != {expected}"; print(label, actual)
 
@@ -47,12 +53,20 @@ statement = call("/contractors/statements", "POST", {"projectId": project, "cont
 sid = statement["id"]
 call(f"/contractors/{contractor}/payments", "POST", {"projectId": project, "contractorStatementId": sid, "amount": 40000, "currency": "EGP", "paymentSource": "مكتب", "reference": f"C-P-{suffix}"})
 assert_account(project, (100000, 200000, 160000), "contractor initial")
+assert contractor_balance(contractor, project) == Decimal("60000")
 preview = call(f"/transactions/contractor-statement/{sid}/impact-preview", "POST", {"values": {"DeductionsAmount": 20000}, "reason": "contractor correction preview"})
 assert Decimal(str(preview["existingPayments"])) == Decimal("40000")
 call(f"/transactions/contractor-statement/{sid}", "PUT", {"values": {"DeductionsAmount": 20000}, "reason": "contractor correction", "previewStateVersion": preview["stateVersion"]})
-assert_account(project, (80000, 200000, 160000), "contractor corrected")
+assert_account(project, (100000, 200000, 160000), "statement deduction")
+assert contractor_balance(contractor, project) == Decimal("40000")
+preview = call(f"/transactions/contractor-statement/{sid}/impact-preview", "POST", {"values": {"DeductionsAmount": 0}, "reason": "restore statement deduction"})
+call(f"/transactions/contractor-statement/{sid}", "PUT", {"values": {"DeductionsAmount": 0}, "reason": "restore statement deduction", "previewStateVersion": preview["stateVersion"]})
+work_preview = call(f"/transactions/site-movement/{work}/impact-preview", "POST", {"values": {"TotalAmount": 80000}, "reason": "actual work correction"})
+call(f"/transactions/site-movement/{work}", "PUT", {"values": {"TotalAmount": 80000}, "reason": "actual work correction", "previewStateVersion": work_preview["stateVersion"]})
+assert_account(project, (80000, 200000, 160000), "actual work corrected")
+assert contractor_balance(contractor, project) == Decimal("40000")
 cancel_preview = call(f"/transactions/contractor-statement/{sid}/impact-preview", "POST", {"values": {}, "reason": "contractor cancellation preview"})
-cancel = call(f"/transactions/contractor-statement/{sid}/cancel-with-resolution", "POST", {"reason": "contractor mixed cancellation", "previewStateVersion": cancel_preview["stateVersion"], "resolutions": [{"resolutionType": "refund", "amount": 15000, "currency": "EGP", "reason": "returned to office"}, {"resolutionType": "credit", "amount": 25000, "currency": "EGP", "reason": "contractor credit"}]})
+cancel = call(f"/transactions/contractor-statement/{sid}/cancel-with-resolution", "POST", {"reason": "contractor mixed cancellation", "previewStateVersion": cancel_preview["stateVersion"], "cancelUnderlyingWork": True, "resolutions": [{"resolutionType": "refund", "amount": 15000, "currency": "EGP", "reason": "returned to office"}, {"resolutionType": "credit", "amount": 25000, "currency": "EGP", "reason": "contractor credit"}]})
 assert_account(project, (0, 200000, 175000), "contractor cancelled")
 assert Decimal(str(cancel["contractorCredit"])) == Decimal("25000")
 credit_id = cancel["creditResolutionId"]
@@ -62,4 +76,5 @@ work2 = call("/site-movements", "POST", {"projectId": project, "contractorId": c
 statement2 = call("/contractors/statements", "POST", {"projectId": project, "contractorId": contractor, "contractId": contract2, "periodFrom": "2026-12-01", "periodTo": "2026-12-31", "currency": "EGP", "lines": [{"contractItemId": item2, "sourceEntityType": "site-movement", "sourceEntityId": work2, "quantity": 1, "unitRate": 30000, "sourceReference": f"C-W2-{suffix}"}]})
 call(f"/transactions/resolutions/{credit_id}/consume", "POST", {"amount": 25000, "reason": "apply contractor credit", "targetEntityType": "contractor-statement", "targetEntityId": statement2["id"]})
 assert_account(project, (30000, 200000, 175000), "contractor credit applied")
+assert contractor_balance(contractor, project) == Decimal("5000")
 print("PRO-04A contractor PostgreSQL/API acceptance: PASS")
