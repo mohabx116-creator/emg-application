@@ -16,7 +16,7 @@ def call(path, method="GET", payload=None):
         csrf = next((c.value for c in jar if c.name == "emg_csrf"), None)
         if csrf: headers["X-CSRF-TOKEN"] = csrf
     try:
-        with session.open(request.Request(api + quote(path, safe="/?=&-"), body, headers, method), timeout=30) as response:
+        with session.open(request.Request(api + quote(path, safe="/?=&-"), body, headers, method=method), timeout=30) as response:
             raw = response.read(); return json.loads(raw) if raw else None
     except error.HTTPError as exc:
         raise AssertionError(f"{method} {path} -> HTTP {exc.code}: {exc.read().decode(errors='replace')}") from exc
