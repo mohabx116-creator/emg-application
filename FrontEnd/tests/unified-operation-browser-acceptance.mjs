@@ -358,7 +358,10 @@ try {
   const uiContract = await apiReq(`contractors/${uiContractor.id}/contracts`, 'POST', { projectId: contractorProject.id, contractNumber: 'PRO04A-C-1', currency: 'EGP' });
   const uiItem = await apiReq(`contractors/contracts/${uiContract.id}/items`, 'POST', { description: 'UI contractor work', unit: 'm', approvedQuantity: 1, unitRate: 100000 });
   const uiWork = await apiReq('site-movements', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, currency: 'EGP', movementType: 'مصروفات', description: 'UI contractor work', expenseCategory: 'تشغيل', unit: 'm', quantity: 1, unitPrice: 100000, isPaid: false });
-  const uiStatement = await apiReq('contractors/statements', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: 'site-movement', sourceEntityId: uiWork.id, quantity: 1, unitRate: 100000, sourceReference: 'PRO04A-C-W' }] });
+  const uiStatement = await apiReq('contractors/statements/draft', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: 'site-movement', sourceEntityId: uiWork.id, quantity: 1, unitRate: 100000, sourceReference: 'PRO04A-C-W' }] });
+  await apiReq(`workflow/contractor-statement/${uiStatement.id}/إرسال`, 'POST', { notes: 'UI contractor acceptance' });
+  await apiReq(`workflow/contractor-statement/${uiStatement.id}/اعتماد`, 'POST', { notes: 'UI contractor acceptance' });
+  await apiReq(`workflow/contractor-statement/${uiStatement.id}/ترحيل`, 'POST', { notes: 'UI contractor acceptance' });
   await apiReq(`contractors/${uiContractor.id}/payments`, 'POST', { projectId: contractorProject.id, contractorStatementId: uiStatement.id, amount: 40000, currency: 'EGP', paymentSource: 'مكتب', reference: 'PRO04A-C-P' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/emg/contractor-statements`, { waitUntil: 'networkidle' });
@@ -388,7 +391,10 @@ try {
   await resolutionDialog.getByRole('button', { name: 'معاينة مالية', exact: true }).click();
   await resolutionDialog.getByRole('button', { name: 'تنفيذ', exact: true }).click();
   const uiTargetWork = await apiReq('site-movements', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, currency: 'EGP', movementType: 'مصروفات', description: 'UI contractor replacement', expenseCategory: 'تشغيل', unit: 'm', quantity: 1, unitPrice: 30000, isPaid: false });
-  const uiTarget = await apiReq('contractors/statements', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: 'site-movement', sourceEntityId: uiTargetWork.id, quantity: 1, unitRate: 30000, sourceReference: 'PRO04A-C-W2' }] });
+  const uiTarget = await apiReq('contractors/statements/draft', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: 'site-movement', sourceEntityId: uiTargetWork.id, quantity: 1, unitRate: 30000, sourceReference: 'PRO04A-C-W2' }] });
+  await apiReq(`workflow/contractor-statement/${uiTarget.id}/إرسال`, 'POST', { notes: 'UI contractor acceptance' });
+  await apiReq(`workflow/contractor-statement/${uiTarget.id}/اعتماد`, 'POST', { notes: 'UI contractor acceptance' });
+  await apiReq(`workflow/contractor-statement/${uiTarget.id}/ترحيل`, 'POST', { notes: 'UI contractor acceptance' });
   await page.getByRole('tab', { name: /نظرة عامة/ }).click();
   await page.getByRole('button', { name: 'تطبيق الائتمان', exact: true }).click();
   resolutionDialog = page.getByRole('dialog').last();
