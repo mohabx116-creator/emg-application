@@ -119,10 +119,13 @@ public sealed class SupplierInvoiceService(EmgDbContext db, IWebHostEnvironment 
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var invoice = await db.SupplierInvoices.Include(item => item.SiteMovement).Include(item => item.Lines).ThenInclude(line => line.SupplierSupply)
             .Include(item => item.Payments).SingleOrDefaultAsync(item => item.Id == invoiceId, cancellationToken);
-        if (invoice is null || !await CanManage(invoice.ProjectId, invoice.CreatedByUserId, invoice.Status, userId, globalAccess,
-                invoice.Lines.Sum(item => item.SupplierSupply.TotalAmount), "transactions.correct", cancellationToken)) return null;
+        if (invoice is null) return null;
+        var originalTotal = invoice.Lines.Sum(item => item.SupplierSupply.TotalAmount);
+        var requestedTotal = request.Lines.Sum(line => decimal.Round(line.Quantity * line.UnitPrice, 2));
+        if (!await CanManage(invoice.ProjectId, invoice.CreatedByUserId, invoice.Status, userId, globalAccess,
+                Math.Max(originalTotal, requestedTotal), "transactions.correct", cancellationToken)) return null;
         var paid = invoice.Payments.Where(payment => payment.Status is "معتمد" or "مرحّل").Sum(payment => payment.Amount);
-        var total = request.Lines.Sum(line => decimal.Round(line.Quantity * line.UnitPrice, 2));
+        var total = requestedTotal;
         if (paid > total) throw new InvalidOperationException("لا يمكن خفض إجمالي الفاتورة عن الدفعات المسجلة.");
         if (request.Lines.Count != invoice.Lines.Count)
             throw new InvalidOperationException("تعديل عدد بنود الفاتورة غير مدعوم بعد تسجيلها؛ أنشئ فاتورة جديدة عند الحاجة.");

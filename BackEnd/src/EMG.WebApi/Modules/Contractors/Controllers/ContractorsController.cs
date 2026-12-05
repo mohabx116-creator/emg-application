@@ -89,8 +89,7 @@ public sealed class ContractorsController(IContractorStatementService service, E
     {
         if (User.IsInRole("admin")) return true;
         if (CurrentUserId() is not int userId) return false;
-        return await db.UserRoles.AnyAsync(role => role.UserId == userId && role.User.IsActive &&
-            role.Role.RolePermissions.Any(grant => grant.Permission.Code == permission && grant.Scope == "all"), cancellationToken);
+        return await db.HasGlobalProjectAccessAsync(userId, permission, cancellationToken);
     }
 
     private async Task<bool> CanPostStatementAsync(int projectId, string currency, decimal amount, CancellationToken cancellationToken)
@@ -98,12 +97,7 @@ public sealed class ContractorsController(IContractorStatementService service, E
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId) || amount <= 0 || currency.Trim().ToUpperInvariant() is not ("EGP" or "USD" or "EUR")) return false;
         if (User.IsInRole("admin")) return true;
 
-        var assigned = await db.UserProjectAssignments.AnyAsync(item => item.UserId == userId && item.ProjectId == projectId && item.IsActive && item.User.IsActive, cancellationToken);
         var permissionCode = currency.Trim().ToUpperInvariant() == "EGP" ? "suppliers.post" : $"suppliers.post.{currency.Trim().ToLowerInvariant()}";
-        return await db.UserRoles.Where(item => item.UserId == userId && item.User.IsActive)
-            .SelectMany(item => item.Role.RolePermissions)
-            .Where(item => item.Permission.Code == permissionCode)
-            .AnyAsync(grant => (grant.AmountLimit == null || amount <= grant.AmountLimit) &&
-                (grant.Scope == "all" || assigned && (grant.Scope == "assigned" || grant.Scope == "project")), cancellationToken);
+        return await db.GrantedAsync(userId, permissionCode, projectId, cancellationToken, amount);
     }
 }

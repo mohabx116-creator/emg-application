@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using EMG.Api.Modules.Projects.Services;
+using EMG.Api.Modules.Security.Authorization;
 using EMG.Api.Modules.SiteMovements.Dtos;
 using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
@@ -185,12 +186,14 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
 
         var amount = request.Amount ?? (request.Quantity ?? 0m) * (request.UnitPrice ?? 0m);
         var currency = (request.Currency ?? movement.Currency ?? "EGP").Trim().ToUpperInvariant();
-        var permission = currency == "EGP" ? "transactions.correct" : $"transactions.correct.{currency.ToLowerInvariant()}";
-        return await db.UserRoles.Where(role => role.UserId == userId && role.User.IsActive)
-            .SelectMany(role => role.Role.RolePermissions)
-            .Where(grant => grant.Permission.Code == permission)
-            .AnyAsync(grant => (grant.AmountLimit == null || grant.AmountLimit >= Math.Max(Math.Abs(movement.TotalAmount), Math.Abs(amount))) &&
-                (grant.Scope == "all" || grant.Scope == "assigned" || grant.Scope == "project"), cancellationToken);
+        var requiredAmount = Math.Max(Math.Abs(movement.TotalAmount), Math.Abs(amount));
+        var currencies = new[] { movement.Currency, currency }.Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var requiredCurrency in currencies)
+        {
+            var permission = requiredCurrency == "EGP" ? "transactions.correct" : $"transactions.correct.{requiredCurrency.ToLowerInvariant()}";
+            if (!await db.GrantedAsync(userId, permission, movement.ProjectId, cancellationToken, requiredAmount)) return false;
+        }
+        return true;
     }
 
     private async Task<bool> ValidateCounterpartyAsync(CreateSiteMovementRequest request, CancellationToken cancellationToken)

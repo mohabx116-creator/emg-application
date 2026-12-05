@@ -163,7 +163,6 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
     {
         if (User.IsInRole("admin")) return true;
         if (CurrentUserId() is not int userId) return false;
-        return await db.UserRoles.AnyAsync(role => role.UserId == userId && role.User.IsActive &&
-            role.Role.RolePermissions.Any(grant => grant.Permission.Code == permission && grant.Scope == "all"), cancellationToken);
+        return await db.HasGlobalProjectAccessAsync(userId, permission, cancellationToken);
     }
 }

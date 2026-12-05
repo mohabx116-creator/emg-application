@@ -17,6 +17,13 @@ internal static class ProjectPermission
     public static Task<bool> CanViewProjectAsync(this EmgDbContext db, int? actor, int projectId, CancellationToken ct) =>
         db.AccessibleProjectIds(actor).ContainsAsync(projectId, ct);
 
+    public static async Task<bool> HasGlobalProjectAccessAsync(this EmgDbContext db, int? actor, string permission, CancellationToken ct)
+    {
+        if (actor is null) return false;
+        var total = await db.Projects.CountAsync(ct);
+        return total > 0 && await db.AccessibleProjectIds(actor, permission).CountAsync(ct) == total;
+    }
+
     public static Task<bool> GrantedAsync(this EmgDbContext db, int? actor, string permission, int? projectId, CancellationToken ct, decimal? amount = null) =>
         db.UserRoles.AnyAsync(r => r.UserId == actor && r.User.IsActive &&
             (r.Role.Name == "admin" || r.Role.RolePermissions.Any(g => g.Permission.Code == permission &&
