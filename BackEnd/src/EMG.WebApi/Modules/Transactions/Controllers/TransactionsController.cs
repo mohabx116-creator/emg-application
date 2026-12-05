@@ -15,6 +15,7 @@ namespace EMG.Api.Modules.Transactions.Controllers;
 public sealed class TransactionsController(ITransactionCorrectionService service, IFinancialResolutionService resolutions, EmgDbContext db) : ControllerBase
 {
     [HttpPut("{entityType}/{entityId:int}")]
+    [HttpPut("contractor-statement/{entityId:int}")]
     public async Task<ActionResult<TransactionOperationResult>> Correct(string entityType, int entityId, TransactionCorrectionRequest request, CancellationToken cancellationToken)
     {
         try
