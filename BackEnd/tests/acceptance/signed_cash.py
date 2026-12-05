@@ -277,7 +277,7 @@ def verify(api, container, database, browser):
 
     financials = numeric_cells(f"/reports/projects/{project}.xlsx", 6)
     assert tuple(financials[k] for k in ("K9","K10","K15","I13")) == (70000,130000,60000,3500)
-    legacy = post("/projects", name="Legacy custody QA", code="QA-UNATTR", officeSharePercentage=20)["id"]
+    legacy = post("/projects", name="Default office policy QA", code="QA-DEFAULT-OFFICE", officeSharePercentage=20)["id"]
     post("/advances", projectId=legacy, amount=50000, currency="EGP", reference="QA-unattributed")
     post("/site-movements", projectId=legacy, amount=50000, currency="EGP", movementType="وارد",
          description="QA legacy owner payment", fundingSource="مالك مباشر")
@@ -290,7 +290,7 @@ def verify(api, container, database, browser):
             summary["netBeforeOfficeShare"]) == (54223, 100000, 45777, 15000)
     cash, = summary["confirmedCashMovements"]
     assert (cash["unattributedReceipts"], cash["confirmedOfficePosition"], cash["confirmedEngineerPosition"],
-            summary["officeCashExpectation"]) == (50000, 0, 0, None)
+            summary["officeCashExpectation"]) == (0, 50000, 0, 50000)
     path = f"/reports/projects/{legacy}.xlsx"
     cells = numeric_cells(path, 6)
     assert tuple(cells[k] for k in ("K9","K10","K15","H13","I13","N12","N13")) == (
