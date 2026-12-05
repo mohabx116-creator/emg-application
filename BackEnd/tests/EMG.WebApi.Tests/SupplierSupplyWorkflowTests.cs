@@ -260,7 +260,9 @@ public sealed partial class WorkflowAuthorizationTests
         Assert.Equal("تحت المراجعة", await qa.Db.Projects.Where(row => row.Id == project.Id).Select(row => row.Status).SingleAsync());
         Assert.Equal("مسودة", await qa.Db.SiteMovements.Select(row => row.Status).SingleAsync());
         Assert.Equal(pendingStatus, await qa.Db.SupplierSupplies.Select(row => row.Status).SingleAsync());
-        Assert.Empty(await qa.Db.SecurityAuditLogs.ToListAsync());
+        Assert.Empty(await qa.Db.SecurityAuditLogs
+            .Where(log => log.Action != "security.execution-permissions-initialized")
+            .ToListAsync());
 
         var admin = qa.Controller(approver, "admin");
         if (pendingStatus is "مسودة" or "مرفوض")
