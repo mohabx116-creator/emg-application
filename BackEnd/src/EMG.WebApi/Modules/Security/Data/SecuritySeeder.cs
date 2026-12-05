@@ -199,6 +199,7 @@ public static class SecuritySeeder
         IReadOnlyDictionary<string, Role> roles,
         IReadOnlySet<string> newlyCreatedRoles)
     {
+        const string executionInitializationAction = "security.execution-permissions-initialized";
         var defaults = new Dictionary<string, string[]>
         {
             ["engineer"] =
@@ -262,9 +263,26 @@ public static class SecuritySeeder
                 .ToListAsync();
             var hasExistingExecutionGrants = existingGrants.Any(grant =>
                 grant.Permission.Code.StartsWith("execution-monitoring.", StringComparison.Ordinal));
+            var executionInitialized = await db.SecurityAuditLogs.AnyAsync(log =>
+                log.Action == executionInitializationAction && log.EntityType == "role" && log.EntityId == role.Id);
+
+            // An existing role with no execution grants is an intentional revocation,
+            // not an invitation to restore the defaults on the next startup.
+            if (!newlyCreatedRoles.Contains(roleName) && !hasExistingExecutionGrants && !executionInitialized)
+            {
+                executionInitialized = true;
+                db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
+                {
+                    Action = executionInitializationAction,
+                    EntityType = "role",
+                    EntityId = role.Id,
+                    Details = "Existing execution-monitoring grants were absent; preserve that state."
+                });
+            }
 
             foreach (var code in codes)
             {
+                if (executionInitialized && code.StartsWith("execution-monitoring.", StringComparison.Ordinal)) continue;
                 if (!newlyCreatedRoles.Contains(roleName) &&
                     (!additiveExecutionCodes.Contains(code) || hasExistingExecutionGrants)) continue;
                 if (!permissions.TryGetValue(code, out var permission) || existingGrants.Any(grant => grant.PermissionId == permission.Id)) continue;
@@ -284,6 +302,19 @@ public static class SecuritySeeder
                     RoleId = role.Id, PermissionId = permission.Id,
                     Scope = grantScope,
                     AmountLimit = priorApproval?.AmountLimit
+                });
+            }
+
+            if (!executionInitialized)
+            {
+                db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
+                {
+                    Action = executionInitializationAction,
+                    EntityType = "role",
+                    EntityId = role.Id,
+                    Details = hasExistingExecutionGrants
+                        ? "Preserved existing execution-monitoring grants."
+                        : "Initialized execution-monitoring grants for a new role."
                 });
             }
         }

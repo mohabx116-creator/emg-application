@@ -112,6 +112,9 @@ public sealed class DirectPostingTests
         var movement = await new SiteMovementsService(db).CreateAsync(
             new CreateSiteMovementRequest(project.Id, null, null, null, null, null, null, null, "مصروفات", "قابل للتصحيح", "مقطوعية", null, null, 100m,
                 null, "COR-1", null, "موقع", null, "نقدي", false), 7, true, CancellationToken.None);
+        var draftMovement = await db.SiteMovements.SingleAsync(item => item.Id == movement!.Id);
+        draftMovement.Status = "مسودة";
+        await db.SaveChangesAsync();
         var service = new TransactionCorrectionService(db);
         using var document = JsonDocument.Parse("{\"Description\":\"تم التصحيح\",\"TotalAmount\":125}");
         var corrected = await service.CorrectAsync("site-movement", movement!.Id,
@@ -123,6 +126,29 @@ public sealed class DirectPostingTests
         Assert.Equal("ملغى", (await db.SiteMovements.SingleAsync(x => x.Id == movement.Id)).Status);
         Assert.Contains(await db.WorkflowActions.ToListAsync(), x => x.EntityType == "site-movement" && x.EntityId == movement.Id);
         Assert.Contains(await db.SecurityAuditLogs.ToListAsync(), x => x.Action == "transaction.cancelled" && x.EntityType == "site-movement" && x.EntityId == movement.Id);
+    }
+
+    [Fact]
+    public async Task CreatorCannotCorrectPostedFinancialRecordWithoutExplicitPermission()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options;
+        await using var db = new EmgDbContext(options);
+        await db.Database.EnsureCreatedAsync();
+        var user = new AppUser { Id = 7, UserName = "posted-creator", Email = "posted-creator@example.test", DisplayName = "Posted creator", PasswordHash = "test-hash" };
+        var project = new Project { Name = "Posted correction QA", Code = "POSTED-CORRECTION-QA" };
+        db.AddRange(user, project);
+        await db.SaveChangesAsync();
+        db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = user.Id, ProjectId = project.Id, IsActive = true });
+        var movement = new SiteMovement { ProjectId = project.Id, CreatedByUserId = user.Id, Description = "Posted", TotalAmount = 100m, Status = "مرحّل" };
+        db.SiteMovements.Add(movement);
+        await db.SaveChangesAsync();
+
+        using var document = JsonDocument.Parse("{\"TotalAmount\":125}");
+        var request = new TransactionCorrectionRequest(document.RootElement.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.Clone()), "");
+        Assert.Null(await new TransactionCorrectionService(db).CorrectAsync("site-movement", movement.Id, request, user.Id, false, false, CancellationToken.None));
+        Assert.Equal(100m, await db.SiteMovements.Where(item => item.Id == movement.Id).Select(item => item.TotalAmount).SingleAsync());
     }
 
     [Fact]
@@ -184,7 +210,7 @@ public sealed class DirectPostingTests
         db.Projects.Add(project);
         await db.SaveChangesAsync();
         db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = 7, ProjectId = project.Id, IsActive = true });
-        var advance = new AdvancePayment { ProjectId = project.Id, ClientName = "Client", PayerName = "Payer", Amount = 100m, Status = "مرحّل", CreatedByUserId = 7 };
+        var advance = new AdvancePayment { ProjectId = project.Id, ClientName = "Client", PayerName = "Payer", Amount = 100m, Status = "مسودة", CreatedByUserId = 7 };
         db.AdvancePayments.Add(advance);
         await db.SaveChangesAsync();
         db.AdvanceAllocations.Add(new AdvanceAllocation { AdvancePaymentId = advance.Id, AccountCategory = "الموقع", Amount = 75m });
@@ -214,6 +240,8 @@ public sealed class DirectPostingTests
         var record = new ExcavationRecord { ProjectId = project.Id, CalculationMethod = "حجم", Length = 2m, Width = 3m, Depth = 4m, CalculatedQuantity = 24m, UnitPrice = 10m, TotalAmount = 240m, Description = "حفر", CreatedByUserId = 7, Status = "مرحّل" };
         db.ExcavationRecords.Add(record);
         await db.SaveChangesAsync();
+        record.Status = "مسودة";
+        await db.SaveChangesAsync();
         using var document = JsonDocument.Parse("{\"Length\":3,\"Width\":3,\"Depth\":4}");
         var corrected = await new TransactionCorrectionService(db).CorrectAsync("excavation", record.Id,
             new TransactionCorrectionRequest(document.RootElement.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.Clone()), ""), 7, false, false, CancellationToken.None);
@@ -237,8 +265,8 @@ public sealed class DirectPostingTests
         db.AddRange(project, supplier);
         await db.SaveChangesAsync();
         db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = 7, ProjectId = project.Id, IsActive = true });
-        var movement = new SiteMovement { ProjectId = project.Id, Description = "حركة", MovementType = "مصروفات", TotalAmount = 100m, CreatedByUserId = 7, Status = "مرحّل" };
-        var payment = new SupplierPayment { SupplierId = supplier.Id, ProjectId = project.Id, Amount = 100m, CreatedByUserId = 7, Status = "مرحّل" };
+        var movement = new SiteMovement { ProjectId = project.Id, Description = "حركة", MovementType = "مصروفات", TotalAmount = 100m, CreatedByUserId = 7, Status = "مسودة" };
+        var payment = new SupplierPayment { SupplierId = supplier.Id, ProjectId = project.Id, Amount = 100m, CreatedByUserId = 7, Status = "مسودة" };
         db.AddRange(movement, payment);
         await db.SaveChangesAsync();
         var advance = new AdvancePayment { ProjectId = project.Id, ClientName = "عميل", PayerName = "دافع", Amount = 200m, Status = "مرحّل" };

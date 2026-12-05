@@ -29,7 +29,7 @@ public sealed class SearchService(EmgDbContext db) : ISearchService
         results.AddRange(await db.Suppliers.AsNoTracking().Where(item =>
                 (db.SupplierInvoices.Any(i => i.SupplierId == item.Id && suppliers.Contains(i.ProjectId)) ||
                  db.SupplierSupplies.Any(i => i.SupplierId == item.Id && suppliers.Contains(i.ProjectId)) ||
-                 db.SupplierPayments.Any(i => i.SupplierId == item.Id && i.ProjectId.HasValue && suppliers.Contains(i.ProjectId.Value)) ||
+                 db.SupplierPayments.Any(i => i.SupplierId == item.Id && (i.ProjectId.HasValue && suppliers.Contains(i.ProjectId.Value) || i.ProjectId == null && i.Supply != null && suppliers.Contains(i.Supply.ProjectId))) ||
                  db.SiteMovements.Any(i => i.SupplierId == item.Id && suppliers.Contains(i.ProjectId)) ||
                  db.HistoricalWorkLines.Any(i => i.SupplierId == item.Id && suppliers.Contains(i.Batch.ProjectId)) ||
                  db.HistoricalSettlements.Any(i => i.SupplierId == item.Id && suppliers.Contains(i.Batch.ProjectId))) &&
@@ -38,6 +38,12 @@ public sealed class SearchService(EmgDbContext db) : ISearchService
 
         results.AddRange(await db.Contractors.AsNoTracking().Where(item =>
                 (db.ContractorContracts.Any(contract => contract.ContractorId == item.Id && contractors.Contains(contract.ProjectId)) ||
+                 db.ContractorPayments.Any(payment => payment.ContractorId == item.Id && contractors.Contains(payment.ProjectId)) ||
+                 db.SiteMovements.Any(movement => movement.ContractorId == item.Id && sitemovementsProjects.Contains(movement.ProjectId)) ||
+                 db.ExcavationRecords.Any(work => work.ContractorId == item.Id && excavationProjects.Contains(work.ProjectId)) ||
+                 db.ConcreteRecords.Any(work => work.ContractorId == item.Id && concreteProjects.Contains(work.ProjectId)) ||
+                 db.SteelRecords.Any(work => work.ContractorId == item.Id && steelProjects.Contains(work.ProjectId)) ||
+                 db.FinishingRecords.Any(work => work.ContractorId == item.Id && finishingProjects.Contains(work.ProjectId)) ||
                  db.HistoricalWorkLines.Any(work => work.ContractorId == item.Id && contractors.Contains(work.Batch.ProjectId)) ||
                  db.HistoricalSettlements.Any(settlement => settlement.ContractorId == item.Id && contractors.Contains(settlement.Batch.ProjectId))) &&
                 (item.Name.Contains(term) || (item.Phone ?? string.Empty).Contains(term) || (item.TaxNumber ?? string.Empty).Contains(term)))

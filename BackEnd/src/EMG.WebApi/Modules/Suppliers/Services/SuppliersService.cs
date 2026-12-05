@@ -17,7 +17,9 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             .Where(item => (item.Status == "معتمد" || item.Status == "مرحّل") && (globalAccess || projectIds.Contains(item.ProjectId)))
             .ToListAsync(cancellationToken);
         var payments = await db.SupplierPayments.AsNoTracking()
-            .Where(item => (item.Status == "معتمد" || item.Status == "مرحّل") && (globalAccess || item.ProjectId.HasValue && projectIds.Contains(item.ProjectId.Value)))
+            .Where(item => (item.Status == "معتمد" || item.Status == "مرحّل") && (globalAccess ||
+                item.ProjectId.HasValue && projectIds.Contains(item.ProjectId.Value) ||
+                item.ProjectId == null && item.Supply != null && projectIds.Contains(item.Supply.ProjectId)))
             .ToListAsync(cancellationToken);
         var specializedSupplies = new List<(int SupplierId, decimal Amount)>();
         specializedSupplies.AddRange((await db.ExcavationRecords.AsNoTracking()

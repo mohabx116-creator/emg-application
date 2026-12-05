@@ -201,9 +201,14 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         if (!inProject && projectId is not null) return false;
         var owner = record.GetType().GetProperty("CreatedByUserId")?.GetValue(record) as int?;
         owner ??= record.GetType().GetProperty("UserId")?.GetValue(record) as int?;
-        if (owner == userId && (inProject || projectId is null)) return true;
+        if (owner == userId && (inProject || projectId is null) && !IsPostedFinancialRecord(type, record)) return true;
         return hasOverridePermission && await HasScopedGrantAsync(record, projectId, userId, permissionCode, cancellationToken, originalAmount);
     }
+
+    private static bool IsPostedFinancialRecord(string type, object record) =>
+        (type is "site-movement" or "excavation" or "concrete" or "steel" or "finishing" or
+            "supplier-supply" or "supplier-payment" or "contractor-payment" or "site-settlement" or "advance-payment") &&
+        StatusOf(record) is "معتمد" or "مرحّل" or "مقبول فنياً";
 
     private async Task<bool> HasScopedGrantAsync(object record, int? projectId, int userId, string permissionCode, CancellationToken cancellationToken, decimal originalAmount)
     {

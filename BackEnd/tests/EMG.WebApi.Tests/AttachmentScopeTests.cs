@@ -158,7 +158,8 @@ public sealed class AttachmentScopeTests
             var role = new Role { Name = name, DisplayName = name };
             if (scope is not null)
             {
-                foreach (var code in new[] { "attachments.view", "attachments.upload" })
+                var moduleCodes = new[] { "projects.view", "site-movements.view", "site-movements.create", "suppliers.view", "suppliers.supplies-create", "suppliers.payments-create", "excavation.view", "excavation.create", "concrete.view", "concrete.create", "steel.view", "steel.create", "finishing.view", "finishing.create", "advances.view", "advances.create", "execution-monitoring.view", "execution-monitoring.updates-create" };
+                foreach (var code in new[] { "attachments.view", "attachments.upload" }.Concat(moduleCodes))
                     role.RolePermissions.Add(new RolePermission
                     {
                         Permission = new Permission { Code = code, DisplayName = code }, Scope = scope

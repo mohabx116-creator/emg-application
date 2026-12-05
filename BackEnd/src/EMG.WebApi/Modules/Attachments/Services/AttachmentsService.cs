@@ -24,7 +24,7 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
     public async Task<IReadOnlyList<AttachmentSummary>> GetAsync(string entityType, int entityId, int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
         var normalizedType = Normalize(entityType);
-        var access = await GetAccessAsync(normalizedType, entityId, userId, isAdmin, PermissionFor(normalizedType, ViewPermission), cancellationToken);
+        var access = await GetAccessAsync(normalizedType, entityId, userId, isAdmin, cancellationToken, false);
         if (access == AttachmentAccess.None) return [];
         return await db.Set<Attachment>().AsNoTracking()
             .Where(item => item.EntityType == normalizedType && item.EntityId == entityId &&
@@ -39,10 +39,10 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
         if (file.Length <= 0 || file.Length > MaxFileSize || !AllowedExtensions.Contains(extension) ||
             (normalizedType == "execution-update" && (!ExecutionImageExtensions.Contains(extension) || !await HasImageSignatureAsync(file, extension, cancellationToken))) ||
             normalizedType == "project-import" ||
-            (await GetAccessAsync(normalizedType, entityId, userId, isAdmin, PermissionFor(normalizedType, UploadPermission), cancellationToken)) == AttachmentAccess.None)
+            (await GetAccessAsync(normalizedType, entityId, userId, isAdmin, cancellationToken, true)) == AttachmentAccess.None)
             return null;
 
-        var access = await GetAccessAsync(normalizedType, entityId, userId, isAdmin, PermissionFor(normalizedType, UploadPermission), cancellationToken);
+        var access = await GetAccessAsync(normalizedType, entityId, userId, isAdmin, cancellationToken, true);
         if (access == AttachmentAccess.None) return null;
         await using var tx = normalizedType == "execution-update" ? await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken) : null;
         if (normalizedType == "execution-update" && db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true)
@@ -104,7 +104,7 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
         var attachment = await db.Set<Attachment>().AsNoTracking().FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (attachment is null) return null;
         if (expectedEntityType is not null && (attachment.EntityType != Normalize(expectedEntityType) || attachment.EntityId != expectedEntityId)) return null;
-        var access = await GetAccessAsync(attachment.EntityType, attachment.EntityId, userId, isAdmin, PermissionFor(attachment.EntityType, ViewPermission), cancellationToken);
+        var access = await GetAccessAsync(attachment.EntityType, attachment.EntityId, userId, isAdmin, cancellationToken, false);
         if (access == AttachmentAccess.None || (access == AttachmentAccess.Own && attachment.UploadedByUserId != userId))
             return null;
         var uploadsRoot = Path.GetFullPath(Path.Combine(environment.ContentRootPath, "uploads"));
@@ -116,7 +116,7 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
     }
 
     private async Task<AttachmentAccess> GetAccessAsync(string entityType, int entityId, int? userId, bool isAdmin,
-        string permissionCode, CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool upload)
     {
         if (userId is not int accountId) return AttachmentAccess.None;
         var projectId = entityType switch
@@ -145,11 +145,14 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
             return AttachmentAccess.None;
         if (isAdmin) return AttachmentAccess.Project;
 
+        var requiredPermissions = RequiredPermissions(entityType, upload);
         var grants = await db.UserRoles
             .Where(link => link.UserId == accountId && link.User.IsActive)
-            .SelectMany(link => link.Role.RolePermissions.Where(grant => grant.Permission.Code == permissionCode)
-                .Select(grant => new { grant.Scope, Role = link.Role.Name }))
+            .SelectMany(link => link.Role.RolePermissions.Where(grant => requiredPermissions.Contains(grant.Permission.Code))
+                .Select(grant => new { Code = grant.Permission.Code, grant.Scope, Role = link.Role.Name }))
             .ToListAsync(cancellationToken);
+        if (!requiredPermissions.All(code => grants.Any(grant => grant.Code == code && grant.Scope is ("all" or "assigned" or "project" or "own"))))
+            return AttachmentAccess.None;
         if (grants.Any(grant => grant.Scope == "all" && grant.Role is "director" or "accountant"))
             return AttachmentAccess.Project;
 
@@ -161,9 +164,24 @@ public sealed class AttachmentsService(EmgDbContext db, IWebHostEnvironment envi
     }
 
     private static string Normalize(string value) => value.Trim().ToLowerInvariant();
-    private static string PermissionFor(string entityType, string ordinaryPermission) => entityType == "execution-update"
-        ? ordinaryPermission == UploadPermission ? "execution-monitoring.updates-create" : "execution-monitoring.view"
-        : ordinaryPermission;
+    private static string[] RequiredPermissions(string entityType, bool upload) =>
+        [upload ? UploadPermission : ViewPermission, ModulePermission(entityType, upload)];
+
+    private static string ModulePermission(string entityType, bool upload) => entityType switch
+    {
+        "project-import" => "projects.view",
+        "supplier-supply" or "supplier-invoice" => upload ? "suppliers.supplies-create" : "suppliers.view",
+        "supplier-payment" or "contractor-payment" => upload ? "suppliers.payments-create" : "suppliers.view",
+        "contractor-statement" => upload ? "suppliers.post" : "suppliers.view",
+        "site-movement" => upload ? "site-movements.create" : "site-movements.view",
+        "excavation" => upload ? "excavation.create" : "excavation.view",
+        "concrete" => upload ? "concrete.create" : "concrete.view",
+        "steel" => upload ? "steel.create" : "steel.view",
+        "finishing" => upload ? "finishing.create" : "finishing.view",
+        "advance-payment" => upload ? "advances.create" : "advances.view",
+        "execution-update" => upload ? "execution-monitoring.updates-create" : "execution-monitoring.view",
+        _ => "projects.view"
+    };
     private static async Task<bool> HasImageSignatureAsync(IFormFile file, string extension, CancellationToken ct)
     {
         await using var stream = file.OpenReadStream();
