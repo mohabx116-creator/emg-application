@@ -186,11 +186,19 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
     private async Task<ContractorStatementSummary?> CreateStatementCoreAsync(CreateStatementRequest request, int? userId, bool globalAccess, string status, string action, string notes, CancellationToken cancellationToken)
     {
         if (request.PeriodFrom.Date > request.PeriodTo.Date || request.Lines is null || request.Lines.Count == 0 || !IsCurrency(request.Currency) ||
-            !await CanAccessProjectAsync(request.ProjectId, userId, globalAccess, cancellationToken)) return null;
+            !await CanAccessProjectAsync(request.ProjectId, userId, globalAccess, cancellationToken))
+        {
+            Console.WriteLine($"CONTRACTOR DRAFT REJECT preflight project={request.ProjectId} user={userId} global={globalAccess} lines={request.Lines?.Count} currency={request.Currency}");
+            return null;
+        }
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         await Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, request.ProjectId, cancellationToken);
         var contract = await db.ContractorContracts.AsNoTracking().SingleOrDefaultAsync(item => item.Id == request.ContractId && item.ProjectId == request.ProjectId && item.ContractorId == request.ContractorId, cancellationToken);
-        if (contract is null || !await db.Contractors.AnyAsync(item => item.Id == request.ContractorId && item.IsActive, cancellationToken) || !string.Equals(contract.Currency, request.Currency.Trim(), StringComparison.OrdinalIgnoreCase)) return null;
+        if (contract is null || !await db.Contractors.AnyAsync(item => item.Id == request.ContractorId && item.IsActive, cancellationToken) || !string.Equals(contract.Currency, request.Currency.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine($"CONTRACTOR DRAFT REJECT contract contractId={request.ContractId} contractor={request.ContractorId} project={request.ProjectId} found={contract is not null} contractCurrency={contract?.Currency} requestCurrency={request.Currency}");
+            return null;
+        }
         var items = await db.ContractorContractItems.AsNoTracking().Where(item => item.ContractId == contract.Id && item.IsActive).ToDictionaryAsync(item => item.Id, cancellationToken);
         var usedQuantities = await db.ContractorStatementLines.AsNoTracking().Where(line => line.ContractItem.ContractId == contract.Id && line.Statement.Status != "مرفوض" && line.Statement.Status != "ملغى")
             .GroupBy(line => line.ContractItemId).Select(group => new { group.Key, Quantity = group.Sum(line => line.Quantity) }).ToDictionaryAsync(item => item.Key, item => item.Quantity, cancellationToken);
@@ -205,7 +213,11 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
             if (requestLine.Currency is not null && !string.Equals(contract.Currency, requestLine.Currency.Trim(), StringComparison.OrdinalIgnoreCase)) return null;
             await LockContractorSourceAsync(sourceType, requestLine.SourceEntityId, cancellationToken);
             var source = await ReadSourceAsync(sourceType, requestLine.SourceEntityId, request.ProjectId, cancellationToken);
-            if (source is null || source.Quantity is null || source.Quantity <= 0 || source.Status is not ("معتمد" or "مرحّل") || requestLine.Quantity > source.Quantity || !string.Equals(source.Unit, item.Unit, StringComparison.OrdinalIgnoreCase) || requestLine.UnitRate != item.UnitRate || requestLine.UnitRate < 0 || !string.Equals(source.Currency, contract.Currency, StringComparison.OrdinalIgnoreCase) || source.HasCompetingGeneralObligation) return null;
+            if (source is null || source.Quantity is null || source.Quantity <= 0 || source.Status is not ("معتمد" or "مرحّل") || requestLine.Quantity > source.Quantity || !string.Equals(source.Unit, item.Unit, StringComparison.OrdinalIgnoreCase) || requestLine.UnitRate != item.UnitRate || requestLine.UnitRate < 0 || !string.Equals(source.Currency, contract.Currency, StringComparison.OrdinalIgnoreCase) || source.HasCompetingGeneralObligation)
+            {
+                Console.WriteLine($"CONTRACTOR DRAFT REJECT source type={sourceType} id={requestLine.SourceEntityId} found={source is not null} qty={source?.Quantity} status={source?.Status} sourceUnit={source?.Unit} itemUnit={item.Unit} lineRate={requestLine.UnitRate} itemRate={item.UnitRate} sourceCurrency={source?.Currency} contractCurrency={contract.Currency} competing={source?.HasCompetingGeneralObligation}");
+                return null;
+            }
             if (source.ContractorId is not null && source.ContractorId != request.ContractorId) return null;
             var sourceKey = $"{sourceType}:{requestLine.SourceEntityId}";
             if (sourceKeys.Contains(sourceKey) || lines.Any(line => $"{line.SourceEntityType}:{line.SourceEntityId}".Equals(sourceKey, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("تم استخدام حركة العمل المعتمدة في كشف سابق ولا يمكن اعتمادها مرة أخرى.");
