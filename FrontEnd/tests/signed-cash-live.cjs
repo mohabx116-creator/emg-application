@@ -27,7 +27,8 @@ async function main() {
           if (module === 'supplier') {
             await page.getByRole('tab', {name:'إضافة حركة'}).click();
             form = page.locator('form').filter({has:page.getByRole('button',{name:'حفظ الدفعة'})});
-            await select(form.getByRole('combobox').nth(1), /Materials/);
+            await form.getByRole('combobox').nth(1).click();
+            await page.locator('li[role="option"][data-value^="source:supplier-supply:"]').filter({hasText:'Materials'}).click();
           } else {
             if (module === 'contractor') {
               if (width === 390) await page.getByRole('button',{name:'فتح حساب المقاول'}).click();
