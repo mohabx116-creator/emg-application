@@ -16,11 +16,11 @@ public sealed class TransactionsController(ITransactionCorrectionService service
 {
     [HttpPut("{entityType}/{entityId:int}")]
     [HttpPut("contractor-statement/{entityId:int}")]
-    public async Task<ActionResult<TransactionOperationResult>> Correct(string entityType, int entityId, TransactionCorrectionRequest request, CancellationToken cancellationToken)
+    public async Task<ActionResult<TransactionOperationResult>> Correct(string? entityType, int entityId, TransactionCorrectionRequest request, CancellationToken cancellationToken)
     {
         try
         {
-            var result = await service.CorrectAsync(entityType, entityId, request, CurrentUserId(), GlobalAccess(), await HasPermissionAsync("transactions.correct"), cancellationToken, "transactions.correct");
+            var result = await service.CorrectAsync(entityType ?? "contractor-statement", entityId, request, CurrentUserId(), GlobalAccess(), await HasPermissionAsync("transactions.correct"), cancellationToken, "transactions.correct");
             return result is null ? BadRequest(new { message = "التصحيح غير مسموح أو السجل غير موجود." }) : Ok(result);
         }
         catch (TransactionValidationException exception) { return UnprocessableEntity(new { message = exception.Message, checks = exception.Errors }); }
