@@ -161,7 +161,7 @@ try {
   const allProjects = await apiReq('projects');
   const legacyProj = allProjects.find((p) => !p.projectType);
   const receiptUiProject = await apiReq('projects', 'POST', {
-    name: 'Default office receipt UI CI', code: 'CI-DEFAULT-OFFICE', clientName: 'CI Owner', officeSharePercentage: 0
+    name: 'Default office receipt UI CI', code: 'CI-DEFAULT-OFFICE', clientName: 'CI Owner', projectType: 'Structural', officeSharePercentage: 0
   });
 
   browser = await chromium.launch({ headless: true });
