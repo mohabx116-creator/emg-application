@@ -35,3 +35,12 @@ Both paths are authorized checkouts of `git@github.com:mohabx116-creator/emg-app
   - **Antigravity** owns UI/UX, visual design, responsive layouts, accessibility, visual asset optimization, and presentation-layer interaction.
   - **Codex** owns technical implementation, business logic, API contracts, authentication, permissions, financial integrity, validation, cache management, and application reliability.
   - For shared findings, Antigravity implements presentation-layer improvements only without altering business logic or API contracts, and hands off technical fixes to Codex with exact reproduction steps, file references, and regression requirements.
+
+## Permanent Production Deployment Protocol — Codex & Antigravity
+
+- Treat explicit production-deployment requests, including `ننشر`, `انشر`, `يلا ننشر`, `ارفع على اللايف`, `Deploy`, `Deploy to production`, `publish to production`, and equivalent wording, as requests to use the shared EMG production deployment workflow.
+- Before any production mutation, load `.agents/skills/emg-production-deployment/SKILL.md` and read the canonical runbook at `docs/DEP-08.3-Deployment-Runbook.md` from the accepted source revision.
+- Codex and Antigravity may execute an owner-authorized production deployment. The existing UI/UX versus technical responsibility separation does not prevent either agent from following the complete deployment protocol.
+- Execute the established workflow end to end: synchronize and verify the accepted release, inspect the live stack, verify immutable images and backup evidence, perform the required authentication and health gates, deploy only the approved application services, verify post-deployment integrity, and preserve application-only rollback. Do not merely propose commands or invent a parallel procedure.
+- Stop only for a genuine unresolved safety failure, such as an identity mismatch, missing or unverifiable recovery point, image/source mismatch, failed authentication or health gate, incompatible Compose configuration, unexpected migration, or unsafe rollback state. Do not invent new prerequisites when the canonical runbook already defines the gate.
+- No production deployment is implied by reading this section or the skill; owner authorization for the specific release and environment remains mandatory immediately before mutation.
