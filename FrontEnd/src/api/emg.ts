@@ -14,8 +14,11 @@ export type EmgProject = {
   name: string;
   code: string;
   projectType?: EmgProjectType | null;
+  officeSharePercentage?: number | null;
   executionSections?: string[];
   clientName: string;
+  ownerName?: string;
+  payerName?: string;
   location: string;
   status: string;
   engineerName: string;
@@ -816,6 +819,10 @@ export async function createEmgProject(payload: Record<string, unknown>): Promis
 export async function getEmgProject(id: number): Promise<EmgProject> {
   const response = await axios.get<EmgProject>(`/api/projects/${id}`);
   return response.data;
+}
+
+export async function updateEmgProject(id: number, payload: Record<string, unknown>): Promise<EmgProject> {
+  return (await axios.put<EmgProject>(`/api/projects/${id}`, payload)).data;
 }
 
 export async function approveEmgProjectImport(id: number, notes?: string): Promise<EmgProject> {

@@ -27,5 +27,7 @@ public sealed record ProjectSummary(
     public IReadOnlyList<EMG.Api.Modules.FinalAccounts.Dtos.SectionFinancialSummary> Sections { get; init; } = [];
     public string CashBalanceStatus { get; init; } = "الحساب متوازن";
     public string? ProjectType { get; init; }
+    public string OwnerName { get; init; } = string.Empty;
+    public string PayerName { get; init; } = string.Empty;
     public IReadOnlyList<string> ExecutionSections { get; init; } = [];
 }

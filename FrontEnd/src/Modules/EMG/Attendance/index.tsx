@@ -30,7 +30,7 @@ import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import { checkInAttendance, checkOutAttendance, correctEmgTransaction, deleteEmgTransaction, EmgAttendance as AttendanceRecord, getEmgAttendance, getTodayAttendance } from 'api/emg';
 import { getLocalIsoDate } from 'utils/emgFormatting';
 import useAuth from 'hooks/useAuth';
-import { hasAnyPermission } from '../roleAccess';
+import { hasAnyPermission, hasRole } from '../roleAccess';
 
 const formatTime = (value: string | null) =>
   value ? new Date(value).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : '—';
@@ -46,8 +46,9 @@ const toLocalDateTimeInput = (value: string | null) => {
 
 export default function EmgAttendance() {
   const { user } = useAuth();
-  const canCheckIn = hasAnyPermission(user, ['attendance.check-in', 'attendance.manage']);
-  const canCheckOut = hasAnyPermission(user, ['attendance.check-out', 'attendance.manage']);
+  const canPersonalAttendance = !hasRole(user, 'admin') && !hasRole(user, 'director');
+  const canCheckIn = canPersonalAttendance && hasAnyPermission(user, ['attendance.check-in', 'attendance.manage']);
+  const canCheckOut = canPersonalAttendance && hasAnyPermission(user, ['attendance.check-out', 'attendance.manage']);
   const canCorrect = hasAnyPermission(user, ['transactions.correct', 'attendance.manage']);
   const canCancel = hasAnyPermission(user, ['transactions.cancel', 'attendance.manage']);
   const [attendance, setAttendance] = useState<AttendanceRecord | null>(null);
@@ -254,7 +255,7 @@ export default function EmgAttendance() {
                     />
                   </Box>
 
-                  <Stack direction={{ xs: 'column', sm: 'row', md: 'column' }} spacing={1.25} sx={{ flexShrink: 0, width: { xs: '100%', sm: 'auto' } }}>
+                  {canPersonalAttendance && <Stack direction={{ xs: 'column', sm: 'row', md: 'column' }} spacing={1.25} sx={{ flexShrink: 0, width: { xs: '100%', sm: 'auto' } }}>
                     <Button
                       variant="contained"
                       color="secondary"
@@ -275,7 +276,7 @@ export default function EmgAttendance() {
                     >
                       تسجيل الانصراف
                     </Button>
-                  </Stack>
+                  </Stack>}
                 </Stack>
               </MainCard>
             </Grid>

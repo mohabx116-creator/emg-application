@@ -12,18 +12,18 @@ namespace EMG.Api.Modules.Advances.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/advances")]
-public sealed class AdvancesController(IAdvancesService advancesService) : ControllerBase
+public sealed class AdvancesController(IAdvancesService advancesService, EmgDbContext db) : ControllerBase
 {
     [HttpGet]
     [PermissionAuthorize("advances.view")]
     public async Task<ActionResult<IReadOnlyList<AdvanceSummary>>> Get(int? projectId, CancellationToken cancellationToken) =>
-        Ok(await advancesService.GetAsync(projectId, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken));
+        Ok(await advancesService.GetAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess("advances.view", cancellationToken), cancellationToken));
 
     [HttpGet("ledger")]
     [PermissionAuthorize("advances.view")]
     public async Task<ActionResult<AdvanceLedger>> Ledger(int? projectId, CancellationToken cancellationToken)
     {
-        var ledger = await advancesService.GetLedgerAsync(projectId,CurrentUserId(),HasGlobalProjectAccess(),cancellationToken);
+        var ledger = await advancesService.GetLedgerAsync(projectId,CurrentUserId(),await HasGlobalProjectAccess("advances.view", cancellationToken),cancellationToken);
         return ledger is null ? NotFound() : Ok(ledger);
     }
 
@@ -32,7 +32,7 @@ public sealed class AdvancesController(IAdvancesService advancesService) : Contr
     public async Task<ActionResult<AdvanceSummary>> Create(CreateAdvanceRequest request, CancellationToken cancellationToken)
     {
         if (request.ProjectId <= 0 || request.Amount <= 0) return BadRequest(new { message = "المشروع وقيمة الدفعة مطلوبان بشكل صحيح." });
-        var globalAccess = request.ReceivingCustody == null ? HasGlobalProjectAccess() : User.IsInRole("admin");
+        var globalAccess = request.ReceivingCustody == null ? await HasGlobalProjectAccess("advances.create", cancellationToken) : User.IsInRole("admin");
         var result = await advancesService.CreateAsync(request, CurrentUserId(), globalAccess, cancellationToken);
         return result is null ? BadRequest(new { message = "المشروع غير موجود أو لا تملك صلاحية الوصول إليه." }) : Ok(result);
     }
@@ -52,13 +52,13 @@ public sealed class AdvancesController(IAdvancesService advancesService) : Contr
     [HttpGet("{advanceId:int}/allocations")]
     [PermissionAuthorize("advances.view")]
     public async Task<ActionResult<IReadOnlyList<AllocationSummary>>> GetAllocations(int advanceId, CancellationToken cancellationToken) =>
-        Ok(await advancesService.GetAllocationsAsync(advanceId, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken));
+        Ok(await advancesService.GetAllocationsAsync(advanceId, CurrentUserId(), await HasGlobalProjectAccess("advances.view", cancellationToken), cancellationToken));
 
     [HttpGet("{advanceId:int}/allocation-targets")]
     [PermissionAuthorize("advances.allocate")]
     public async Task<ActionResult<IReadOnlyList<AllocationTarget>>> Targets(int advanceId, CancellationToken cancellationToken)
     {
-        var targets = await advancesService.GetAllocationTargetsAsync(advanceId, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken);
+        var targets = await advancesService.GetAllocationTargetsAsync(advanceId, CurrentUserId(), await HasGlobalProjectAccess("advances.allocate", cancellationToken), cancellationToken);
         return targets is null ? NotFound() : Ok(targets);
     }
 
@@ -66,13 +66,13 @@ public sealed class AdvancesController(IAdvancesService advancesService) : Contr
     [PermissionAuthorize("advances.allocate")]
     public async Task<ActionResult<AllocationSummary>> Allocate(int advanceId, AllocateAdvanceRequest request, CancellationToken cancellationToken)
     {
-        var result = await advancesService.AllocateAsync(advanceId, request, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken);
+        var result = await advancesService.AllocateAsync(advanceId, request, CurrentUserId(), await HasGlobalProjectAccess("advances.allocate", cancellationToken), cancellationToken);
         return result is null ? BadRequest(new { message = "بيانات التخصيص غير صحيحة أو لا ترتبط بنفس المشروع." }) : Ok(result);
     }
 
-    private bool HasGlobalProjectAccess() =>
-        HttpContext?.User?.IsInRole("admin") == true ||
-        HttpContext?.User?.IsInRole("director") == true ||
-        HttpContext?.User?.IsInRole("accountant") == true;
+    private Task<bool> HasGlobalProjectAccess(string permission, CancellationToken ct) =>
+        int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
+            ? db.HasGlobalProjectAccessAsync(id, permission, ct)
+            : Task.FromResult(false);
     private int? CurrentUserId() => HttpContext?.User is not null && int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 }

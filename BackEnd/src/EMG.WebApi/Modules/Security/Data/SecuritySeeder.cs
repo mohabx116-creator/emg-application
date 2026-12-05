@@ -85,7 +85,7 @@ public static class SecuritySeeder
             new Permission { Code = "suppliers.supplies-accept-technical", DisplayName = "قبول توريدة المورد فنياً" },
             new Permission { Code = "suppliers.supplies-approve-financial", DisplayName = "اعتماد توريدة المورد مالياً" },
             new Permission { Code = "suppliers.reject", DisplayName = "رفض حركة المورد" },
-            new Permission { Code = "suppliers.post", DisplayName = "ترحيل حركة المورد" },
+            new Permission { Code = "suppliers.post", DisplayName = "ترحيل كشف المقاول" },
             new Permission { Code = "suppliers.export", DisplayName = "تصدير حسابات الموردين" },
             new Permission { Code = "advances.view", DisplayName = "عرض الدفعات تحت الحساب" },
             new Permission { Code = "advances.create", DisplayName = "تسجيل دفعة تحت الحساب" },
@@ -148,6 +148,9 @@ public static class SecuritySeeder
         {
             if (!await db.Permissions.AnyAsync(item => item.Code == permission.Code)) db.Permissions.Add(permission);
         }
+        var contractorPostPermissions = await db.Permissions.Where(item => item.Code == "suppliers.post" || item.Code == "suppliers.post.usd" || item.Code == "suppliers.post.eur").ToListAsync();
+        foreach (var permission in contractorPostPermissions)
+            permission.DisplayName = permission.Code.EndsWith(".usd", StringComparison.OrdinalIgnoreCase) ? "ترحيل كشف المقاول (USD)" : permission.Code.EndsWith(".eur", StringComparison.OrdinalIgnoreCase) ? "ترحيل كشف المقاول (EUR)" : "ترحيل كشف المقاول (EGP)";
 
         var roleDefinitions = new Dictionary<string, string>
         {

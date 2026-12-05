@@ -39,6 +39,7 @@ import EngineerMobileDashboard from './EngineerMobileDashboard';
 import { withAlpha } from 'utils/colorUtils';
 import {
   hasAnyPermission,
+  hasRole,
   isSiteEngineer,
   resolvePrimaryRole,
   roleSubtitle,
@@ -380,6 +381,7 @@ export default function EmgDashboard() {
   const canMigrateData = hasAnyPermission(user, ['data.migrate']);
   const canImportApprovedHistory = hasAnyPermission(user, ['project-imports.import-approved-history']);
   const canReadAttendance = hasAnyPermission(user, ['attendance.manage', 'attendance.view']);
+  const canPersonalAttendance = !hasRole(user, 'admin') && !hasRole(user, 'director');
   const canReadNotifications = hasAnyPermission(user, ['notifications.view']);
 
   const canSiteMovements = hasAnyPermission(user, ['site-movements.view', 'site-movements.create', 'site-movements.manage']);
@@ -904,7 +906,7 @@ export default function EmgDashboard() {
                 })}
               </Stack>
             )}
-            {canReadAttendance && !attendance && (
+            {canReadAttendance && canPersonalAttendance && !attendance && (
               <Box sx={{ mt: 2 }}>
                 <Button fullWidth component={Link} to="/emg/attendance" variant="contained" startIcon={<IconClock size={18} />}>
                   تسجيل حضور اليوم

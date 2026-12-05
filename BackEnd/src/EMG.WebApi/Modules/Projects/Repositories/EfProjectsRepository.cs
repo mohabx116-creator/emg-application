@@ -178,6 +178,8 @@ public sealed class EfProjectsRepository(EmgDbContext db) : IProjectsRepository
         project.Id, project.Name, project.Code, project.ClientName ?? string.Empty, project.Location ?? string.Empty,
         project.Status, project.EngineerName ?? string.Empty, 0, 0, 0)
     {
+        OwnerName = project.OwnerName ?? string.Empty,
+        PayerName = project.PayerName ?? string.Empty,
         ProjectType = project.ProjectType,
         ExecutionSections = project.ProjectType == null ? Array.Empty<string>() : ProjectTypeCatalog.DefaultSections(project.ProjectType)
     };

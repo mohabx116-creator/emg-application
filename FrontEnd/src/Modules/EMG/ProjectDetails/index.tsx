@@ -9,8 +9,13 @@ import {
   Button,
   Chip,
   Divider,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Grid,
   InputAdornment,
+  MenuItem,
   Skeleton,
   Stack,
   Table,
@@ -51,6 +56,7 @@ import {
   getEmgProjectAudit,
   getEmgProjectReport,
   getEmgSiteMovements,
+  updateEmgProject,
 } from 'api/emg';
 import useAuth from 'hooks/useAuth';
 import useConfig from 'hooks/useConfig';
@@ -114,6 +120,7 @@ function ProjectDetails({ id }: { id: number }) {
   const canViewReports = hasPermission(user, 'reports.view');
   const canViewExecution = hasPermission(user, 'execution-monitoring.view');
   const canExport = hasPermission(user, 'reports.export');
+  const canEditProject = hasPermission(user, 'projects.update');
   const allowedSections = workSections.filter(({ permission }) => hasPermission(user, permission));
   const invalidId = !Number.isInteger(id) || id <= 0;
 
@@ -121,6 +128,10 @@ function ProjectDetails({ id }: { id: number }) {
   const [projectError, setProjectError] = useState<'unavailable' | 'request' | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [financialRevision, refreshFinancials] = useState(0);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState({ name: '', clientName: '', ownerName: '', payerName: '', location: '', status: '', engineerName: '' });
 
   useEffect(() => {
     if (invalidId) return;
@@ -147,6 +158,24 @@ function ProjectDetails({ id }: { id: number }) {
     } finally {
       setDownloading(false);
     }
+  };
+
+  const openEdit = () => {
+    if (!project || !canEditProject) return;
+    setEditError(null);
+    setEditForm({ name: project.name, clientName: project.clientName, ownerName: project.ownerName || '', payerName: project.payerName || '', location: project.location, status: project.status, engineerName: project.engineerName });
+    setEditOpen(true);
+  };
+
+  const saveEdit = async () => {
+    if (!project || !canEditProject || !editForm.name.trim()) return;
+    setEditSaving(true); setEditError(null);
+    try {
+      const updated = await updateEmgProject(id, { ...editForm, code: project.code, officeSharePercentage: project.officeSharePercentage ?? 0, projectType: project.projectType ?? null });
+      setProject(updated); setEditOpen(false);
+    } catch (error: any) {
+      setEditError(error?.response?.data?.message || 'تعذر حفظ بيانات المشروع.');
+    } finally { setEditSaving(false); }
   };
 
   if (invalidId) return <Alert severity="error">{isArabic ? 'رقم المشروع غير صحيح.' : 'Invalid project ID.'}</Alert>;
@@ -238,6 +267,7 @@ function ProjectDetails({ id }: { id: number }) {
           </Stack>
 
           <Stack direction="row" useFlexGap flexWrap="wrap" spacing={1} sx={{ flexShrink: 0 }}>
+            {canEditProject && <Button size="small" variant="outlined" onClick={openEdit} sx={{ borderRadius: 2, fontWeight: 700 }}>تعديل البيانات</Button>}
             {canExport && (
               <Button
                 size="small"
@@ -354,6 +384,20 @@ function ProjectDetails({ id }: { id: number }) {
       {hasPermission(user, 'final-accounts.view') && <OfficeFeePayments projectId={id} arabic={isArabic} onChange={() => refreshFinancials(v => v + 1)} />}
       <FinancialPanels key={financialRevision} project={project} canViewReports={canViewReports} isArabic={isArabic} allowedSections={allowedSections} />
       {hasPermission(user, 'custody.view') && <CustodyTransfers projectId={id} arabic={isArabic} changed={() => refreshFinancials(v => v + 1)} />}
+      <Dialog open={editOpen} onClose={() => !editSaving && setEditOpen(false)} fullWidth maxWidth="sm" dir="rtl">
+        <DialogTitle>تعديل بيانات المشروع</DialogTitle>
+        <DialogContent dividers>
+          {editError && <Alert severity="error" sx={{ mb: 2 }}>{editError}</Alert>}
+          <Stack spacing={1.5} sx={{ pt: 1 }}>
+            {([['name', 'اسم المشروع'], ['clientName', 'اسم العميل'], ['ownerName', 'اسم المالك'], ['payerName', 'اسم الدافع'], ['location', 'الموقع'], ['engineerName', 'المهندس']] as const).map(([key, label]) => <TextField key={key} fullWidth label={label} value={editForm[key]} onChange={(event) => setEditForm((current) => ({ ...current, [key]: event.target.value }))} disabled={editSaving} required={key === 'name'} />)}
+            <TextField select fullWidth label="الحالة" value={editForm.status} onChange={(event) => setEditForm((current) => ({ ...current, status: event.target.value }))} disabled={editSaving}>
+              {['نشط', 'مفتوح', 'مغلق'].map((status) => <MenuItem key={status} value={status}>{status}</MenuItem>)}
+            </TextField>
+            <Typography variant="caption" color="text.secondary">النسبة ونوع المشروع والكود وحقول العهدة لا تُعدّل من هذا النموذج؛ تتطلب صلاحية الحقول الحساسة على الخادم.</Typography>
+          </Stack>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setEditOpen(false)} disabled={editSaving}>إلغاء</Button><Button variant="contained" onClick={saveEdit} disabled={editSaving || !editForm.name.trim()}>حفظ</Button></DialogActions>
+      </Dialog>
     </Box>
   );
 }
@@ -828,6 +872,6 @@ function FinancialPanels({
           </MainCard>
         </Grid>
       </Grid>}
-    </>
+      </>
   );
 }

@@ -21,7 +21,7 @@ public sealed class ReportBuilderController(IReportBuilderService service, ILogg
     public async Task<ActionResult<ReportBuilderPreview>> Preview([FromBody] ReportBuilderQuery query, CancellationToken cancellationToken)
     {
         if (!TryNormalizeCurrency(query, out var normalized, out var error)) return BadRequest(error);
-        return Ok(await service.PreviewAsync(normalized, CurrentUserId(), await HasGlobalProjectAccess(cancellationToken), cancellationToken));
+        return Ok(await service.PreviewAsync(normalized, CurrentUserId(), await HasGlobalProjectAccess("reports.view", cancellationToken), cancellationToken));
     }
 
     [HttpPost("export.xlsx")]
@@ -34,7 +34,7 @@ public sealed class ReportBuilderController(IReportBuilderService service, ILogg
 
         try
         {
-            var preview = await service.PreviewAsync(normalizedQuery, CurrentUserId(), await HasGlobalProjectAccess(cancellationToken), cancellationToken,
+            var preview = await service.PreviewAsync(normalizedQuery, CurrentUserId(), await HasGlobalProjectAccess("reports.export", cancellationToken), cancellationToken,
                 includeProjectAmounts: request.Presentation != "custom");
             var workbook = ReportBuilderXlsxWriter.Build(preview, request.Presentation, cancellationToken);
             return File(workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "emg-financial-report.xlsx");
@@ -56,11 +56,11 @@ public sealed class ReportBuilderController(IReportBuilderService service, ILogg
         }
     }
 
-    private async Task<bool> HasGlobalProjectAccess(CancellationToken ct)
+    private async Task<bool> HasGlobalProjectAccess(string permission, CancellationToken ct)
     {
         if (db is null) return HttpContext?.User?.IsInRole("admin") == true;
         return int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) &&
-            await db.HasGlobalProjectAccessAsync(id, "reports.view", ct);
+            await db.HasGlobalProjectAccessAsync(id, permission, ct);
     }
     private int? CurrentUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 

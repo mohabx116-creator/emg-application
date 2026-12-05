@@ -4,9 +4,12 @@ import { IconX } from '@tabler/icons-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useTodayAttendanceCache } from 'hooks/useEmgData';
 import { getLocalIsoDate } from 'utils/emgFormatting';
+import useAuth from 'hooks/useAuth';
+import { hasRole } from 'Modules/EMG/roleAccess';
 
 export default function AttendancePrompt() {
   const { pathname } = useLocation();
+  const { user } = useAuth();
   const { data: attendance, isLoading } = useTodayAttendanceCache(true);
   const dismissKey = `emg-attendance-prompt-dismissed:${getLocalIsoDate()}`;
   const [dismissed, setDismissed] = useState(() => {
@@ -22,7 +25,7 @@ export default function AttendancePrompt() {
     pathname === '/emg/dashboard' ||
     pathname === '/emg/projects';
 
-  if (isLoading || attendance !== null || dismissed || !isRelevantPage) {
+  if (isLoading || attendance !== null || dismissed || !isRelevantPage || hasRole(user, 'admin') || hasRole(user, 'director')) {
     return null;
   }
 
