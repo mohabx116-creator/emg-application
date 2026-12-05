@@ -32,6 +32,9 @@ session.open(api + "/account/csrf", timeout=30).close()
 email = os.environ["Security__BootstrapAdmin__Email"]
 password = os.environ["Security__BootstrapAdmin__Password"]
 call("/account/login", "POST", {"email": email, "password": password})
+changed = password + "R1!"
+call("/account/change-password", "POST", {"currentPassword": password, "newPassword": changed})
+call("/account/login", "POST", {"email": email, "password": changed})
 project = call("/projects", "POST", {"name": f"PRO-04A contractor lifecycle {suffix}", "code": f"PRO04AC-{suffix}", "officeSharePercentage": 5, "projectType": "Structural", "clientName": "QA"})["id"]
 call("/advances", "POST", {"projectId": project, "amount": "200000.00", "currency": "EGP", "reference": f"PRO04AC-O-{suffix}"})
 contractor = call("/contractors", "POST", {"name": f"PRO-04A contractor {suffix}"})["id"]

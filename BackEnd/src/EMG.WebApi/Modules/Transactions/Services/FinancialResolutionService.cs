@@ -239,6 +239,12 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         if (statement is null || statement.Status == "ملغى") return null;
         if (!globalAccess && !await db.GrantedAsync(userId, "transactions.cancel", statement.ProjectId, ct, statement.NetAmount)) return null;
         await CustodyAssignmentGuard.LockProjectAsync(db, statement.ProjectId, ct);
+        if (!string.IsNullOrWhiteSpace(request.PreviewStateVersion))
+        {
+            var preview = await new TransactionCorrectionService(db).PreviewAsync("contractor-statement", statementId, new Dictionary<string, JsonElement>(), userId, globalAccess, hasPermission, ct);
+            if (preview is null || !string.Equals(preview.StateVersion, request.PreviewStateVersion, StringComparison.OrdinalIgnoreCase))
+                throw new TransactionValidationException(["المعاينة المالية قديمة؛ أعد تحميلها قبل إلغاء كشف المقاول."]);
+        }
         var payments = await db.ContractorPayments.Where(item => item.ContractorStatementId == statementId && item.Status != "ملغى" && (item.Status == "معتمد" || item.Status == "مرحّل")).OrderBy(item => item.Id).ToListAsync(ct);
         var resolvedByPayment = await db.FinancialResolutions.Where(item => item.OriginalPaymentEntityType == "contractor-payment" && payments.Select(payment => payment.Id).Contains(item.OriginalPaymentEntityId) && item.Status == "فعّال")
             .GroupBy(item => item.OriginalPaymentEntityId).ToDictionaryAsync(group => group.Key, group => group.Sum(item => item.Amount), ct);
