@@ -30,12 +30,16 @@ public sealed class SearchService(EmgDbContext db) : ISearchService
                 (db.SupplierInvoices.Any(i => i.SupplierId == item.Id && suppliers.Contains(i.ProjectId)) ||
                  db.SupplierSupplies.Any(i => i.SupplierId == item.Id && suppliers.Contains(i.ProjectId)) ||
                  db.SupplierPayments.Any(i => i.SupplierId == item.Id && i.ProjectId.HasValue && suppliers.Contains(i.ProjectId.Value)) ||
-                 db.SiteMovements.Any(i => i.SupplierId == item.Id && suppliers.Contains(i.ProjectId))) &&
+                 db.SiteMovements.Any(i => i.SupplierId == item.Id && suppliers.Contains(i.ProjectId)) ||
+                 db.HistoricalWorkLines.Any(i => i.SupplierId == item.Id && suppliers.Contains(i.Batch.ProjectId)) ||
+                 db.HistoricalSettlements.Any(i => i.SupplierId == item.Id && suppliers.Contains(i.Batch.ProjectId))) &&
                 (item.Name.Contains(term) || (item.Phone ?? string.Empty).Contains(term) || (item.TaxNumber ?? string.Empty).Contains(term)))
             .OrderBy(item => item.Name).Take(15).Select(item => new SearchResult("supplier", item.Id, item.Name, item.SupplierType, null, item.IsActive ? "نشط" : "غير نشط")).ToListAsync(cancellationToken));
 
         results.AddRange(await db.Contractors.AsNoTracking().Where(item =>
-                db.ContractorContracts.Any(contract => contract.ContractorId == item.Id && contractors.Contains(contract.ProjectId)) &&
+                (db.ContractorContracts.Any(contract => contract.ContractorId == item.Id && contractors.Contains(contract.ProjectId)) ||
+                 db.HistoricalWorkLines.Any(work => work.ContractorId == item.Id && contractors.Contains(work.Batch.ProjectId)) ||
+                 db.HistoricalSettlements.Any(settlement => settlement.ContractorId == item.Id && contractors.Contains(settlement.Batch.ProjectId))) &&
                 (item.Name.Contains(term) || (item.Phone ?? string.Empty).Contains(term) || (item.TaxNumber ?? string.Empty).Contains(term)))
             .OrderBy(item => item.Name).Take(15)
             .Select(item => new SearchResult("contractor", item.Id, item.Name, "مقاول", null, item.IsActive ? "نشط" : "غير نشط"))

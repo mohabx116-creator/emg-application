@@ -50,7 +50,15 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         var settled = await db.HistoricalSettlements.Where(w => w.SupplierId != null && w.Currency == "EGP" &&
             (globalAccess || projectIds.Contains(w.Batch.ProjectId))).GroupBy(w => w.SupplierId!.Value)
             .Select(g => new { Id = g.Key, Amount = g.Sum(w => w.Amount) }).ToDictionaryAsync(g => g.Id,g => g.Amount,cancellationToken);
-        return suppliers.Select(item =>
+        var visibleSupplierIds = suppliers.Where(item => globalAccess ||
+                supplies.Any(row => row.SupplierId == item.Id) ||
+                payments.Any(row => row.SupplierId == item.Id) ||
+                specializedSupplies.Any(row => row.SupplierId == item.Id) ||
+                historicalWorks.ContainsKey(item.Id) ||
+                settled.ContainsKey(item.Id))
+            .Select(item => item.Id)
+            .ToHashSet();
+        return suppliers.Where(item => visibleSupplierIds.Contains(item.Id)).Select(item =>
         {
             var supplierSupplies = supplies.Where(supply => supply.SupplierId == item.Id).ToList();
             var supplierPayments = payments.Where(payment => payment.SupplierId == item.Id).ToList();

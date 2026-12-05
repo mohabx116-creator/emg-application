@@ -79,8 +79,14 @@ public sealed class ProjectAccountingLifecycleTests
             var ledger = (await advances.GetLedgerAsync(project.Id, user.Id, false, default))!;
             var egp = ledger.Totals.Single(s => s.Currency == "EGP");
             Assert.Equal((works, funding, allocation, balance), (egp.Works, egp.Payments, egp.Allocated, egp.CashBalance));
-            var party = (await supplierAccounts.GetSuppliersAsync(user.Id, false, default)).Single();
-            Assert.Equal((supplies, supplierPaid, supplies - supplierPaid), (party.TotalSupplies, party.TotalPaid, party.Remaining));
+            var parties = await supplierAccounts.GetSuppliersAsync(user.Id, false, default);
+            if (supplies == 0 && supplierPaid == 0)
+                Assert.Empty(parties);
+            else
+            {
+                var party = Assert.Single(parties);
+                Assert.Equal((supplies, supplierPaid, supplies - supplierPaid), (party.TotalSupplies, party.TotalPaid, party.Remaining));
+            }
             var statement = (await consolidated.PreviewAsync(user.Id, false, default)).Projects.Single();
             Assert.Equal((works, funding, balance), (statement.TotalWorks, statement.TotalPayments, statement.CashBalance));
             var bytes = await reports.ExportProjectWorkbookAsync(project.Id, user.Id, false, default);
