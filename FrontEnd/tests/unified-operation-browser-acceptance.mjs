@@ -361,9 +361,6 @@ try {
   const uiEligible = await apiReq(`contractors/contracts/${uiContract.id}/eligible-work`);
   const uiEligibleWork = uiEligible.find((row) => row.sourceEntityType === 'site-movement' && row.sourceEntityId === uiWork.id && !row.alreadyUsed);
   assert.ok(uiEligibleWork, 'contractor source work must be eligible before UI statement creation');
-  const uiContractItems = await apiReq(`contractors/contracts/${uiContract.id}/items`);
-  const uiWorkRecord = await apiReq(`site-movements/${uiWork.id}`);
-  console.log(`CONTRACTOR FIXTURE: project=${contractorProject.id} contractor=${uiContractor.id} contract=${uiContract.id} item=${JSON.stringify(uiContractItems.find((row) => row.id === uiItem.id))} work=${JSON.stringify(uiWorkRecord)} eligible=${JSON.stringify(uiEligibleWork)}`);
   const uiStatement = await apiReq('contractors/statements/draft', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: uiEligibleWork.sourceEntityType, sourceEntityId: uiEligibleWork.sourceEntityId, quantity: uiEligibleWork.quantity, unitRate: uiEligibleWork.unitRate, sourceReference: uiEligibleWork.sourceReference }] });
   await apiReq(`workflow/contractor-statement/${uiStatement.id}/إرسال`, 'POST', { notes: 'UI contractor acceptance' });
   await apiReq(`workflow/contractor-statement/${uiStatement.id}/اعتماد`, 'POST', { notes: 'UI contractor acceptance' });
@@ -397,9 +394,10 @@ try {
   await resolutionDialog.getByRole('button', { name: 'معاينة مالية', exact: true }).click();
   await resolutionDialog.getByRole('button', { name: 'تنفيذ', exact: true }).click();
   const uiTargetWork = await apiReq('site-movements', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, currency: 'EGP', movementType: 'مصروفات', description: 'UI contractor replacement', expenseCategory: 'تشغيل', unit: 'm', quantity: 1, unitPrice: 30000, isPaid: false });
+  const uiTargetItem = await apiReq(`contractors/contracts/${uiContract.id}/items`, 'POST', { description: 'UI contractor replacement', unit: 'm', approvedQuantity: 1, unitRate: 30000 });
   const uiTargetEligible = (await apiReq(`contractors/contracts/${uiContract.id}/eligible-work`)).find((row) => row.sourceEntityType === 'site-movement' && row.sourceEntityId === uiTargetWork.id && !row.alreadyUsed);
   assert.ok(uiTargetEligible, 'replacement contractor work must be eligible before credit target creation');
-  const uiTarget = await apiReq('contractors/statements/draft', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: uiTargetEligible.sourceEntityType, sourceEntityId: uiTargetEligible.sourceEntityId, quantity: uiTargetEligible.quantity, unitRate: uiTargetEligible.unitRate, sourceReference: uiTargetEligible.sourceReference }] });
+  const uiTarget = await apiReq('contractors/statements/draft', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiTargetItem.id, sourceEntityType: uiTargetEligible.sourceEntityType, sourceEntityId: uiTargetEligible.sourceEntityId, quantity: uiTargetEligible.quantity, unitRate: uiTargetEligible.unitRate, sourceReference: uiTargetEligible.sourceReference }] });
   await apiReq(`workflow/contractor-statement/${uiTarget.id}/إرسال`, 'POST', { notes: 'UI contractor acceptance' });
   await apiReq(`workflow/contractor-statement/${uiTarget.id}/اعتماد`, 'POST', { notes: 'UI contractor acceptance' });
   await apiReq(`workflow/contractor-statement/${uiTarget.id}/ترحيل`, 'POST', { notes: 'UI contractor acceptance' });

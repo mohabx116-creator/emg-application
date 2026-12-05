@@ -188,7 +188,6 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
         if (request.PeriodFrom.Date > request.PeriodTo.Date || request.Lines is null || request.Lines.Count == 0 || !IsCurrency(request.Currency) ||
             !await CanAccessProjectAsync(request.ProjectId, userId, globalAccess, cancellationToken))
         {
-            throw new InvalidOperationException($"DIAG preflight project={request.ProjectId} user={userId} global={globalAccess} lines={request.Lines?.Count} currency={request.Currency}");
             return null;
         }
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
@@ -196,7 +195,6 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
         var contract = await db.ContractorContracts.AsNoTracking().SingleOrDefaultAsync(item => item.Id == request.ContractId && item.ProjectId == request.ProjectId && item.ContractorId == request.ContractorId, cancellationToken);
         if (contract is null || !await db.Contractors.AnyAsync(item => item.Id == request.ContractorId && item.IsActive, cancellationToken) || !string.Equals(contract.Currency, request.Currency.Trim(), StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException($"DIAG contract contractId={request.ContractId} contractor={request.ContractorId} project={request.ProjectId} found={contract is not null} contractCurrency={contract?.Currency} requestCurrency={request.Currency}");
             return null;
         }
         var items = await db.ContractorContractItems.AsNoTracking().Where(item => item.ContractId == contract.Id && item.IsActive).ToDictionaryAsync(item => item.Id, cancellationToken);
@@ -215,7 +213,6 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
             var source = await ReadSourceAsync(sourceType, requestLine.SourceEntityId, request.ProjectId, cancellationToken);
             if (source is null || source.Quantity is null || source.Quantity <= 0 || source.Status is not ("معتمد" or "مرحّل") || requestLine.Quantity > source.Quantity || !string.Equals(source.Unit, item.Unit, StringComparison.OrdinalIgnoreCase) || requestLine.UnitRate != item.UnitRate || requestLine.UnitRate < 0 || !string.Equals(source.Currency, contract.Currency, StringComparison.OrdinalIgnoreCase) || source.HasCompetingGeneralObligation)
             {
-                throw new InvalidOperationException($"DIAG source type={sourceType} id={requestLine.SourceEntityId} found={source is not null} qty={source?.Quantity} status={source?.Status} sourceUnit={source?.Unit} itemUnit={item.Unit} lineRate={requestLine.UnitRate} itemRate={item.UnitRate} sourceCurrency={source?.Currency} contractCurrency={contract.Currency} competing={source?.HasCompetingGeneralObligation}");
                 return null;
             }
             if (source.ContractorId is not null && source.ContractorId != request.ContractorId) return null;
