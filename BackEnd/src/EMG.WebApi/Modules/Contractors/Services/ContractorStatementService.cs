@@ -53,7 +53,9 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
             .Select(m => new ContractorAccountSource(m.ContractorId!.Value, m.ProjectId, "EGP", "finishing", m.Id, m.TotalAmount, 0, null, null)).ToListAsync(cancellationToken));
         sources = sources.Where(source => source.SourceType is not ("excavation" or "concrete" or "steel" or "finishing") ||
             !representedSources.Contains($"{source.SourceType}:{source.SourceId}")).ToList();
-        sources.AddRange(await db.ContractorPayments.Where(p => p.Status != "ملغى" && (globalAccess || assigned.Contains(p.ProjectId)))
+        sources.AddRange(await db.ContractorPayments.Where(p => p.Status != "ملغى" &&
+                (p.ContractorStatementId == null || p.ContractorStatement!.Status != "ملغى") &&
+                (globalAccess || assigned.Contains(p.ProjectId)))
             .Select(p => new ContractorAccountSource(p.ContractorId, p.ProjectId, p.Currency, "contractor-payment", p.Id, 0, p.Amount, p.ContractorStatementId, p.SiteMovementId)).ToListAsync(cancellationToken));
         sources.AddRange(await db.FinancialResolutions.Where(r => r.ResolutionType == "credit-consumption" && r.Status == "فعّال" && r.PartyType == "contractor" && (globalAccess || assigned.Contains(r.ProjectId)))
             .Select(r => new ContractorAccountSource(r.PartyId, r.ProjectId, r.Currency, "contractor-credit", r.Id, 0, r.Amount, r.TargetEntityType == "contractor-statement" ? r.TargetEntityId : null, null)).ToListAsync(cancellationToken));
