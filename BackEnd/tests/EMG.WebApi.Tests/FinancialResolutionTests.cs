@@ -122,6 +122,29 @@ public sealed class FinancialResolutionTests
         Assert.Equal(1, await db.FinancialResolutions.CountAsync());
     }
 
+    [Fact]
+    public async Task ErroneousReversalCancelsRecognitionWithoutCreatingRefundCash()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Reversal QA", Code = "PRO04-REVERSAL" };
+        var supplier = new Supplier { Name = "Reversal supplier" };
+        db.AddRange(project, supplier);
+        await db.SaveChangesAsync();
+        var payment = new SupplierPayment { ProjectId = project.Id, SupplierId = supplier.Id, Amount = 10000, PaymentSource = "مكتب", Status = "مرحّل" };
+        db.SupplierPayments.Add(payment);
+        await db.SaveChangesAsync();
+        var service = new FinancialResolutionService(db);
+
+        var result = await service.CreateAsync("supplier-payment", payment.Id, new FinancialResolutionRequest("reversal", 10000, "EGP", "دفعة لم تحدث"), 7, true, true, default);
+
+        Assert.NotNull(result);
+        Assert.Equal("ملغى", (await db.SupplierPayments.SingleAsync()).Status);
+        Assert.Equal(1, await db.FinancialResolutions.CountAsync());
+        Assert.Null(await service.CreateAsync("supplier-payment", payment.Id, new FinancialResolutionRequest("reversal", 10000, "EGP", "محاولة ثانية"), 7, true, true, default));
+    }
+
     private static EmgDbContext NewDb(SqliteConnection connection)
     {
         var options = new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options;

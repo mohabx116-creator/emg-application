@@ -33,6 +33,8 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
             .SumAsync(r => (decimal?)r.Amount, ct) ?? 0m;
         if (resolved + request.Amount > source.Value.Amount)
             throw new TransactionValidationException(["قيمة التسوية تتجاوز المبلغ غير المحسوم."]);
+        if (request.ResolutionType == "reversal" && request.Amount != source.Value.Amount)
+            throw new TransactionValidationException(["عكس الدفعة يتطلب حل كامل قيمة الدفعة المسجلة."]);
         if (request.ResolutionType == "reallocation" && (request.TargetEntityId is null || string.IsNullOrWhiteSpace(request.TargetEntityType)))
             throw new TransactionValidationException(["إعادة التخصيص تتطلب التزامًا مستهدفًا."]);
         if (request.ResolutionType == "reallocation")
@@ -53,6 +55,8 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
             ResolutionDate = request.ResolutionDate?.Date ?? DateTime.UtcNow.Date, CreatedByUserId = userId
         };
         db.FinancialResolutions.Add(resolution);
+        if (request.ResolutionType == "reversal")
+            await ReverseSourceAsync(type, entityId, userId, request.Reason.Trim(), ct);
         db.SecurityAuditLogs.Add(new SecurityAuditLog { UserId = userId, Action = "financial.resolution.created", EntityType = type, EntityId = entityId,
             Details = JsonSerializer.Serialize(new { request.ResolutionType, request.Amount, request.Reason, request.Reference, request.ReceivingCustodianId, request.DirectOwnerRecipient }) });
         await db.SaveChangesAsync(ct);
@@ -60,6 +64,28 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         decimal? position = request.ResolutionType == "refund" && !request.DirectOwnerRecipient
             ? await CustodyTransferReader.PositionAsync(db, source.Value.ProjectId.Value, source.Value.Currency, request.ReceivingCustodianId, ct) : null;
         return new(resolution.Id, resolution.ResolutionType, resolution.Amount, source.Value.Amount - resolved - resolution.Amount, position, resolution.Status);
+    }
+
+    private async Task ReverseSourceAsync(string type, int id, int userId, string reason, CancellationToken ct)
+    {
+        switch (type)
+        {
+            case "supplier-payment":
+                var supplierPayment = await db.SupplierPayments.SingleAsync(item => item.Id == id, ct);
+                supplierPayment.Status = "ملغى";
+                break;
+            case "contractor-payment":
+                var contractorPayment = await db.ContractorPayments.SingleAsync(item => item.Id == id, ct);
+                contractorPayment.Status = "ملغى";
+                break;
+            case "site-settlement":
+                var settlement = await db.SiteMovementSettlements.SingleAsync(item => item.Id == id, ct);
+                settlement.Status = "ملغى";
+                break;
+            default:
+                throw new TransactionValidationException(["لا يمكن عكس هذا النوع من السجلات المالية."]);
+        }
+        db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = id, Action = "عكس دفعة لم تحدث", FromStatus = "مرحّل", ToStatus = "ملغى", UserId = userId, Notes = reason });
     }
 
     private async Task ReallocateAsync(string sourceType, int sourceId, (int? ProjectId, decimal Amount, string Currency, string PartyType, int PartyId, string Status) source, FinancialResolutionRequest request, CancellationToken ct)
