@@ -4,6 +4,7 @@ using EMG.Api.Modules.Reports.Dtos;
 using EMG.Api.Modules.Reports.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using EMG.Api.Modules.Security.Authorization;
 using EMG.Infrastructure.Db;
 
@@ -18,7 +19,7 @@ public sealed class ReportsController(IReportsService reportsService, EmgDbConte
     [PermissionAuthorize("reports.view")]
     public async Task<ActionResult<ProjectReportSummary>> ProjectReport(int projectId, CancellationToken cancellationToken)
     {
-        var report = await reportsService.GetProjectReportAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess("reports.view", cancellationToken), cancellationToken);
+        var report = await reportsService.GetProjectReportAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess(["reports.view"], cancellationToken), cancellationToken);
         return report is null ? NotFound() : Ok(report);
     }
 
@@ -35,7 +36,9 @@ public sealed class ReportsController(IReportsService reportsService, EmgDbConte
     private async Task<IActionResult> FinishingPeriod(int projectId, DateOnly? from, DateOnly? to, bool export, CancellationToken ct)
     {
         if (from > to) return BadRequest(new { message = "بداية الفترة بعد نهايتها." });
-        var project = await reportsService.GetProjectReportAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess(export ? "reports.export" : "reports.view", ct), ct);
+        var requiredPermissions = export ? new[] { "reports.view", "reports.export" } : new[] { "reports.view" };
+        if (!await HasReportProjectAccess(projectId, requiredPermissions, ct)) return NotFound();
+        var project = await reportsService.GetProjectReportAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess(requiredPermissions, ct), ct);
         if (project?.ProjectType != EMG.Domain.Entities.ProjectTypeCatalog.Finishing) return NotFound();
         var report = FinishingReport.Build(project, from, to);
         return export ? File(report.Workbook(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -46,7 +49,9 @@ public sealed class ReportsController(IReportsService reportsService, EmgDbConte
     [PermissionAuthorize("reports.export")]
     public async Task<IActionResult> ProjectMovementsCsv(int projectId, CancellationToken cancellationToken)
     {
-        var csv = await reportsService.ExportProjectMovementsCsvAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess("reports.export", cancellationToken), cancellationToken);
+        var permissions = new[] { "reports.view", "reports.export" };
+        if (!await HasReportProjectAccess(projectId, permissions, cancellationToken)) return NotFound();
+        var csv = await reportsService.ExportProjectMovementsCsvAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess(permissions, cancellationToken), cancellationToken);
         return csv is null ? NotFound() : File(Encoding.UTF8.GetBytes(csv), "text/csv; charset=utf-8", $"project-{projectId}-movements.csv");
     }
 
@@ -54,7 +59,7 @@ public sealed class ReportsController(IReportsService reportsService, EmgDbConte
     [PermissionAuthorize("reports.view")]
     public async Task<ActionResult<OperationalAuditSummary>> OperationalAudit(int projectId, CancellationToken cancellationToken)
     {
-        var audit = await reportsService.GetOperationalAuditAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess("reports.view", cancellationToken), cancellationToken);
+        var audit = await reportsService.GetOperationalAuditAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess(["reports.view"], cancellationToken), cancellationToken);
         return audit is null ? NotFound() : Ok(audit);
     }
 
@@ -62,7 +67,7 @@ public sealed class ReportsController(IReportsService reportsService, EmgDbConte
     [PermissionAuthorize("reports.view")]
     public async Task<ActionResult<HistoricalProjectReport>> HistoricalProject(int projectId, CancellationToken cancellationToken)
     {
-        var report = await reportsService.GetHistoricalProjectReportAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess("reports.view", cancellationToken), cancellationToken);
+        var report = await reportsService.GetHistoricalProjectReportAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess(["reports.view"], cancellationToken), cancellationToken);
         return report is null ? NotFound() : Ok(report);
     }
 
@@ -72,7 +77,9 @@ public sealed class ReportsController(IReportsService reportsService, EmgDbConte
     {
         try
         {
-            var workbook = await reportsService.ExportProjectWorkbookAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess("reports.export", cancellationToken), cancellationToken);
+            var permissions = new[] { "reports.view", "reports.export" };
+            if (!await HasReportProjectAccess(projectId, permissions, cancellationToken)) return NotFound();
+            var workbook = await reportsService.ExportProjectWorkbookAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess(permissions, cancellationToken), cancellationToken);
             return workbook is null
                 ? NotFound()
                 : File(workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"project-{projectId}-report.xlsx");
@@ -83,11 +90,20 @@ public sealed class ReportsController(IReportsService reportsService, EmgDbConte
         }
     }
 
-    private async Task<bool> HasGlobalProjectAccess(string permission, CancellationToken ct)
+    private async Task<bool> HasReportProjectAccess(int projectId, string[] permissions, CancellationToken ct)
     {
         if (db is null) return HttpContext?.User?.IsInRole("admin") == true;
         return int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) &&
-            await db.HasGlobalProjectAccessAsync(id, permission, ct);
+            await db.AccessibleProjectIdsIntersection(id, permissions).ContainsAsync(projectId, ct);
+    }
+
+    private async Task<bool> HasGlobalProjectAccess(string[] permissions, CancellationToken ct)
+    {
+        if (db is null) return HttpContext?.User?.IsInRole("admin") == true;
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)) return false;
+        foreach (var permission in permissions)
+            if (!await db.HasGlobalProjectAccessAsync(id, permission, ct)) return false;
+        return true;
     }
     private int? CurrentUserId() => HttpContext?.User is not null && int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 }

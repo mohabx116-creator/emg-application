@@ -171,7 +171,7 @@ function ProjectDetails({ id }: { id: number }) {
     if (!project || !canEditProject || !editForm.name.trim()) return;
     setEditSaving(true); setEditError(null);
     try {
-      await updateEmgProject(id, { ...editForm, code: project.code, officeSharePercentage: project.officeSharePercentage ?? undefined, projectType: project.projectType ?? undefined });
+      await updateEmgProject(id, editForm);
       const refreshed = await getEmgProject(id);
       setProject(refreshed);
       refreshFinancials((revision) => revision + 1);

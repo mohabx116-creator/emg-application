@@ -14,6 +14,14 @@ internal static class ProjectPermission
                   db.UserProjectAssignments.Any(a => a.IsActive && a.UserId == actor && a.ProjectId == project.Id)))))))
             .Select(project => project.Id);
 
+    public static IQueryable<int> AccessibleProjectIdsIntersection(this EmgDbContext db, int? actor, params string[] permissions)
+    {
+        var ids = db.AccessibleProjectIds(actor, permissions.FirstOrDefault() ?? "projects.view");
+        foreach (var permission in permissions.Skip(1))
+            ids = ids.Where(projectId => db.AccessibleProjectIds(actor, permission).Contains(projectId));
+        return ids;
+    }
+
     public static Task<bool> CanViewProjectAsync(this EmgDbContext db, int? actor, int projectId, CancellationToken ct) =>
         db.AccessibleProjectIds(actor).ContainsAsync(projectId, ct);
 

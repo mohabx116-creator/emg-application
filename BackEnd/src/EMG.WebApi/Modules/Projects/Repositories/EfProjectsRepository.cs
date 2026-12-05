@@ -113,7 +113,8 @@ public sealed class EfProjectsRepository(EmgDbContext db) : IProjectsRepository
         if (!await db.GrantedAsync(actorUserId, "projects.update", id, cancellationToken)) throw new UnauthorizedAccessException();
         var entity = await db.Projects.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (entity is null) return null;
-        var sensitiveChanged = (request.OfficeSharePercentage is decimal officeSharePercentage && entity.OfficeSharePercentage != officeSharePercentage) ||
+        var sensitiveChanged = (request.Code is not null && entity.Code != request.Code.Trim()) ||
+            (request.OfficeSharePercentage is decimal officeSharePercentage && entity.OfficeSharePercentage != officeSharePercentage) ||
             (request.ProjectType is not null && entity.ProjectType != ProjectTypeCatalog.Normalize(request.ProjectType));
         if (sensitiveChanged && !await db.GrantedAsync(actorUserId, "projects.update-sensitive", id, cancellationToken))
             throw new UnauthorizedAccessException();
