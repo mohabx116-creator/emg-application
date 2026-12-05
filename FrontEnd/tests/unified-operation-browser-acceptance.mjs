@@ -361,7 +361,8 @@ try {
   const uiEligible = await apiReq(`contractors/contracts/${uiContract.id}/eligible-work`);
   const uiEligibleWork = uiEligible.find((row) => row.sourceEntityType === 'site-movement' && row.sourceEntityId === uiWork.id && !row.alreadyUsed);
   assert.ok(uiEligibleWork, 'contractor source work must be eligible before UI statement creation');
-  console.log(`CONTRACTOR FIXTURE: project=${contractorProject.id} contractor=${uiContractor.id} contract=${uiContract.id} item=${uiItem.id} work=${uiWork.id} eligible=${JSON.stringify(uiEligibleWork)}`);
+  const uiContractItems = await apiReq(`contractors/contracts/${uiContract.id}/items`);
+  console.log(`CONTRACTOR FIXTURE: project=${contractorProject.id} contractor=${uiContractor.id} contract=${uiContract.id} item=${JSON.stringify(uiContractItems.find((row) => row.id === uiItem.id))} work=${uiWork.id} eligible=${JSON.stringify(uiEligibleWork)}`);
   const uiStatement = await apiReq('contractors/statements/draft', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: uiEligibleWork.sourceEntityType, sourceEntityId: uiEligibleWork.sourceEntityId, quantity: uiEligibleWork.quantity, unitRate: uiEligibleWork.unitRate, sourceReference: uiEligibleWork.sourceReference }] });
   await apiReq(`workflow/contractor-statement/${uiStatement.id}/إرسال`, 'POST', { notes: 'UI contractor acceptance' });
   await apiReq(`workflow/contractor-statement/${uiStatement.id}/اعتماد`, 'POST', { notes: 'UI contractor acceptance' });
