@@ -34,6 +34,8 @@ public sealed class ProjectAccountingLifecycleTests
         await db.Database.EnsureCreatedAsync();
         var user = new AppUser { UserName = "accounting-test", Email = "accounting@example.test", DisplayName = "Test account", IsActive = true };
         var admin = new Role { Name = "admin" };
+        admin.RolePermissions.Add(new RolePermission { Permission = new Permission { Code = "transactions.correct", DisplayName = "Correct" }, Scope = "all" });
+        admin.RolePermissions.Add(new RolePermission { Permission = new Permission { Code = "transactions.cancel", DisplayName = "Cancel" }, Scope = "all" });
         var project = new Project { Name = "Synthetic contract", Code = "QA", OfficeSharePercentage = 10 };
         var supplier = new Supplier { Name = "Synthetic supplier" };
         var contractor = new Contractor { Name = "Synthetic contractor" };
@@ -119,17 +121,17 @@ public sealed class ProjectAccountingLifecycleTests
             new(supplier.Id, project.Id, null, day, [Line(price)], pay, null, null, null);
         var unpaid = (await invoices.CreateAsync(Invoice(50, 0), user.Id, false, default))!;
         await State(50, 500, 200, 50, 0);
-        Assert.True(await invoices.DeleteAsync(unpaid.Id, user.Id, false, default));
+        Assert.True(await invoices.DeleteAsync(unpaid.Id, user.Id, true, default));
         await State(0, 500, 200, 0, 0);
 
         var invoice = (await invoices.CreateAsync(Invoice(100, 30), user.Id, false, default))!;
         await State(100, 500, 200, 100, 30);
-        var corrected = await invoices.UpdateAsync(invoice.Id, new([Line(140)], day.AddDays(1), "Correction"), user.Id, false, default);
+        var corrected = await invoices.UpdateAsync(invoice.Id, new([Line(140)], day.AddDays(1), "Correction"), user.Id, true, default);
         Assert.Equal(140m, corrected!.TotalAmount);
         Assert.Equal(day.AddDays(1), await db.SiteMovements.Where(m => m.Id == invoice.SiteMovementId).Select(m => m.MovementDate).SingleAsync());
         await State(140, 500, 200, 140, 30);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => invoices.UpdateAsync(invoice.Id, new([Line(20)], null, null), user.Id, false, default));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => invoices.DeleteAsync(invoice.Id, user.Id, false, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => invoices.UpdateAsync(invoice.Id, new([Line(20)], null, null), user.Id, true, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => invoices.DeleteAsync(invoice.Id, user.Id, true, default));
         var settlement = new CreateSupplierPaymentRequest(project.Id, invoice.Lines.Single().SupplyId, 110, day, null, "settlement", null, "مالك مباشر");
         await Assert.ThrowsAsync<DuplicateSupplierTransactionException>(() => supplierAccounts.AddPaymentAsync(supplier.Id, settlement with { Amount = 111 }, user.Id, false, default));
         Assert.NotNull(await supplierAccounts.AddPaymentAsync(supplier.Id, settlement, user.Id, false, default));
