@@ -989,8 +989,11 @@ export async function previewEmgTransaction(entityType: string, entityId: number
 export async function createEmgFinancialResolution(entityType: string, entityId: number, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
   return (await axios.post(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}/resolution`, payload)).data;
 }
-export async function consumeEmgCredit(resolutionId: number, amount: number, reason: string): Promise<Record<string, unknown>> {
-  return (await axios.post(`/api/transactions/resolutions/${resolutionId}/consume`, { amount, reason })).data;
+export async function cancelEmgSupplierSupplyWithResolution(supplyId: number, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return (await axios.post(`/api/transactions/supplier-supply/${supplyId}/cancel-with-resolution`, payload)).data;
+}
+export async function consumeEmgCredit(resolutionId: number, amount: number, reason: string, targetEntityType: string, targetEntityId: number): Promise<Record<string, unknown>> {
+  return (await axios.post(`/api/transactions/resolutions/${resolutionId}/consume`, { amount, reason, targetEntityType, targetEntityId })).data;
 }
 export async function deleteEmgTransaction(entityType: string, entityId: number, reason = 'إلغاء من شاشة العمليات'): Promise<void> {
   await axios.delete(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}`, { data: { reason } });

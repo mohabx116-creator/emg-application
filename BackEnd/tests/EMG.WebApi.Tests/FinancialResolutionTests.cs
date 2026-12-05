@@ -85,14 +85,17 @@ public sealed class FinancialResolutionTests
         await db.SaveChangesAsync();
         var payment = new SupplierPayment { ProjectId = project.Id, SupplierId = supplier.Id, Amount = 40000, PaymentSource = "مكتب", Status = "مرحّل" };
         db.SupplierPayments.Add(payment);
+        var target = new SupplierSupply { ProjectId = project.Id, SupplierId = supplier.Id, ItemName = "Credit target", SupplyType = "خامات", Unit = "قطعة", Quantity = 1, UnitPrice = 30000, TotalAmount = 30000, Status = "مرحّل" };
+        db.SupplierSupplies.Add(target);
         await db.SaveChangesAsync();
         var service = new FinancialResolutionService(db);
         var credit = await service.CreateAsync("supplier-payment", payment.Id, new FinancialResolutionRequest("credit", 25000, "EGP", "رصيد مورد", Reference: "CREDIT-PRO04"), 7, true, true, default);
         Assert.NotNull(credit);
-        var consumed = await service.ConsumeCreditAsync(credit!.ResolutionId, 15000, "تطبيق على التوريد التالي", 7, true, true, default);
+        var consumed = await service.ConsumeCreditAsync(credit!.ResolutionId, 15000, "تطبيق على التوريد التالي", "supplier-supply", target.Id, 7, true, true, default);
         Assert.Equal(10000m, consumed!.RemainingUnresolved);
-        await Assert.ThrowsAsync<TransactionValidationException>(() => service.ConsumeCreditAsync(credit.ResolutionId, 10001, "استهلاك زائد", 7, true, true, default));
-        Assert.Equal(25000m, (await db.FinancialResolutions.SingleAsync()).Amount);
+        await Assert.ThrowsAsync<TransactionValidationException>(() => service.ConsumeCreditAsync(credit.ResolutionId, 10001, "استهلاك زائد", "supplier-supply", target.Id, 7, true, true, default));
+        Assert.Equal(2, await db.FinancialResolutions.CountAsync());
+        Assert.Equal(15000m, (await db.FinancialResolutions.SingleAsync(item => item.ResolutionType == "credit-consumption")).Amount);
     }
 
     [Fact]
@@ -143,6 +146,37 @@ public sealed class FinancialResolutionTests
         Assert.Equal("ملغى", (await db.SupplierPayments.SingleAsync()).Status);
         Assert.Equal(1, await db.FinancialResolutions.CountAsync());
         Assert.Null(await service.CreateAsync("supplier-payment", payment.Id, new FinancialResolutionRequest("reversal", 10000, "EGP", "محاولة ثانية"), 7, true, true, default));
+    }
+
+    [Fact]
+    public async Task SupplierCancellationAtomicallyRecordsMixedRefundAndCredit()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Mixed cancellation QA", Code = "PRO04-MIXED" };
+        var supplier = new Supplier { Name = "Mixed supplier" };
+        db.AddRange(project, supplier);
+        await db.SaveChangesAsync();
+        var supply = new SupplierSupply { ProjectId = project.Id, SupplierId = supplier.Id, ItemName = "Mixed", SupplyType = "خامات", Unit = "قطعة", Quantity = 1, UnitPrice = 100000, TotalAmount = 100000, Status = "مرحّل" };
+        db.SupplierSupplies.Add(supply);
+        await db.SaveChangesAsync();
+        db.SupplierPayments.Add(new SupplierPayment { ProjectId = project.Id, SupplierId = supplier.Id, SupplyId = supply.Id, Amount = 40000, PaymentSource = "مكتب", Status = "مرحّل" });
+        await db.SaveChangesAsync();
+        var before = await EMG.Api.Modules.Advances.Services.CustodyTransferReader.PositionAsync(db, project.Id, "EGP", null, default);
+        var service = new FinancialResolutionService(db);
+
+        var result = await service.CancelSupplierSupplyAsync(supply.Id, new SupplierCancellationResolutionRequest("إلغاء مختلط", [
+            new FinancialResolutionRequest("refund", 15000, "EGP", "استرداد للمكتب"),
+            new FinancialResolutionRequest("credit", 25000, "EGP", "رصيد مورد")
+        ]), 7, true, true, default);
+
+        Assert.Equal("ملغى", result!.Status);
+        Assert.Equal(15000m, result.RefundToCustody);
+        Assert.Equal(25000m, result.SupplierCredit);
+        Assert.Equal("ملغى", (await db.SupplierSupplies.SingleAsync()).Status);
+        Assert.Equal(2, await db.FinancialResolutions.CountAsync());
+        Assert.Equal(15000m, (await EMG.Api.Modules.Advances.Services.CustodyTransferReader.PositionAsync(db, project.Id, "EGP", null, default)) - before);
     }
 
     private static EmgDbContext NewDb(SqliteConnection connection)

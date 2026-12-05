@@ -108,7 +108,12 @@ public sealed class SupplierInvoiceService(EmgDbContext db, IWebHostEnvironment 
         var lines = invoice.Lines.OrderBy(item => item.LineNumber).Select(line => new SupplierInvoiceLineSummary(line.Id, line.SupplierSupplyId,
             line.SupplierSupply.ItemName, line.SupplierSupply.Unit, line.SupplierSupply.Quantity, line.SupplierSupply.UnitPrice, line.SupplierSupply.TotalAmount)).ToList();
         var total = decimal.Round(lines.Sum(line => line.TotalAmount), 2);
-        var paid = decimal.Round(invoice.Payments.Where(payment => payment.Status is "معتمد" or "مرحّل").Sum(payment => payment.Amount), 2);
+        var paymentIds = invoice.Payments.Where(payment => payment.Status is "معتمد" or "مرحّل").Select(payment => payment.Id).ToArray();
+        var recordedPaid = invoice.Payments.Where(payment => payment.Status is "معتمد" or "مرحّل").Sum(payment => payment.Amount);
+        var resolvedCash = await db.FinancialResolutions.Where(item => paymentIds.Contains(item.OriginalPaymentEntityId) &&
+                item.OriginalPaymentEntityType == "supplier-payment" && item.Status == "فعّال" && (item.ResolutionType == "refund" || item.ResolutionType == "reversal"))
+            .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
+        var paid = decimal.Round(Math.Max(0m, recordedPaid - resolvedCash), 2);
         return new SupplierInvoiceSummary(invoice.Id, invoice.SupplierId, invoice.ProjectId, invoice.SiteMovementId, invoice.InvoiceNumber,
             invoice.Currency, total, paid, total - paid, lines);
     }
@@ -171,6 +176,24 @@ public sealed class SupplierInvoiceService(EmgDbContext db, IWebHostEnvironment 
             .Include(item => item.Payments).SingleOrDefaultAsync(item => item.Id == invoiceId, cancellationToken);
         if (invoice is null || !await CanManage(invoice.ProjectId, invoice.CreatedByUserId, invoice.Status, userId, globalAccess,
                 invoice.Lines.Sum(item => item.SupplierSupply.TotalAmount), "transactions.cancel", cancellationToken)) return false;
+        if (invoice.Status is "معتمد" or "مرحّل" or "مقبول فنياً")
+        {
+            var effectivePayments = invoice.Payments.Where(payment => payment.Status is "معتمد" or "مرحّل").ToList();
+            foreach (var payment in effectivePayments)
+            {
+                var resolved = await db.FinancialResolutions.Where(item => item.OriginalPaymentEntityType == "supplier-payment" && item.OriginalPaymentEntityId == payment.Id && item.Status == "فعّال")
+                    .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
+                if (resolved < payment.Amount) throw new InvalidOperationException("يجب حل كامل دفعات الفاتورة قبل إلغائها.");
+            }
+            invoice.Status = "ملغى";
+            foreach (var line in invoice.Lines) line.SupplierSupply.Status = "ملغى";
+            if (invoice.SiteMovement is { } postedMovement) postedMovement.Status = "ملغى";
+            db.WorkflowActions.Add(new EMG.Domain.Entities.WorkflowAction { EntityType = "supplier-invoice", EntityId = invoiceId, Action = "إلغاء مالي", FromStatus = "مرحّل", ToStatus = "ملغى", UserId = userId, Notes = "إلغاء ذري بعد حل الدفعات المرتبطة" });
+            db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog { UserId = userId, Action = "supplier-invoice.cancelled", EntityType = "supplier-invoice", EntityId = invoiceId, Details = "تم الإلغاء مع الاحتفاظ بالفاتورة والبنود والمرفقات." });
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return true;
+        }
         if (invoice.Payments.Any(payment => payment.Status is "معتمد" or "مرحّل"))
             throw new InvalidOperationException("لا يمكن حذف فاتورة عليها دفعات؛ عالج الدفعات المرتبطة أولاً.");
         // Invoice-created movements carry the generated invoice number. An independently

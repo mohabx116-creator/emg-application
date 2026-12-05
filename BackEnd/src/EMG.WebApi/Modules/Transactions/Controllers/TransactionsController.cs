@@ -52,8 +52,19 @@ public sealed class TransactionsController(ITransactionCorrectionService service
     {
         try
         {
-            var result = await resolutions.ConsumeCreditAsync(resolutionId, request.Amount, request.Reason, CurrentUserId() ?? 0, GlobalAccess(), await HasPermissionAsync("transactions.correct"), cancellationToken);
+            var result = await resolutions.ConsumeCreditAsync(resolutionId, request.Amount, request.Reason, request.TargetEntityType, request.TargetEntityId, CurrentUserId() ?? 0, GlobalAccess(), await HasPermissionAsync("transactions.correct"), cancellationToken);
             return result is null ? NotFound() : Ok(result);
+        }
+        catch (TransactionValidationException exception) { return UnprocessableEntity(new { message = exception.Message, checks = exception.Errors }); }
+    }
+
+    [HttpPost("supplier-supply/{supplyId:int}/cancel-with-resolution")]
+    public async Task<ActionResult<SupplierCancellationResolutionResult>> CancelSupplierSupply(int supplyId, SupplierCancellationResolutionRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await resolutions.CancelSupplierSupplyAsync(supplyId, request, CurrentUserId() ?? 0, GlobalAccess(), await HasPermissionAsync("transactions.cancel"), cancellationToken);
+            return result is null ? BadRequest(new { message = "التوريدة غير موجودة أو غير قابلة للإلغاء." }) : Ok(result);
         }
         catch (TransactionValidationException exception) { return UnprocessableEntity(new { message = exception.Message, checks = exception.Errors }); }
     }

@@ -117,7 +117,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         throw new TransactionValidationException(["نوع الالتزام المستهدف لا يدعم إعادة تخصيص هذا الدفع."]);
     }
 
-    public async Task<FinancialResolutionResult?> ConsumeCreditAsync(int resolutionId, decimal amount, string reason, int userId, bool globalAccess, bool hasPermission, CancellationToken ct)
+    public async Task<FinancialResolutionResult?> ConsumeCreditAsync(int resolutionId, decimal amount, string reason, string targetEntityType, int targetEntityId, int userId, bool globalAccess, bool hasPermission, CancellationToken ct)
     {
         if (!hasPermission || amount <= 0m || string.IsNullOrWhiteSpace(reason)) throw new TransactionValidationException(["مبلغ وسبب استهلاك الرصيد مطلوبان."]);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
@@ -126,12 +126,88 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         if (!globalAccess && !await db.UserProjectAssignments.AnyAsync(a => a.UserId == userId && a.ProjectId == credit.ProjectId && a.IsActive, ct)) return null;
         await CustodyAssignmentGuard.LockProjectAsync(db, credit.ProjectId, ct);
         if (amount > credit.RemainingAmount) throw new TransactionValidationException(["قيمة الاستهلاك تتجاوز الرصيد المتاح."]);
+        if (Normalize(targetEntityType) != "supplier-supply") throw new TransactionValidationException(["تطبيق رصيد المورد يتطلب توريدة مستهدفة."]);
+        var target = await db.SupplierSupplies.SingleOrDefaultAsync(item => item.Id == targetEntityId && item.SupplierId == credit.PartyId && item.ProjectId == credit.ProjectId && item.Status != "ملغى", ct);
+        if (target is null) throw new TransactionValidationException(["التوريدة المستهدفة لا تطابق المورد والمشروع."]);
+        var paid = await db.SupplierPayments.Where(item => item.SupplyId == targetEntityId && item.Status != "ملغى").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
+        var applied = await db.FinancialResolutions.Where(item => item.ResolutionType == "credit-consumption" && item.TargetEntityType == "supplier-supply" && item.TargetEntityId == targetEntityId && item.Status == "فعّال").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
+        if (paid + applied + amount > target.TotalAmount) throw new TransactionValidationException(["قيمة التطبيق تتجاوز المتبقي على التوريدة."]);
         credit.RemainingAmount -= amount;
+        var application = new FinancialResolution
+        {
+            OriginalPaymentEntityType = "financial-credit", OriginalPaymentEntityId = credit.Id, ProjectId = credit.ProjectId,
+            PartyType = credit.PartyType, PartyId = credit.PartyId, Currency = credit.Currency, ResolutionType = "credit-consumption",
+            Amount = amount, RemainingAmount = 0m, RecipientType = "supplier-credit", TargetEntityType = "supplier-supply", TargetEntityId = targetEntityId,
+            Reason = reason.Trim(), CreatedByUserId = userId
+        };
+        db.FinancialResolutions.Add(application);
         db.SecurityAuditLogs.Add(new SecurityAuditLog { UserId = userId, Action = "financial.credit.consumed", EntityType = "financial-resolution", EntityId = resolutionId,
             Details = JsonSerializer.Serialize(new { Amount = amount, Reason = reason.Trim(), RemainingAmount = credit.RemainingAmount }) });
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        return new(credit.Id, "credit-consumption", amount, credit.RemainingAmount, null, credit.Status);
+        return new(application.Id, "credit-consumption", amount, credit.RemainingAmount, null, credit.Status);
+    }
+
+    public async Task<SupplierCancellationResolutionResult?> CancelSupplierSupplyAsync(int supplyId, SupplierCancellationResolutionRequest request, int userId, bool globalAccess, bool hasPermission, CancellationToken ct)
+    {
+        if (!hasPermission || string.IsNullOrWhiteSpace(request.Reason) || request.Resolutions is null || request.Resolutions.Count == 0)
+            throw new TransactionValidationException(["سبب الإلغاء وحل مالي واحد على الأقل مطلوبان."]);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var supply = await db.SupplierSupplies.Include(item => item.Payments).SingleOrDefaultAsync(item => item.Id == supplyId, ct);
+        if (supply is null || supply.Status == "ملغى") return null;
+        if (!globalAccess && !await db.UserProjectAssignments.AnyAsync(a => a.UserId == userId && a.ProjectId == supply.ProjectId && a.IsActive, ct)) return null;
+        await CustodyAssignmentGuard.LockProjectAsync(db, supply.ProjectId, ct);
+        if (!string.IsNullOrWhiteSpace(request.PreviewStateVersion))
+        {
+            var preview = await new TransactionCorrectionService(db).PreviewAsync("supplier-supply", supplyId, new Dictionary<string, JsonElement>(), userId, globalAccess, hasPermission, ct);
+            if (preview is null || !string.Equals(preview.StateVersion, request.PreviewStateVersion, StringComparison.OrdinalIgnoreCase))
+                throw new TransactionValidationException(["المعاينة المالية قديمة؛ أعد تحميلها قبل الإلغاء."]);
+        }
+        var payments = supply.Payments.Where(item => item.Status is "معتمد" or "مرحّل").OrderBy(item => item.Id).ToList();
+        var resolvedByPayment = await db.FinancialResolutions.Where(item => item.OriginalPaymentEntityType == "supplier-payment" && payments.Select(payment => payment.Id).Contains(item.OriginalPaymentEntityId) && item.Status == "فعّال")
+            .GroupBy(item => item.OriginalPaymentEntityId).ToDictionaryAsync(group => group.Key, group => group.Sum(item => item.Amount), ct);
+        var unresolved = payments.Sum(payment => payment.Amount - resolvedByPayment.GetValueOrDefault(payment.Id));
+        var requested = request.Resolutions.Sum(item => item.Amount);
+        if (requested != unresolved) throw new TransactionValidationException([$"يجب حل كامل المبلغ غير المحسوم: {unresolved:0.00}."]);
+        var refundTotal = 0m;
+        var creditTotal = 0m;
+        var paymentIndex = 0;
+        var paymentRemaining = payments.Count == 0 ? 0m : payments[0].Amount - resolvedByPayment.GetValueOrDefault(payments[0].Id);
+        foreach (var item in request.Resolutions)
+        {
+            if (item.ResolutionType is not ("refund" or "credit") || item.Amount <= 0m || string.IsNullOrWhiteSpace(item.Reason))
+                throw new TransactionValidationException(["حل الإلغاء يجب أن يكون refund أو credit بمبلغ وسبب صحيحين."]);
+            var left = item.Amount;
+            while (left > 0m)
+            {
+                if (paymentIndex >= payments.Count) throw new TransactionValidationException(["حل الإلغاء يتجاوز الدفعات الفعلية."]);
+                var applied = Math.Min(left, paymentRemaining);
+                if (item.ResolutionType == "refund" && item.ReceivingCustodianId is int custodian && !await CustodyTransferReader.EligibleAsync(db, supply.ProjectId, custodian, ct))
+                    throw new TransactionValidationException(["مستلم refund ليس أمين عهدة مؤهلًا للمشروع."]);
+                db.FinancialResolutions.Add(new FinancialResolution
+                {
+                    OriginalPaymentEntityType = "supplier-payment", OriginalPaymentEntityId = payments[paymentIndex].Id, ProjectId = supply.ProjectId,
+                    PartyType = "supplier", PartyId = supply.SupplierId, Currency = "EGP", ResolutionType = item.ResolutionType, Amount = applied,
+                    RemainingAmount = item.ResolutionType == "credit" ? applied : 0m, ReceivingCustodianId = item.ReceivingCustodianId,
+                    RecipientType = item.DirectOwnerRecipient ? "direct-owner" : item.ReceivingCustodianId is null ? "office" : "engineer",
+                    Reference = item.Reference?.Trim(), Reason = item.Reason.Trim(), Evidence = item.Evidence, CreatedByUserId = userId
+                });
+                if (item.ResolutionType == "refund") refundTotal += applied; else creditTotal += applied;
+                left -= applied; paymentRemaining -= applied;
+                if (paymentRemaining == 0m)
+                {
+                    paymentIndex++;
+                    paymentRemaining = paymentIndex < payments.Count ? payments[paymentIndex].Amount - resolvedByPayment.GetValueOrDefault(payments[paymentIndex].Id) : 0m;
+                }
+            }
+        }
+        supply.Status = "ملغى";
+        db.WorkflowActions.Add(new WorkflowAction { EntityType = "supplier-supply", EntityId = supplyId, Action = "إلغاء مالي بحل", FromStatus = "مرحّل", ToStatus = "ملغى", UserId = userId, Notes = request.Reason.Trim() });
+        db.SecurityAuditLogs.Add(new SecurityAuditLog { UserId = userId, Action = "supplier-supply.cancelled", EntityType = "supplier-supply", EntityId = supplyId,
+            Details = JsonSerializer.Serialize(new { request.Reason, Refund = refundTotal, Credit = creditTotal, PaidResolved = requested }) });
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return new(supplyId, requested, refundTotal, creditTotal, "ملغى");
     }
 
     private async Task<(int? ProjectId, decimal Amount, string Currency, string PartyType, int PartyId, string Status)?> LoadSourceAsync(string type, int id, CancellationToken ct) => type switch
