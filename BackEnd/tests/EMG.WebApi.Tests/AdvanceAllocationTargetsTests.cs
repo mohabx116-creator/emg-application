@@ -7,6 +7,9 @@ using EMG.Domain.Security;
 using EMG.Infrastructure.Db;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
 
 namespace EMG.WebApi.Tests;
 
@@ -39,6 +42,15 @@ public sealed class AdvanceAllocationTargetsTests
         Assert.Null(await service.CreateAsync(
             new CreateAdvanceRequest(project.Id, null, null, 100.001m, null, null, "DEFAULT-2", null),
             null, true, default));
+        var blankReference = new CreateAdvanceRequest(project.Id, null, null, 50, null, null, "   ", null);
+        var blankReferenceSecond = blankReference with { Amount = 60 };
+        var firstBlank = await service.CreateAsync(blankReference, null, true, default);
+        var secondBlank = await service.CreateAsync(blankReferenceSecond, null, true, default);
+        Assert.NotNull(firstBlank);
+        Assert.NotNull(secondBlank);
+        Assert.Null(await db.AdvancePayments.Where(item => item.Id == firstBlank!.Id).Select(item => item.Reference).SingleAsync());
+        Assert.Null(await db.AdvancePayments.Where(item => item.Id == secondBlank!.Id).Select(item => item.Reference).SingleAsync());
+        Assert.Null(await service.CreateAsync(blankReference with { Amount = 99999999999999999.99m }, null, true, default));
 
         db.AdvancePayments.Add(new AdvancePayment
         {
@@ -50,9 +62,59 @@ public sealed class AdvanceAllocationTargetsTests
         var account = await new EMG.Api.Modules.FinalAccounts.Services.FinalAccountsService(db)
             .GetAsync(project.Id, null, true, default);
         var cash = Assert.Single(account!.ConfirmedCashMovements);
-        Assert.Equal(100m, cash.OfficeReceipts);
+        Assert.Equal(210m, cash.OfficeReceipts);
         Assert.Equal(25m, cash.UnattributedReceipts);
         Assert.Contains(account.FinancialWarnings, warning => warning.Contains("25.00"));
+    }
+
+    [Fact]
+    public async Task ExplicitReceiverUsesCanonicalGlobalCreateScopeInsteadOfRoleName()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var user = new AppUser { UserName = "global-receipts", Email = "global-receipts@example.test", IsActive = true };
+        var role = new Role { Name = "accountant", DisplayName = "Accountant" };
+        var permission = new Permission { Code = "advances.create" };
+        db.AddRange(user, role, permission);
+        await db.SaveChangesAsync();
+        db.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = role.Id });
+        db.RolePermissions.Add(new RolePermission { RoleId = role.Id, PermissionId = permission.Id, Scope = "all" });
+        await db.SaveChangesAsync();
+
+        var service = new CapturingAdvancesService();
+        var controller = new AdvancesController(service, db)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([
+                        new Claim(ClaimTypes.NameIdentifier, user.Id.ToString())
+                    ], "test"))
+                }
+            }
+        };
+
+        await controller.Create(new CreateAdvanceRequest(99, null, null, 100, null, null, "GLOBAL-1", null, "EGP", "office"), default);
+
+        Assert.True(service.CapturedGlobalAccess);
+    }
+
+    private sealed class CapturingAdvancesService : IAdvancesService
+    {
+        public bool CapturedGlobalAccess { get; private set; }
+        public Task<AdvanceSummary?> CreateAsync(CreateAdvanceRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken)
+        {
+            CapturedGlobalAccess = isAdmin;
+            return Task.FromResult<AdvanceSummary?>(null);
+        }
+        public Task<AdvanceLedger?> GetLedgerAsync(int? projectId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<AdvanceLedger?>(null);
+        public Task<IReadOnlyList<AdvanceSummary>> GetAsync(int? projectId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AdvanceSummary>>([]);
+        public Task<IReadOnlyList<AllocationSummary>> GetAllocationsAsync(int advanceId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AllocationSummary>>([]);
+        public Task<IReadOnlyList<AllocationTarget>?> GetAllocationTargetsAsync(int advanceId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AllocationTarget>?>([]);
+        public Task<AllocationSummary?> AllocateAsync(int advanceId, AllocateAdvanceRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<AllocationSummary?>(null);
     }
 
     [Fact]

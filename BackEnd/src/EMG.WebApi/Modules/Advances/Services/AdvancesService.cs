@@ -9,6 +9,7 @@ namespace EMG.Api.Modules.Advances.Services;
 
 public sealed partial class AdvancesService(EmgDbContext db) : IAdvancesService
 {
+    private const decimal MaxPersistedAmount = 9999999999999999.99m;
     private static readonly HashSet<string> AccountCategories = new(StringComparer.Ordinal)
     {
         "الموقع", "العرب", "المقاول", "المحطة", "الحديد", "المباني", "المحارة", "العزل", "الكهرباء", "السباكة", "المكتب", "غير محدد"
@@ -32,9 +33,9 @@ public sealed partial class AdvancesService(EmgDbContext db) : IAdvancesService
         var currency = (request.Currency ?? "EGP").Trim().ToUpperInvariant();
         var receivingCustody = request.ReceivingCustody ?? "office";
         var receivingCustodyBasis = request.ReceivingCustody is null ? "policy_default" : "explicit";
-        var reference = request.Reference?.Trim();
+        var reference = string.IsNullOrWhiteSpace(request.Reference) ? null : request.Reference.Trim();
         var hasReference = !string.IsNullOrWhiteSpace(reference);
-        if (project is null || request.Amount <= 0 || currency is not ("EGP" or "USD")) return null;
+        if (project is null || request.Amount <= 0 || request.Amount > MaxPersistedAmount || currency is not ("EGP" or "USD")) return null;
         if (receivingCustody is not ("office" or "engineer") ||
             (receivingCustody == "engineer") != request.ReceivingCustodianId.HasValue ||
             request.ReceivingCustody != null && !hasReference ||

@@ -32,7 +32,7 @@ public sealed class AdvancesController(IAdvancesService advancesService, EmgDbCo
     public async Task<ActionResult<AdvanceSummary>> Create(CreateAdvanceRequest request, CancellationToken cancellationToken)
     {
         if (request.ProjectId <= 0 || request.Amount <= 0) return BadRequest(new { message = "المشروع وقيمة الدفعة مطلوبان بشكل صحيح." });
-        var globalAccess = request.ReceivingCustody == null ? await HasGlobalProjectAccess("advances.create", cancellationToken) : User.IsInRole("admin");
+        var globalAccess = await HasGlobalProjectAccess("advances.create", cancellationToken);
         var result = await advancesService.CreateAsync(request, CurrentUserId(), globalAccess, cancellationToken);
         return result is null ? BadRequest(new { message = "المشروع غير موجود أو لا تملك صلاحية الوصول إليه." }) : Ok(result);
     }
