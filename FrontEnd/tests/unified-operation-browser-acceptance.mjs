@@ -351,7 +351,80 @@ try {
   assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 1, 'supplier mobile overflow');
   console.log('PASS 9: Supplier correction, mixed resolution, credit application and responsive UI');
 
-  // 10. Capture 320px Light, Desktop 1440 Light & Dark, and Mobile 390 Dark screenshots
+  // 10. PRO-04A contractor financial lifecycle through the real UI.
+  const contractorProject = await apiReq('projects', 'POST', { name: 'PRO-04A contractor browser', code: 'CI-PRO04A-C', clientName: 'CI Owner', projectType: 'Structural', officeSharePercentage: 5 });
+  await apiReq('advances', 'POST', { projectId: contractorProject.id, amount: 200000, currency: 'EGP', reference: 'PRO04A-C-FUND' });
+  const uiContractor = await apiReq('contractors', 'POST', { name: 'ZZZ PRO-04A UI contractor' });
+  const uiContract = await apiReq(`contractors/${uiContractor.id}/contracts`, 'POST', { projectId: contractorProject.id, contractNumber: 'PRO04A-C-1', currency: 'EGP' });
+  const uiItem = await apiReq(`contractors/contracts/${uiContract.id}/items`, 'POST', { description: 'UI contractor work', unit: 'm', approvedQuantity: 1, unitRate: 100000 });
+  const uiWork = await apiReq('site-movements', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, currency: 'EGP', movementType: 'مصروفات', description: 'UI contractor work', expenseCategory: 'تشغيل', unit: 'm', quantity: 1, unitPrice: 100000, isPaid: false });
+  const uiStatement = await apiReq('contractors/statements', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: 'site-movement', sourceEntityId: uiWork.id, quantity: 1, unitRate: 100000, sourceReference: 'PRO04A-C-W' }] });
+  await apiReq(`contractors/${uiContractor.id}/payments`, 'POST', { projectId: contractorProject.id, contractorStatementId: uiStatement.id, amount: 40000, currency: 'EGP', paymentSource: 'مكتب', reference: 'PRO04A-C-P' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${origin}/emg/contractor-statements`, { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'فتح حساب المقاول', exact: true }).last().click();
+  await page.getByRole('tab', { name: /الكشوف/ }).click();
+  await page.getByRole('button', { name: 'تصحيح الخصم', exact: true }).click();
+  let resolutionDialog = page.getByRole('dialog').last();
+  await resolutionDialog.getByLabel('قيمة الخصم').fill('20000');
+  await resolutionDialog.getByLabel('سبب العملية (إجباري)').fill('UI deduction acceptance');
+  await resolutionDialog.getByRole('button', { name: 'معاينة مالية', exact: true }).click();
+  await resolutionDialog.getByRole('button', { name: 'تنفيذ', exact: true }).click();
+  let contractorFinal = await apiReq(`final-accounts/projects/${contractorProject.id}`);
+  assert.deepEqual([contractorFinal.totalWorks, contractorFinal.recognizedOwnerFunding, contractorFinal.officeCashBalance], [100000, 200000, 160000]);
+  await page.getByRole('button', { name: 'تصحيح العمل المصدر', exact: true }).click();
+  resolutionDialog = page.getByRole('dialog').last();
+  await resolutionDialog.getByLabel('قيمة العمل المصدر').fill('80000');
+  await resolutionDialog.getByLabel('سبب العملية (إجباري)').fill('UI source work correction');
+  await resolutionDialog.getByRole('button', { name: 'معاينة مالية', exact: true }).click();
+  await resolutionDialog.getByRole('button', { name: 'تنفيذ', exact: true }).click();
+  await page.getByRole('button', { name: 'إلغاء بحل مالي', exact: true }).click();
+  resolutionDialog = page.getByRole('dialog').last();
+  await resolutionDialog.getByLabel('المبلغ المعاد فعليًا إلى المكتب').fill('15000');
+  await resolutionDialog.getByLabel('رصيد المقاول المحتفظ به').fill('25000');
+  await resolutionDialog.getByLabel('سبب العملية (إجباري)').fill('UI mixed contractor cancellation');
+  await resolutionDialog.getByRole('button', { name: 'معاينة مالية', exact: true }).click();
+  await resolutionDialog.getByRole('button', { name: 'تنفيذ', exact: true }).click();
+  const uiTargetWork = await apiReq('site-movements', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, currency: 'EGP', movementType: 'مصروفات', description: 'UI contractor replacement', expenseCategory: 'تشغيل', unit: 'm', quantity: 1, unitPrice: 30000, isPaid: false });
+  const uiTarget = await apiReq('contractors/statements', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: 'site-movement', sourceEntityId: uiTargetWork.id, quantity: 1, unitRate: 30000, sourceReference: 'PRO04A-C-W2' }] });
+  await page.getByRole('tab', { name: /نظرة عامة/ }).click();
+  await page.getByRole('button', { name: 'تطبيق الائتمان', exact: true }).click();
+  resolutionDialog = page.getByRole('dialog').last();
+  await resolutionDialog.getByRole('combobox', { name: 'الكشف المستهدف' }).click();
+  await page.getByRole('option', { name: new RegExp(`كشف #${uiTarget.id}`) }).click();
+  await resolutionDialog.getByLabel('مبلغ الائتمان').fill('25000');
+  await resolutionDialog.getByLabel('سبب العملية (إجباري)').fill('UI contractor credit application');
+  await resolutionDialog.getByRole('button', { name: 'تنفيذ', exact: true }).click();
+  contractorFinal = await apiReq(`final-accounts/projects/${contractorProject.id}`);
+  assert.deepEqual([contractorFinal.totalWorks, contractorFinal.recognizedOwnerFunding, contractorFinal.officeCashBalance], [30000, 200000, 175000]);
+  assert.ok((await apiReq('contractors')).find((row) => row.id === uiContractor.id).accountBalances.some((row) => row.outstanding === 5000));
+  const projectWorkbook = path.join(SCREENSHOT_DIR, 'contractor-project.xlsx');
+  const statementWorkbook = path.join(SCREENSHOT_DIR, 'contractor-statement.xlsx');
+  const downloadWorkbook = async (url, target) => {
+    const encoded = await page.evaluate(async (resource) => {
+      const response = await fetch(resource);
+      if (!response.ok) throw new Error(`XLSX ${response.status}`);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte);
+      return btoa(binary);
+    }, url);
+    fs.writeFileSync(target, Buffer.from(encoded, 'base64'));
+    assert.ok(fs.statSync(target).size > 1000, `empty workbook ${url}`);
+    return execFileSync('unzip', ['-p', target, 'xl/worksheets/sheet1.xml'], { encoding: 'utf8' });
+  };
+  const projectXml = await downloadWorkbook(`${origin}/api/reports/projects/${contractorProject.id}.xlsx`, projectWorkbook);
+  const statementXml = await downloadWorkbook(`${origin}/api/contractors/statements/${uiTarget.id}.xlsx`, statementWorkbook);
+  assert.ok(/30000/.test(projectXml), 'project XLSX missing final works 30000');
+  assert.ok(/200000/.test(projectXml), 'project XLSX missing owner funding 200000');
+  assert.ok(/175000/.test(projectXml), 'project XLSX missing office cash 175000');
+  assert.ok(/5000/.test(statementXml), 'contractor statement XLSX missing outstanding 5000');
+  console.log('PASS 11: Project and contractor XLSX numeric values reconciled (30000, 200000, 175000, 5000)');
+  assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 1, 'contractor mobile overflow');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'contractor_1440.png') });
+  console.log('PASS 10: Contractor deduction, source correction, mixed cancellation and credit application through UI at 390/1440');
+
+  // 11. Capture 320px Light, Desktop 1440 Light & Dark, and Mobile 390 Dark screenshots
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto(`${origin}/emg/projects/${structural.id}`, { waitUntil: 'networkidle' });
   assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 1, '320px overflow');

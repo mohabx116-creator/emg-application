@@ -173,7 +173,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: unified-operation-browser-screenshots-${{ github.sha }}
-          path: FrontEnd/test-artifacts/unified-operation-acceptance/*.png
+          path: FrontEnd/test-artifacts/unified-operation-acceptance/*
           if-no-files-found: warn
           retention-days: 7
 
