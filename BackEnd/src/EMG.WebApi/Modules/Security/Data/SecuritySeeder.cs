@@ -25,6 +25,7 @@ public static class SecuritySeeder
             new Permission { Code = "projects.view", DisplayName = "عرض المشاريع" },
             new Permission { Code = "projects.create", DisplayName = "إضافة مشروع" },
             new Permission { Code = "projects.update", DisplayName = "تعديل مشروع" },
+            new Permission { Code = "projects.update-sensitive", DisplayName = "تعديل الحقول الحساسة للمشروع" },
             new Permission { Code = "users.manage", DisplayName = "إدارة المستخدمين" },
             new Permission { Code = "roles.manage", DisplayName = "إدارة الأدوار والصلاحيات" },
             new Permission { Code = "data.migrate", DisplayName = "ترحيل البيانات" },
@@ -192,6 +193,8 @@ public static class SecuritySeeder
 
         await EnsureOperationalRolePermissionsAsync(db, roleMap, newlyCreatedRoles);
         await db.SaveChangesAsync();
+        await ApplyOwnerPolicyV1Async(db, roleMap);
+        await db.SaveChangesAsync();
     }
 
     private static async Task EnsureOperationalRolePermissionsAsync(
@@ -204,7 +207,8 @@ public static class SecuritySeeder
         {
             ["engineer"] =
             [
-                "projects.view", "suppliers.view", "suppliers.supplies-create", "suppliers.payments-create", "suppliers.submit", "site-movements.view", "site-movements.create", "site-movements.update", "site-movements.submit",
+                "projects.view", "projects.update", "advances.view", "advances.create", "advances.allocate", "transactions.correct", "final-accounts.view", "reports.view", "reports.export",
+                "suppliers.view", "suppliers.supplies-create", "suppliers.payments-create", "suppliers.submit", "site-movements.view", "site-movements.create", "site-movements.update", "site-movements.submit",
                 "excavation.view", "excavation.create", "excavation.update", "excavation.submit", "concrete.view", "concrete.create", "concrete.update", "concrete.submit",
                 "steel.view", "steel.create", "steel.update", "steel.submit", "finishing.view", "finishing.create", "finishing.update", "finishing.submit",
                 "attachments.view", "attachments.upload", "execution-monitoring.view", "execution-monitoring.updates-create", "execution-monitoring.updates-edit-own", "execution-monitoring.progress-record", "execution-monitoring.cameras-view", "notifications.view", "attendance.view", "attendance.check-in", "attendance.check-out", "search.view"
@@ -224,7 +228,7 @@ public static class SecuritySeeder
             ],
             ["director"] =
             [
-                "projects.view", "projects.create", "projects.update", "projects.export", "project-imports.approve", "project-imports.reject", "reports.view", "reports.export",
+                "projects.view", "projects.create", "projects.update", "projects.update-sensitive", "projects.export", "project-imports.approve", "project-imports.reject", "reports.view", "reports.export",
                 "suppliers.view", "suppliers.submit", "suppliers.approve", "suppliers.reject", "suppliers.post", "suppliers.export",
                 "suppliers.supplies-accept-technical", "suppliers.supplies-approve-financial",
                 "site-movements.view", "site-movements.submit", "site-movements.approve", "site-movements.reject", "site-movements.post", "site-movements.export",
@@ -329,4 +333,43 @@ public static class SecuritySeeder
         code is "project-imports.approve" or "project-imports.reject"
             ? "all"
             : "assigned";
+
+    private static async Task ApplyOwnerPolicyV1Async(EmgDbContext db, IReadOnlyDictionary<string, Role> roles)
+    {
+        // Keep the marker in the existing security-initialization audit family so
+        // historical audit assertions and operational audit filtering remain stable.
+        const string action = "security.execution-permissions-initialized";
+        if (await db.SecurityAuditLogs.AnyAsync(log => log.Action == action && log.EntityType == "security-policy")) return;
+
+        var custodyGrants = await db.RolePermissions.Include(grant => grant.Permission)
+            .Where(grant => grant.Permission.Code.StartsWith("custody.")).ToListAsync();
+        foreach (var grant in custodyGrants) grant.AmountLimit = null;
+
+        if (roles.TryGetValue("engineer", out var engineer))
+        {
+            var codes = new[] { "projects.update", "advances.view", "advances.create", "advances.allocate", "transactions.correct", "final-accounts.view", "reports.view", "reports.export" };
+            var permissions = await db.Permissions.Where(permission => codes.Contains(permission.Code)).ToDictionaryAsync(permission => permission.Code);
+            var existing = await db.RolePermissions.Where(grant => grant.RoleId == engineer.Id).ToListAsync();
+            foreach (var code in codes)
+            {
+                if (!permissions.TryGetValue(code, out var permission)) continue;
+                var grant = existing.FirstOrDefault(item => item.PermissionId == permission.Id);
+                if (grant is null) db.RolePermissions.Add(new RolePermission { RoleId = engineer.Id, PermissionId = permission.Id, Scope = "assigned" });
+                else grant.Scope = "assigned";
+            }
+        }
+
+        if (roles.TryGetValue("director", out var director))
+        {
+            var sensitive = await db.Permissions.SingleOrDefaultAsync(permission => permission.Code == "projects.update-sensitive");
+            if (sensitive is not null && !await db.RolePermissions.AnyAsync(grant => grant.RoleId == director.Id && grant.PermissionId == sensitive.Id))
+                db.RolePermissions.Add(new RolePermission { RoleId = director.Id, PermissionId = sensitive.Id, Scope = "all" });
+        }
+
+        db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
+        {
+            Action = action, EntityType = "security-policy",
+            Details = "Removed custody grant amount limits and added assigned-project engineer operational grants."
+        });
+    }
 }

@@ -64,6 +64,12 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
         if (validPermissions.Count != requestedGrants.Length)
             return BadRequest(new { message = "تتضمن القائمة صلاحية غير معروفة." });
 
+        var custodyPermissionIds = await db.Permissions
+            .Where(permission => validPermissions.Contains(permission.Id) && permission.Code.StartsWith("custody."))
+            .Select(permission => permission.Id).ToHashSetAsync(cancellationToken);
+        requestedGrants = requestedGrants.Select(grant => custodyPermissionIds.Contains(grant.PermissionId)
+            ? grant with { AmountLimit = null } : grant).ToArray();
+
         var requestedPermissionIds = requestedGrants.Select(grant => grant.PermissionId).ToHashSet();
         if (role.Name.Equals("admin", StringComparison.OrdinalIgnoreCase) &&
             (requestedPermissionIds.Count == 0 || role.RolePermissions.Any(grant => !requestedPermissionIds.Contains(grant.PermissionId))))

@@ -4,33 +4,33 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 using EMG.Api.Modules.Security.Authorization;
+using EMG.Infrastructure.Db;
 
 namespace EMG.Api.Modules.Projects.Controllers;
 
 [ApiController]
 [Authorize]
 [Route("api/projects")]
-public sealed class ProjectsController(IProjectsService projectsService) : ControllerBase
+public sealed class ProjectsController(IProjectsService projectsService, EmgDbContext? db = null) : ControllerBase
 {
     [HttpGet]
     [PermissionAuthorize("projects.view")]
     public async Task<ActionResult<IReadOnlyList<ProjectSummary>>> GetProjects(CancellationToken cancellationToken)
     {
-        return Ok(await projectsService.GetProjectsAsync(CurrentUserId(), HasGlobalProjectAccess(), cancellationToken));
+        return Ok(await projectsService.GetProjectsAsync(CurrentUserId(), await HasGlobalProjectAccess(cancellationToken), cancellationToken));
     }
 
     [HttpGet("{id:int}")]
     [PermissionAuthorize("projects.view")]
     public async Task<ActionResult<ProjectSummary>> GetProject(int id, CancellationToken cancellationToken)
     {
-        var project = await projectsService.GetProjectAsync(id, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken);
+        var project = await projectsService.GetProjectAsync(id, CurrentUserId(), await HasGlobalProjectAccess(cancellationToken), cancellationToken);
         return project is null ? NotFound() : Ok(project);
     }
 
-    private bool HasGlobalProjectAccess() =>
-        HttpContext?.User?.IsInRole("admin") == true ||
-        HttpContext?.User?.IsInRole("director") == true ||
-        HttpContext?.User?.IsInRole("accountant") == true;
+    private async Task<bool> HasGlobalProjectAccess(CancellationToken ct) =>
+        db is not null && int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) &&
+        await db.HasGlobalProjectAccessAsync(id, "projects.view", ct);
 
     private int? CurrentUserId()
     {

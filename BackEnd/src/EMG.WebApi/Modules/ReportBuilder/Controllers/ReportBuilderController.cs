@@ -5,13 +5,14 @@ using EMG.Api.Modules.ReportBuilder.Services;
 using EMG.Api.Modules.Security.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using EMG.Infrastructure.Db;
 
 namespace EMG.Api.Modules.ReportBuilder.Controllers;
 
 [ApiController]
 [Authorize]
 [Route("api/reports/builder")]
-public sealed class ReportBuilderController(IReportBuilderService service, ILogger<ReportBuilderController> logger) : ControllerBase
+public sealed class ReportBuilderController(IReportBuilderService service, ILogger<ReportBuilderController> logger, EmgDbContext? db = null) : ControllerBase
 {
     private static readonly string[] SupportedCurrencies = ["EGP", "USD", "EUR"];
 
@@ -20,7 +21,7 @@ public sealed class ReportBuilderController(IReportBuilderService service, ILogg
     public async Task<ActionResult<ReportBuilderPreview>> Preview([FromBody] ReportBuilderQuery query, CancellationToken cancellationToken)
     {
         if (!TryNormalizeCurrency(query, out var normalized, out var error)) return BadRequest(error);
-        return Ok(await service.PreviewAsync(normalized, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken));
+        return Ok(await service.PreviewAsync(normalized, CurrentUserId(), await HasGlobalProjectAccess(cancellationToken), cancellationToken));
     }
 
     [HttpPost("export.xlsx")]
@@ -33,7 +34,7 @@ public sealed class ReportBuilderController(IReportBuilderService service, ILogg
 
         try
         {
-            var preview = await service.PreviewAsync(normalizedQuery, CurrentUserId(), HasGlobalProjectAccess(), cancellationToken,
+            var preview = await service.PreviewAsync(normalizedQuery, CurrentUserId(), await HasGlobalProjectAccess(cancellationToken), cancellationToken,
                 includeProjectAmounts: request.Presentation != "custom");
             var workbook = ReportBuilderXlsxWriter.Build(preview, request.Presentation, cancellationToken);
             return File(workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "emg-financial-report.xlsx");
@@ -55,7 +56,12 @@ public sealed class ReportBuilderController(IReportBuilderService service, ILogg
         }
     }
 
-    private bool HasGlobalProjectAccess() => User.IsInRole("admin") || User.IsInRole("director") || User.IsInRole("accountant");
+    private async Task<bool> HasGlobalProjectAccess(CancellationToken ct)
+    {
+        if (db is null) return HttpContext?.User?.IsInRole("admin") == true;
+        return int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) &&
+            await db.HasGlobalProjectAccessAsync(id, "reports.view", ct);
+    }
     private int? CurrentUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
     private static bool TryNormalizeCurrency(ReportBuilderQuery query, out ReportBuilderQuery normalized, out object error)

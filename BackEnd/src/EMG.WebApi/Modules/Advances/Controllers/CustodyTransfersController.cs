@@ -69,8 +69,7 @@ public sealed class CustodyTransfersController(EmgDbContext db) : ControllerBase
                 a.IsActive && a.User.IsActive && db.RolePermissions.Any(g =>
                     db.UserRoles.Any(r => r.UserId == actor && r.RoleId == g.RoleId) &&
                     (g.Permission.Code == "custody.transfer-project" + suffix || own && g.Permission.Code == "custody.transfer-own" + suffix) &&
-                    (g.Scope == "all" || g.Scope == "assigned" || g.Scope == "project" || own && g.Scope == "own") &&
-                    (g.AmountLimit == null || request.Amount <= g.AmountLimit)), ct);
+                    (g.Scope == "all" || g.Scope == "assigned" || g.Scope == "project" || own && g.Scope == "own")), ct);
             if (!permitted) return Forbid();
         }
         if (!await db.Projects.AnyAsync(p => p.Id == projectId, ct) ||

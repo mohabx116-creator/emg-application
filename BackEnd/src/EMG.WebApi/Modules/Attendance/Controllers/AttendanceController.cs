@@ -25,6 +25,7 @@ public sealed class AttendanceController(IAttendanceService attendanceService) :
     [PermissionAuthorize("attendance.check-in")]
     public async Task<ActionResult<AttendanceSummary>> CheckIn(AttendanceRequest request, CancellationToken cancellationToken)
     {
+        if (User.IsInRole("admin") || User.IsInRole("director")) return Forbid();
         var result = await attendanceService.CheckInAsync(CurrentUserId(), request.Notes, cancellationToken);
         return result is null ? BadRequest() : Ok(result);
     }
@@ -33,6 +34,7 @@ public sealed class AttendanceController(IAttendanceService attendanceService) :
     [PermissionAuthorize("attendance.check-out")]
     public async Task<ActionResult<AttendanceSummary>> CheckOut(AttendanceRequest request, CancellationToken cancellationToken)
     {
+        if (User.IsInRole("admin") || User.IsInRole("director")) return Forbid();
         var result = await attendanceService.CheckOutAsync(CurrentUserId(), request.Notes, cancellationToken);
         return result is null ? BadRequest(new { message = "يجب تسجيل الحضور أولًا." }) : Ok(result);
     }

@@ -354,7 +354,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         return access.Grants.Any(grant =>
             grant.Code == code &&
             (reviewerRole is null || grant.Role == "director" || grant.Role == reviewerRole) &&
-            (amount is null || grant.AmountLimit is null || grant.AmountLimit >= amount) &&
+            (amount is null || grant.Code.StartsWith("custody.", StringComparison.Ordinal) || grant.AmountLimit is null || grant.AmountLimit >= amount) &&
             (grant.Scope switch
             {
                 "all" => assigned || RoleReachesAllProjects(grant.Role),
