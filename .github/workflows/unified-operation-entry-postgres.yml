@@ -240,3 +240,67 @@ jobs:
           path: /tmp/emg-pro04a-api.log
           if-no-files-found: warn
           retention-days: 7
+
+  contractor-financial-lifecycle:
+    name: PRO-04A contractor lifecycle PostgreSQL acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16.16
+        env:
+          POSTGRES_DB: emg_contractor_ci
+          POSTGRES_USER: emg_contractor_ci
+          POSTGRES_PASSWORD: emg_contractor_ci_password
+        ports:
+          - 55437:5432
+        options: >-
+          --health-cmd "pg_isready -U emg_contractor_ci -d emg_contractor_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    defaults:
+      run:
+        working-directory: BackEnd
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Setup .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build EMG.slnx --configuration Release
+      - name: Apply migrations
+        env:
+          ConnectionStrings__EmgDb: Host=127.0.0.1;Port=55437;Database=emg_contractor_ci;Username=emg_contractor_ci;Password=emg_contractor_ci_password
+          EMG_MIGRATION_HOST: 127.0.0.1
+          EMG_MIGRATION_PORT: 55437
+          EMG_MIGRATION_DATABASE: emg_contractor_ci
+        run: |
+          dotnet tool install --global dotnet-ef --version 10.0.4 --add-source https://api.nuget.org/v3/index.json
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          dotnet ef database update --project src/EMG.Infrastructure/EMG.Infrastructure.csproj --startup-project src/EMG.WebApi/EMG.WebApi.csproj --configuration Release --no-build
+      - name: Run contractor lifecycle acceptance
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+          ASPNETCORE_URLS: http://127.0.0.1:5122
+          ConnectionStrings__EmgDb: Host=127.0.0.1;Port=55437;Database=emg_contractor_ci;Username=emg_contractor_ci;Password=emg_contractor_ci_password
+          Database__ApplyMigrations: 'false'
+          Security__BootstrapAdmin__Enabled: 'true'
+          Security__BootstrapAdmin__Email: pro04a-contractor-ci@example.test
+          Security__BootstrapAdmin__UserName: pro04acontractorci
+          Security__BootstrapAdmin__DisplayName: PRO-04A Contractor CI
+          Security__BootstrapAdmin__Password: Pro04A-Contractor-CI-2026!
+          EMG_CONTRACTOR_API_URL: http://127.0.0.1:5122/api
+        run: |
+          nohup dotnet src/EMG.WebApi/bin/Release/net10.0/EMG.WebApi.dll >/tmp/emg-pro04a-contractor-api.log 2>&1 &
+          for i in $(seq 1 60); do curl --fail --silent http://127.0.0.1:5122/api/health >/dev/null && break; sleep 1; done
+          curl --fail --silent http://127.0.0.1:5122/api/health >/dev/null
+          python3 tests/acceptance/contractor_lifecycle.py
+      - name: Upload API log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pro04a-contractor-lifecycle-${{ github.sha }}
+          path: /tmp/emg-pro04a-contractor-api.log
+          if-no-files-found: warn
+          retention-days: 7

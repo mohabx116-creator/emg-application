@@ -69,6 +69,17 @@ public sealed class TransactionsController(ITransactionCorrectionService service
         catch (TransactionValidationException exception) { return UnprocessableEntity(new { message = exception.Message, checks = exception.Errors }); }
     }
 
+    [HttpPost("contractor-statement/{statementId:int}/cancel-with-resolution")]
+    public async Task<ActionResult<ContractorCancellationResolutionResult>> CancelContractorStatement(int statementId, ContractorCancellationResolutionRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await resolutions.CancelContractorStatementAsync(statementId, request, CurrentUserId() ?? 0, GlobalAccess(), await HasPermissionAsync("transactions.cancel"), cancellationToken);
+            return result is null ? BadRequest(new { message = "كشف المقاول غير موجود أو غير قابل للإلغاء." }) : Ok(result);
+        }
+        catch (TransactionValidationException exception) { return UnprocessableEntity(new { message = exception.Message, checks = exception.Errors }); }
+    }
+
     [HttpDelete("{entityType}/{entityId:int}")]
     public async Task<ActionResult<TransactionOperationResult>> Delete(string entityType, int entityId, TransactionCancellationRequest? request, CancellationToken cancellationToken)
     {

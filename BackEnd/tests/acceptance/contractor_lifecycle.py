@@ -1,0 +1,62 @@
+import json, os, time
+from decimal import Decimal
+from http.cookiejar import CookieJar
+from urllib import error, request
+from urllib.parse import quote
+
+api = os.environ["EMG_CONTRACTOR_API_URL"].rstrip("/")
+suffix = str(int(time.time()))
+jar = CookieJar()
+session = request.build_opener(request.ProxyHandler({}), request.HTTPCookieProcessor(jar))
+
+def call(path, method="GET", payload=None):
+    headers, body = {}, None
+    if payload is not None:
+        body = json.dumps(payload).encode(); headers["Content-Type"] = "application/json"
+        csrf = next((c.value for c in jar if c.name == "emg_csrf"), None)
+        if csrf: headers["X-CSRF-TOKEN"] = csrf
+    try:
+        with session.open(request.Request(api + quote(path, safe="/?=&-"), body, headers, method), timeout=30) as response:
+            raw = response.read(); return json.loads(raw) if raw else None
+    except error.HTTPError as exc:
+        raise AssertionError(f"{method} {path} -> HTTP {exc.code}: {exc.read().decode(errors='replace')}") from exc
+
+def account(project):
+    row = call(f"/final-accounts/projects/{project}")
+    return tuple(Decimal(str(row[key])) for key in ("totalWorks", "recognizedOwnerFunding", "officeCashBalance"))
+
+def assert_account(project, expected, label):
+    actual = account(project); assert actual == tuple(map(Decimal, expected)), f"{label}: {actual} != {expected}"; print(label, actual)
+
+session.open(api + "/account/csrf", timeout=30).close()
+email = os.environ["Security__BootstrapAdmin__Email"]
+password = os.environ["Security__BootstrapAdmin__Password"]
+call("/account/login", "POST", {"email": email, "password": password})
+project = call("/projects", "POST", {"name": f"PRO-04A contractor lifecycle {suffix}", "code": f"PRO04AC-{suffix}", "officeSharePercentage": 5, "projectType": "Structural", "clientName": "QA"})["id"]
+call("/advances", "POST", {"projectId": project, "amount": "200000.00", "currency": "EGP", "reference": f"PRO04AC-O-{suffix}"})
+contractor = call("/contractors", "POST", {"name": f"PRO-04A contractor {suffix}"})["id"]
+contract = call(f"/contractors/{contractor}/contracts", "POST", {"projectId": project, "contractNumber": f"C-{suffix}", "currency": "EGP"})["id"]
+item = call(f"/contractors/contracts/{contract}/items", "POST", {"description": "QA installation", "unit": "m", "approvedQuantity": 1, "unitRate": 100000})["id"]
+work = call("/site-movements", "POST", {"projectId": project, "contractorId": contractor, "currency": "EGP", "movementType": "مصروفات", "description": "QA installation", "expenseCategory": "تشغيل", "unit": "m", "quantity": 1, "unitPrice": 100000, "isPaid": False})["id"]
+assert any(x["sourceEntityId"] == work and not x["alreadyUsed"] for x in call(f"/contractors/contracts/{contract}/eligible-work"))
+line = {"contractItemId": item, "sourceEntityType": "site-movement", "sourceEntityId": work, "quantity": 1, "unitRate": 100000, "sourceReference": f"C-W-{suffix}"}
+statement = call("/contractors/statements", "POST", {"projectId": project, "contractorId": contractor, "contractId": contract, "periodFrom": "2026-12-01", "periodTo": "2026-12-31", "currency": "EGP", "lines": [line]})
+sid = statement["id"]
+call(f"/contractors/{contractor}/payments", "POST", {"projectId": project, "contractorStatementId": sid, "amount": 40000, "currency": "EGP", "paymentSource": "مكتب", "reference": f"C-P-{suffix}"})
+assert_account(project, (100000, 200000, 160000), "contractor initial")
+preview = call(f"/transactions/contractor-statement/{sid}/impact-preview", "POST", {"values": {"DeductionsAmount": 20000}, "reason": "contractor correction preview"})
+assert Decimal(str(preview["existingPayments"])) == Decimal("40000")
+call(f"/transactions/contractor-statement/{sid}", "PUT", {"values": {"DeductionsAmount": 20000}, "reason": "contractor correction", "previewStateVersion": preview["stateVersion"]})
+assert_account(project, (80000, 200000, 160000), "contractor corrected")
+cancel_preview = call(f"/transactions/contractor-statement/{sid}/impact-preview", "POST", {"values": {}, "reason": "contractor cancellation preview"})
+cancel = call(f"/transactions/contractor-statement/{sid}/cancel-with-resolution", "POST", {"reason": "contractor mixed cancellation", "previewStateVersion": cancel_preview["stateVersion"], "resolutions": [{"resolutionType": "refund", "amount": 15000, "currency": "EGP", "reason": "returned to office"}, {"resolutionType": "credit", "amount": 25000, "currency": "EGP", "reason": "contractor credit"}]})
+assert_account(project, (0, 200000, 175000), "contractor cancelled")
+assert Decimal(str(cancel["contractorCredit"])) == Decimal("25000")
+credit_id = cancel["creditResolutionId"]
+contract2 = call(f"/contractors/{contractor}/contracts", "POST", {"projectId": project, "contractNumber": f"C2-{suffix}", "currency": "EGP"})["id"]
+item2 = call(f"/contractors/contracts/{contract2}/items", "POST", {"description": "QA replacement", "unit": "m", "approvedQuantity": 1, "unitRate": 30000})["id"]
+work2 = call("/site-movements", "POST", {"projectId": project, "contractorId": contractor, "currency": "EGP", "movementType": "مصروفات", "description": "QA replacement", "expenseCategory": "تشغيل", "unit": "m", "quantity": 1, "unitPrice": 30000, "isPaid": False})["id"]
+statement2 = call("/contractors/statements", "POST", {"projectId": project, "contractorId": contractor, "contractId": contract2, "periodFrom": "2026-12-01", "periodTo": "2026-12-31", "currency": "EGP", "lines": [{"contractItemId": item2, "sourceEntityType": "site-movement", "sourceEntityId": work2, "quantity": 1, "unitRate": 30000, "sourceReference": f"C-W2-{suffix}"}]})
+call(f"/transactions/resolutions/{credit_id}/consume", "POST", {"amount": 25000, "reason": "apply contractor credit", "targetEntityType": "contractor-statement", "targetEntityId": statement2["id"]})
+assert_account(project, (30000, 200000, 175000), "contractor credit applied")
+print("PRO-04A contractor PostgreSQL/API acceptance: PASS")

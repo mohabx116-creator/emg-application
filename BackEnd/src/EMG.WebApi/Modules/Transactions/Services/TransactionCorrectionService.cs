@@ -39,6 +39,29 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         var type = Normalize(entityType);
         if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
         var record = await FindAsync(type, entityId, cancellationToken);
+        if (type == "contractor-statement" && record is ContractorStatement statement && statement.Status is not ("ملغى" or "مسودة") &&
+            await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken))
+        {
+            var contractorOriginal = statement.NetAmount;
+            var proposedDeductions = ReadDecimal(proposedValues, "DeductionsAmount") ?? statement.DeductionsAmount;
+            var contractorProposed = decimal.Round(statement.GrossAmount - statement.PreviousPaymentsAmount - proposedDeductions, 2, MidpointRounding.AwayFromZero);
+            if (contractorProposed < 0m || contractorProposed != decimal.Round(contractorProposed, 2)) throw new TransactionValidationException(["قيمة كشف المقاول المقترحة غير صحيحة."]);
+            var contractorPaid = await db.ContractorPayments.AsNoTracking().Where(payment => payment.ContractorStatementId == entityId && payment.Status != "ملغى").SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0m;
+            var contractorBlockers = new List<string>();
+            if (contractorProposed < contractorPaid) contractorBlockers.Add($"القيمة المقترحة أقل من المدفوع بمقدار {contractorPaid - contractorProposed:0.00}؛ يلزم حل مالي صريح.");
+            var contractorState = JsonSerializer.Serialize(new { statement.Id, statement.GrossAmount, statement.PreviousPaymentsAmount, statement.DeductionsAmount, statement.Status, contractorPaid });
+            var contractorVersion = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(contractorState)));
+            return new TransactionImpactPreview(type, entityId, contractorOriginal, contractorProposed, contractorPaid, contractorProposed - contractorPaid, 0m, statement.GrossAmount, contractorProposed, 0m, 0m, 0m, contractorProposed - contractorPaid, contractorProposed < contractorPaid, contractorBlockers, contractorVersion);
+        }
+        if (type == "contractor-payment" && record is ContractorPayment contractorPayment && contractorPayment.Status is not ("ملغى" or "مسودة") &&
+            await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken))
+        {
+            var contractorPaymentProposed = ReadDecimal(proposedValues, "Amount") ?? contractorPayment.Amount;
+            if (contractorPaymentProposed <= 0m || contractorPaymentProposed != decimal.Round(contractorPaymentProposed, 2)) throw new TransactionValidationException(["قيمة دفعة المقاول يجب أن تكون موجبة وبمنزلتين عشريتين."]);
+            var contractorPaymentState = JsonSerializer.Serialize(new { contractorPayment.Id, contractorPayment.Amount, contractorPayment.Status, contractorPayment.Currency, contractorPayment.ContractorStatementId });
+            var contractorPaymentVersion = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(contractorPaymentState)));
+            return new TransactionImpactPreview(type, entityId, contractorPayment.Amount, contractorPaymentProposed, contractorPayment.Amount, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, false, [], contractorPaymentVersion);
+        }
         if (record is not SupplierSupply supply || IsCancelled(record) ||
             !await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken)) return null;
 
@@ -118,6 +141,8 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
                 throw new TransactionValidationException(["رصيد العهدة لا يغطي زيادة الدفعة."]);
         }
         Recalculate(record, type);
+        if (type == "contractor-statement" && record is ContractorStatement correctedStatement)
+            correctedStatement.NetAmount = decimal.Round(correctedStatement.GrossAmount - correctedStatement.PreviousPaymentsAmount - correctedStatement.DeductionsAmount, 2, MidpointRounding.AwayFromZero);
         // A direct total correction is authoritative when the caller did not
         // also change the quantity/price basis. Recalculate must not silently
         // erase an explicitly proposed financial amount.
@@ -359,6 +384,12 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             {
                 return "إجمالي التوريدة لا يمكن أن يقل عن الدفعات المسجلة عليها.";
             }
+        }
+        if (type == "contractor-statement" && record is ContractorStatement contractorStatement)
+        {
+            var paid = await db.ContractorPayments.Where(x => x.ContractorStatementId == id && x.Status != "ملغى")
+                .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
+            if (contractorStatement.NetAmount < paid) return "صافي كشف المقاول لا يمكن أن يقل عن الدفعات المسجلة؛ استخدم حلًا ماليًا صريحًا.";
         }
         if (type == "site-movement")
         {

@@ -58,6 +58,7 @@ import {
   createEmgContractorDraft,
   createEmgContractorStatement,
   createEmgContractorPayment,
+  cancelEmgContractorStatementWithResolution,
   correctEmgTransaction,
   deleteEmgTransaction,
   downloadEmgAttachment,
@@ -688,6 +689,33 @@ export default function ContractorStatements() {
     }
   };
 
+  const cancelStatementWithResolution = async (statement: EmgContractorStatement) => {
+    if (!canCancelPayment || saving) return;
+    const paid = Math.max(0, Number(statement.previousPaymentsAmount || 0));
+    const refund = Number(window.prompt('مبلغ refund الفعلي المستلم في المكتب', '0') || '0');
+    const credit = Number(window.prompt('مبلغ رصيد المقاول المحتفظ به', String(Math.max(0, paid - refund))) || '0');
+    const reason = window.prompt('سبب الإلغاء المالي (إجباري)', 'إلغاء كشف المقاول مع حل مالي موثق')?.trim() || '';
+    if (!reason || !Number.isFinite(refund) || !Number.isFinite(credit) || refund < 0 || credit < 0 || Math.round((refund + credit) * 100) / 100 !== Math.round(paid * 100) / 100) {
+      setError('يجب أن يساوي مجموع refund ورصيد المقاول إجمالي المدفوع، مع سبب صحيح.');
+      return;
+    }
+    const resolutions = [
+      refund > 0 ? { resolutionType: 'refund', amount: refund, currency: statement.currency, reason, directOwnerRecipient: false } : null,
+      credit > 0 ? { resolutionType: 'credit', amount: credit, currency: statement.currency, reason, directOwnerRecipient: false } : null
+    ].filter(Boolean);
+    setSaving(true);
+    try {
+      await cancelEmgContractorStatementWithResolution(statement.id, { reason, resolutions });
+      setMessage('تم إلغاء كشف المقاول وتسجيل الحل المالي مع الحفاظ على سجل الدفعات.');
+      await invalidateEmgFinancialCaches().catch(() => undefined);
+      await load();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || err?.message || 'تعذر تنفيذ الإلغاء المالي لكشف المقاول.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleAddContract = async () => {
     if (!selectedAccount || !newContractProjectId || !newContractNumber.trim()) return;
     setSaving(true);
@@ -1099,6 +1127,7 @@ export default function ContractorStatements() {
                             {stmt.status === 'مسودة' && <Button size="small" variant="outlined" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'إرسال')} sx={{ borderRadius: 2, fontWeight: 700 }}>إرسال للمراجعة</Button>}
                             {stmt.status === 'للمراجعة' && <Button size="small" variant="outlined" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'اعتماد')} sx={{ borderRadius: 2, fontWeight: 700 }}>اعتماد</Button>}
                             {stmt.status === 'معتمد' && <Button size="small" variant="outlined" color="success" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'ترحيل')} sx={{ borderRadius: 2, fontWeight: 700 }}>ترحيل</Button>}
+                            {isFinanciallyEffectiveStatement(stmt.status) && stmt.previousPaymentsAmount > 0 && <Button size="small" variant="outlined" color="error" disabled={!canCancelPayment || saving} onClick={() => void cancelStatementWithResolution(stmt)} sx={{ borderRadius: 2, fontWeight: 700 }}>إلغاء بحل مالي</Button>}
                             {['مسودة', 'للمراجعة', 'معتمد'].includes(stmt.status) && <Button size="small" variant="text" color="error" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'إلغاء')} sx={{ borderRadius: 2, fontWeight: 700 }}>إلغاء</Button>}
                             <Button size="small" variant="outlined" startIcon={<IconPaperclip size={16} />} onClick={() => void openAttachments('contractor-statement', stmt.id, `مرفقات كشف المقاول #${stmt.id}`)} sx={{ borderRadius: 2, fontWeight: 700 }}>
                               المرفقات
