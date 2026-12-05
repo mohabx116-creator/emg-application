@@ -36,16 +36,24 @@ internal static class CustodyPositionReader
             .GroupBy(t => t.Currency).Select(g => new { Currency = g.Key,
                 OfficeNet = g.Sum(t => t.ToCustodianId == null ? t.Amount : t.FromCustodianId == null ? -t.Amount : 0m) })
             .ToDictionaryAsync(t => t.Currency, t => t.OfficeNet, ct);
-        var currencies = receipts.Select(r => r.Currency).Union(paid.Keys).Union(engineerPaid.Keys).Union(transfers.Keys).Order().ToList();
+        var refunds = await db.FinancialResolutions.AsNoTracking()
+            .Where(r => r.ProjectId == projectId && r.ResolutionType == "refund" && r.Status == "فعّال" && r.RecipientType != "direct-owner")
+            .GroupBy(r => new { r.Currency, r.ReceivingCustodianId })
+            .Select(g => new { g.Key.Currency, g.Key.ReceivingCustodianId, Amount = g.Sum(r => r.Amount) })
+            .ToListAsync(ct);
+        var currencies = receipts.Select(r => r.Currency).Union(paid.Keys).Union(engineerPaid.Keys).Union(transfers.Keys).Union(refunds.Select(r => r.Currency)).Order().ToList();
         var result = new List<ConfirmedCashMovements>(currencies.Count);
         foreach (var currency in currencies)
         {
             var rows = receipts.Where(r => r.Currency == currency).ToList();
+            var officeRefunds = refunds.Where(r => r.Currency == currency && r.ReceivingCustodianId == null).Sum(r => r.Amount);
+            var engineerRefunds = refunds.Where(r => r.Currency == currency && r.ReceivingCustodianId != null).Sum(r => r.Amount);
             result.Add(new ConfirmedCashMovements(currency, rows.Where(r => r.ReceivingCustody == "office").Sum(r => r.Amount),
                 rows.Where(r => r.ReceivingCustody == "engineer").Sum(r => r.Amount),
                 rows.Where(r => r.ReceivingCustody == null).Sum(r => r.Amount), paid.GetValueOrDefault(currency),
                 transfers.GetValueOrDefault(currency), engineerPaid.GetValueOrDefault(currency).Amount, engineerPaid.GetValueOrDefault(currency).PersonallyFinanced,
-                await EMG.Api.Modules.Advances.Services.CustodyTransferReader.EngineerPositionsAsync(db, projectId, currency, ct)));
+                await EMG.Api.Modules.Advances.Services.CustodyTransferReader.EngineerPositionsAsync(db, projectId, currency, ct))
+            { ActualRefundsToOffice = officeRefunds, ActualRefundsToEngineers = engineerRefunds });
         }
         return result;
     }

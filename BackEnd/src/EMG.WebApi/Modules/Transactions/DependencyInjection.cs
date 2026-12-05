@@ -8,6 +8,7 @@ public static class DependencyInjection
     public static IServiceCollection AddTransactionCorrections(this IServiceCollection services)
     {
         services.AddScoped<ITransactionCorrectionService, TransactionCorrectionService>();
+        services.AddScoped<IFinancialResolutionService, FinancialResolutionService>();
         return services;
     }
 }

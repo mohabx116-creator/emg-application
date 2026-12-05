@@ -29,6 +29,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
     public DbSet<AdvancePayment> AdvancePayments => Set<AdvancePayment>();
     public DbSet<CustodyTransfer> CustodyTransfers => Set<CustodyTransfer>();
     public DbSet<OfficeFeePayment> OfficeFeePayments => Set<OfficeFeePayment>();
+    public DbSet<FinancialResolution> FinancialResolutions => Set<FinancialResolution>();
     public DbSet<AdvanceAllocation> AdvanceAllocations => Set<AdvanceAllocation>();
     public DbSet<WorkflowAction> WorkflowActions => Set<WorkflowAction>();
     public DbSet<AttendanceRecord> AttendanceRecords => Set<AttendanceRecord>();
@@ -81,6 +82,26 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
         {
             entity.Property(user => user.DeletionReason).HasMaxLength(2000);
             entity.HasIndex(user => user.IsDeleted);
+        });
+
+        modelBuilder.Entity<FinancialResolution>(entity =>
+        {
+            entity.ToTable("financial_resolutions");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.OriginalPaymentEntityType).HasMaxLength(60).IsRequired();
+            entity.Property(item => item.PartyType).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Currency).HasMaxLength(10).IsRequired();
+            entity.Property(item => item.ResolutionType).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.RecipientType).HasMaxLength(30).IsRequired();
+            entity.Property(item => item.Amount).HasPrecision(18, 2);
+            entity.Property(item => item.RemainingAmount).HasPrecision(18, 2);
+            entity.Property(item => item.Reference).HasMaxLength(150);
+            entity.Property(item => item.Reason).HasMaxLength(2000).IsRequired();
+            entity.Property(item => item.Evidence).HasMaxLength(2000);
+            entity.Property(item => item.Status).HasMaxLength(40).IsRequired();
+            entity.HasIndex(item => new { item.OriginalPaymentEntityType, item.OriginalPaymentEntityId, item.Status });
+            entity.HasIndex(item => new { item.ProjectId, item.PartyType, item.PartyId, item.Currency, item.ResolutionType });
+            entity.HasIndex(item => new { item.Reference, item.ProjectId, item.Currency }).IsUnique().HasFilter("\"Reference\" IS NOT NULL AND \"Status\" <> 'ملغى'");
         });
 
         modelBuilder.Entity<ProjectExecutionSection>(entity =>

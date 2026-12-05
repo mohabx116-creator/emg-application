@@ -12,7 +12,7 @@ namespace EMG.Api.Modules.Transactions.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/transactions")]
-public sealed class TransactionsController(ITransactionCorrectionService service, EmgDbContext db) : ControllerBase
+public sealed class TransactionsController(ITransactionCorrectionService service, IFinancialResolutionService resolutions, EmgDbContext db) : ControllerBase
 {
     [HttpPut("{entityType}/{entityId:int}")]
     public async Task<ActionResult<TransactionOperationResult>> Correct(string entityType, int entityId, TransactionCorrectionRequest request, CancellationToken cancellationToken)
@@ -25,13 +25,46 @@ public sealed class TransactionsController(ITransactionCorrectionService service
         catch (TransactionValidationException exception) { return UnprocessableEntity(new { message = exception.Message, checks = exception.Errors }); }
     }
 
+    [HttpPost("{entityType}/{entityId:int}/impact-preview")]
+    public async Task<ActionResult<TransactionImpactPreview>> ImpactPreview(string entityType, int entityId, TransactionCorrectionRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await service.PreviewAsync(entityType, entityId, request.Values, CurrentUserId(), GlobalAccess(), await HasPermissionAsync("transactions.correct"), cancellationToken);
+            return result is null ? Forbid() : Ok(result);
+        }
+        catch (TransactionValidationException exception) { return UnprocessableEntity(new { message = exception.Message, checks = exception.Errors }); }
+    }
+
+    [HttpPost("{entityType}/{entityId:int}/resolution")]
+    public async Task<ActionResult<FinancialResolutionResult>> Resolve(string entityType, int entityId, FinancialResolutionRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await resolutions.CreateAsync(entityType, entityId, request, CurrentUserId() ?? 0, GlobalAccess(), await HasPermissionAsync("transactions.cancel"), cancellationToken);
+            return result is null ? BadRequest(new { message = "الدفعة غير موجودة أو غير قابلة للتسوية." }) : Ok(result);
+        }
+        catch (TransactionValidationException exception) { return UnprocessableEntity(new { message = exception.Message, checks = exception.Errors }); }
+    }
+
+    [HttpPost("resolutions/{resolutionId:int}/consume")]
+    public async Task<ActionResult<FinancialResolutionResult>> ConsumeCredit(int resolutionId, FinancialCreditConsumptionRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await resolutions.ConsumeCreditAsync(resolutionId, request.Amount, request.Reason, CurrentUserId() ?? 0, GlobalAccess(), await HasPermissionAsync("transactions.correct"), cancellationToken);
+            return result is null ? NotFound() : Ok(result);
+        }
+        catch (TransactionValidationException exception) { return UnprocessableEntity(new { message = exception.Message, checks = exception.Errors }); }
+    }
+
     [HttpDelete("{entityType}/{entityId:int}")]
     public async Task<ActionResult<TransactionOperationResult>> Delete(string entityType, int entityId, TransactionCancellationRequest? request, CancellationToken cancellationToken)
     {
         if (request is null || string.IsNullOrWhiteSpace(request.Reason)) return BadRequest(new { message = "سبب الإلغاء أو الحذف مطلوب." });
         try
         {
-            var result = await service.DeleteAsync(entityType, entityId, CurrentUserId(), GlobalAccess(), await HasPermissionAsync("transactions.cancel"), cancellationToken, "transactions.cancel", request.Reason);
+            var result = await service.DeleteAsync(entityType, entityId, CurrentUserId(), GlobalAccess(), await HasPermissionAsync("transactions.cancel"), cancellationToken, "transactions.cancel", request.Reason, request.PreviewStateVersion);
             return result is null ? BadRequest(new { message = "لا يمكن إلغاء السجل: لا تملك الصلاحية، أو يوجد اعتماد مالي تابع، أو السجل غير موجود." }) : Ok(result);
         }
         catch (TransactionValidationException exception) { return UnprocessableEntity(new { message = exception.Message, checks = exception.Errors }); }

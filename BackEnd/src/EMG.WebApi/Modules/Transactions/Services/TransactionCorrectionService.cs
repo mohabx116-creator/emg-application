@@ -3,6 +3,7 @@ using EMG.Api.Modules.Contractors.Services;
 using EMG.Api.Modules.Projects.Services;
 using System.Text.Json;
 using System.Data;
+using System.Security.Cryptography;
 using EMG.Api.Modules.Transactions.Dtos;
 using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
@@ -32,6 +33,38 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         ["attendance"] = ["CheckInAtUtc", "CheckOutAtUtc", "Notes"]
     };
 
+    public async Task<TransactionImpactPreview?> PreviewAsync(string entityType, int entityId, IReadOnlyDictionary<string, JsonElement> proposedValues, int? userId, bool globalAccess, bool hasCorrectionPermission = false, CancellationToken cancellationToken = default, string permissionCode = "transactions.correct")
+    {
+        if (userId is null) return null;
+        var type = Normalize(entityType);
+        if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
+        var record = await FindAsync(type, entityId, cancellationToken);
+        if (record is not SupplierSupply supply || IsCancelled(record) ||
+            !await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken)) return null;
+
+        var original = supply.TotalAmount;
+        var proposed = ReadDecimal(proposedValues, "TotalAmount") ??
+            ((ReadDecimal(proposedValues, "Quantity") ?? supply.Quantity) * (ReadDecimal(proposedValues, "UnitPrice") ?? supply.UnitPrice));
+        if (proposed < 0m || proposed != decimal.Round(proposed, 2, MidpointRounding.AwayFromZero))
+            throw new TransactionValidationException(["القيمة المقترحة يجب أن تكون موجبة وبمنزلتين عشريتين."]);
+
+        var payments = await db.SupplierPayments.AsNoTracking()
+            .Where(payment => payment.SupplyId == entityId && payment.Status != "ملغى")
+            .Select(payment => new { payment.Amount, payment.Id })
+            .ToListAsync(cancellationToken);
+        var paid = payments.Sum(payment => payment.Amount);
+        var allocations = await db.AdvanceAllocations.AsNoTracking()
+            .Where(allocation => allocation.SupplierPaymentId != null && payments.Select(payment => payment.Id).Contains(allocation.SupplierPaymentId.Value))
+            .SumAsync(allocation => (decimal?)allocation.Amount, cancellationToken) ?? 0m;
+        var blockers = new List<string>();
+        if (supply.InvoiceId is not null) blockers.Add("التوريد مرتبط بفاتورة؛ يجب تنفيذ التصحيح من مسار الفاتورة.");
+        if (proposed < paid) blockers.Add($"القيمة المقترحة أقل من المدفوع بمقدار {paid - proposed:0.00}؛ يلزم حل مالي صريح.");
+        var state = JsonSerializer.Serialize(new { supply.Id, supply.TotalAmount, supply.Status, Payments = payments.OrderBy(payment => payment.Id), Allocations = allocations });
+        var version = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(state)));
+        return new TransactionImpactPreview(type, entityId, original, proposed, paid, proposed - paid, allocations,
+            original, proposed, 0m, 0m, 0m, proposed - paid, proposed < paid, blockers, version);
+    }
+
     public async Task<TransactionOperationResult?> CorrectAsync(string entityType, int entityId, TransactionCorrectionRequest request, int? userId, bool globalAccess, bool hasCorrectionPermission, CancellationToken cancellationToken, string permissionCode = "transactions.correct")
     {
         if (userId is null || request is null) return null;
@@ -40,6 +73,12 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         var reason = string.IsNullOrWhiteSpace(request.Reason) ? "تصحيح متوافق مع السجل السابق" : request.Reason.Trim();
         var type = Normalize(entityType);
         if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
+        if (!string.IsNullOrWhiteSpace(request.PreviewStateVersion))
+        {
+            var preview = await PreviewAsync(type, entityId, request.Values, userId, globalAccess, hasCorrectionPermission, cancellationToken, permissionCode);
+            if (preview is null || !string.Equals(preview.StateVersion, request.PreviewStateVersion, StringComparison.OrdinalIgnoreCase))
+                throw new TransactionValidationException(["المعاينة المالية قديمة؛ أعد تحميل المعاينة قبل التنفيذ."]);
+        }
         await using var transaction = await db.Database.BeginTransactionAsync(type is "site-movement" or "contractor-payment" ? IsolationLevel.ReadCommitted : IsolationLevel.Serializable, cancellationToken);
         await LockSourceProjectAsync(type, entityId, cancellationToken);
         if (type == "site-settlement") await LockSettlementAsync(entityId, cancellationToken);
@@ -112,12 +151,18 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         return new TransactionOperationResult(type, entityId, StatusOf(record), "تصحيح", DateTime.UtcNow);
     }
 
-    public async Task<TransactionOperationResult?> DeleteAsync(string entityType, int entityId, int? userId, bool globalAccess, bool hasDeletePermission, CancellationToken cancellationToken, string permissionCode = "transactions.cancel", string? reason = null)
+    public async Task<TransactionOperationResult?> DeleteAsync(string entityType, int entityId, int? userId, bool globalAccess, bool hasDeletePermission, CancellationToken cancellationToken, string permissionCode = "transactions.cancel", string? reason = null, string? previewStateVersion = null)
     {
         if (userId is null) return null;
         var auditReason = string.IsNullOrWhiteSpace(reason) ? "إلغاء متوافق مع السجل السابق" : reason.Trim();
         var type = Normalize(entityType);
         if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
+        if (!string.IsNullOrWhiteSpace(previewStateVersion))
+        {
+            var preview = await PreviewAsync(type, entityId, new Dictionary<string, JsonElement>(), userId, globalAccess, hasDeletePermission, cancellationToken, permissionCode);
+            if (preview is null || !string.Equals(preview.StateVersion, previewStateVersion, StringComparison.OrdinalIgnoreCase))
+                throw new TransactionValidationException(["المعاينة المالية قديمة؛ أعد تحميل المعاينة قبل التنفيذ."]);
+        }
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await LockSourceProjectAsync(type, entityId, cancellationToken);
         var record = await FindAsync(type, entityId, cancellationToken);
@@ -540,6 +585,8 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
     };
 
     private static string Normalize(string type) => type.Trim().ToLowerInvariant() switch { "site" or "site-movement" => "site-movement", "supplier" or "supplier-supply" => "supplier-supply", "payment" or "supplier-payment" => "supplier-payment", "contractor-payment" or "contractorpayment" => "contractor-payment", "site-settlement" or "settlement" => "site-settlement", "advance" or "advance-payment" => "advance-payment", _ => type.Trim().ToLowerInvariant() };
+    private static decimal? ReadDecimal(IReadOnlyDictionary<string, JsonElement> values, string name) =>
+        values.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number) ? number : null;
     private static string StatusOf(object record) => (string?)record.GetType().GetProperty("Status")?.GetValue(record) ?? "";
     private static void SetStatus(object record, string status) => record.GetType().GetProperty("Status")?.SetValue(record, status);
     private static bool IsCancelled(object record) => StatusOf(record) == "ملغى";

@@ -73,8 +73,10 @@ public sealed record ConfirmedCashMovements(string Currency, decimal OfficeRecei
     decimal PersonallyFinancedExpenditure = 0,
     IReadOnlyDictionary<int, decimal>? EngineerCustodyPositions = null)
 {
-    public decimal ConfirmedOfficePosition => OfficeReceipts + NetTransfersIntoOffice - RecordedExternalPayments;
-    public decimal ConfirmedEngineerPosition => EngineerReceipts - EngineerPayments - NetTransfersIntoOffice;
+    public decimal ActualRefundsToOffice { get; init; }
+    public decimal ActualRefundsToEngineers { get; init; }
+    public decimal ConfirmedOfficePosition => OfficeReceipts + NetTransfersIntoOffice + ActualRefundsToOffice - RecordedExternalPayments;
+    public decimal ConfirmedEngineerPosition => EngineerReceipts - EngineerPayments - NetTransfersIntoOffice + ActualRefundsToEngineers;
     public decimal AttributedReceiptsLessExternalPayments => OfficeReceipts + EngineerReceipts - RecordedExternalPayments - EngineerPayments;
     public decimal OutstandingEngineerReimbursement => PersonallyFinancedExpenditure;
     public decimal SignedFinancingPosition => AttributedReceiptsLessExternalPayments - PersonallyFinancedExpenditure;

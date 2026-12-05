@@ -977,6 +977,21 @@ export async function deleteEmgSiteMovement(id: number): Promise<void> {
 export async function correctEmgTransaction(entityType: string, entityId: number, values: Record<string, unknown>, reason: string): Promise<void> {
   await axios.put(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}`, { values, reason });
 }
+export type EmgTransactionImpactPreview = {
+  entityType: string; entityId: number; originalAmount: number; proposedAmount: number; existingPayments: number;
+  remainingLiability: number; existingAllocations: number; currentWorks: number; proposedWorks: number;
+  ownerFundingImpact: number; officeCustodyImpact: number; engineerCustodyImpact: number; partyLiabilityImpact: number;
+  requiresResolution: boolean; blockingDependencies: string[]; stateVersion: string;
+};
+export async function previewEmgTransaction(entityType: string, entityId: number, values: Record<string, unknown>): Promise<EmgTransactionImpactPreview> {
+  return (await axios.post<EmgTransactionImpactPreview>(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}/impact-preview`, { values, reason: 'معاينة مالية' })).data;
+}
+export async function createEmgFinancialResolution(entityType: string, entityId: number, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return (await axios.post(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}/resolution`, payload)).data;
+}
+export async function consumeEmgCredit(resolutionId: number, amount: number, reason: string): Promise<Record<string, unknown>> {
+  return (await axios.post(`/api/transactions/resolutions/${resolutionId}/consume`, { amount, reason })).data;
+}
 export async function deleteEmgTransaction(entityType: string, entityId: number, reason = 'إلغاء من شاشة العمليات'): Promise<void> {
   await axios.delete(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}`, { data: { reason } });
 }

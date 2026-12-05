@@ -14,6 +14,8 @@ internal static class CustodyTransferReader
         var receipts = await db.AdvancePayments.Where(a => a.ProjectId == projectId && a.Currency == currency &&
             (a.Status == "معتمد" || a.Status == "مرحّل") && a.ReceivingCustodianId == custodian &&
             a.ReceivingCustody == (custodian == null ? "office" : "engineer")).SumAsync(a => a.Amount, ct);
+        var refunds = await db.FinancialResolutions.Where(r => r.ProjectId == projectId && r.Currency == currency &&
+            r.ResolutionType == "refund" && r.Status == "فعّال" && r.RecipientType != "direct-owner" && r.ReceivingCustodianId == custodian).SumAsync(r => r.Amount, ct);
         var transfers = db.CustodyTransfers.Where(t => t.ProjectId == projectId && t.Currency == currency &&
             (t.Status == "معتمد" || t.Status == "مرحّل"));
         var incoming = await transfers.Where(t => t.ToCustodianId == custodian).SumAsync(t => t.Amount, ct);
@@ -36,7 +38,7 @@ internal static class CustodyTransferReader
             var facts = await FinalAccounts.Services.CustodyPositionReader.ReadAsync(db, projectId, ct);
             outgoing += facts.SingleOrDefault(f => f.Currency == currency)?.RecordedExternalPayments ?? 0m;
         }
-        return receipts + incoming - outgoing;
+        return receipts + refunds + incoming - outgoing;
     }
 
     internal static async Task<IReadOnlyDictionary<int, decimal>> EngineerPositionsAsync(

@@ -10,11 +10,13 @@ import {
   Button,
   Card,
   CardContent,
+  Checkbox,
   CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   FormControl,
   Grid,
   InputLabel,
@@ -32,6 +34,7 @@ import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import AttachmentGallery from 'ui-component/emg/AttachmentGallery';
 import {
   correctEmgTransaction,
+  createEmgFinancialResolution,
   deleteEmgTransaction,
   createEmgSupplierPayment,
   createEmgSupply,
@@ -84,6 +87,8 @@ export default function SupplierDetails() {
   const [workflowError, setWorkflowError] = useState('');
   const [correction, setCorrection] = useState<CorrectionFields | null>(null);
   const [paymentCorrection, setPaymentCorrection] = useState<PaymentCorrectionFields | null>(null);
+  const [resolutionTarget, setResolutionTarget] = useState<{ id: number; amount: number } | null>(null);
+  const [resolution, setResolution] = useState({ resolutionType: 'refund', amount: '', reason: '', reference: '', directOwnerRecipient: false });
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
   const [attachmentTarget, setAttachmentTarget] = useState<{ type: string; id: number; title: string } | null>(null);
   const [supply, setSupply] = useState({
@@ -285,6 +290,21 @@ export default function SupplierDetails() {
     if (!target) return;
     try { await deleteEmgTransaction(target.type, target.entityId); setMessage({ severity: 'success', text: 'تم حذف السجل نهائيًا.' }); load(); }
     catch (e: any) { setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر حذف السجل لوجود اعتماديات.' }); }
+  };
+  const saveResolution = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!resolutionTarget || !resolution.reason.trim() || Number(resolution.amount) <= 0) return;
+    setSaving(true);
+    try {
+      await createEmgFinancialResolution('supplier-payment', resolutionTarget.id, {
+        resolutionType: resolution.resolutionType, amount: Number(resolution.amount), currency: 'EGP', reason: resolution.reason,
+        reference: resolution.reference || undefined, directOwnerRecipient: resolution.directOwnerRecipient
+      });
+      setResolutionTarget(null); setResolution({ resolutionType: 'refund', amount: '', reason: '', reference: '', directOwnerRecipient: false });
+      setMessage({ severity: 'success', text: 'تم تسجيل التسوية المالية وإعادة احتساب العهدة.' });
+      load();
+    } catch (e: any) { setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر تسجيل التسوية.' }); }
+    finally { setSaving(false); }
   };
 
   if (loading && !supplier)
@@ -517,6 +537,7 @@ export default function SupplierDetails() {
                           المرفقات
                         </Button>
                         <Button size="small" onClick={() => { openWorkflow({ type: 'supplier-payment', id: item.id }); setPaymentCorrection({ amount: String(item.amount), paymentDate: item.paymentDate.slice(0, 10), paymentMethod: item.paymentMethod, reference: item.reference, notes: item.notes }); }}>تصحيح</Button>
+                        <Button size="small" color="warning" onClick={() => { setResolutionTarget({ id: item.id, amount: item.amount }); setResolution({ resolutionType: 'refund', amount: String(item.amount), reason: '', reference: '', directOwnerRecipient: false }); }}>تسوية</Button>
                         <Button size="small" color="error" onClick={() => void remove('supplier-payment', item.id)} startIcon={<IconTrash size={15} />}>إلغاء</Button>
                         <Typography variant="caption" color={item.status === 'معتمد' || item.status === 'مرحّل' ? 'success.main' : 'warning.main'}>{item.status}</Typography>
                       </Stack>
@@ -808,6 +829,20 @@ export default function SupplierDetails() {
             />
           )}
         </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(resolutionTarget)} onClose={() => !saving && setResolutionTarget(null)} fullWidth maxWidth="sm">
+        <DialogTitle>تسوية مالية مدققة لدفعة المورد</DialogTitle>
+        <Box component="form" onSubmit={saveResolution}>
+          <DialogContent dividers><Stack spacing={2}>
+            <Alert severity="info">التسوية لا تنشئ تمويلًا جديدًا ولا تعيد المال تلقائيًا إلى العهدة الدافعة.</Alert>
+            <FormControl fullWidth><InputLabel>نوع التسوية</InputLabel><Select label="نوع التسوية" value={resolution.resolutionType} onChange={event => setResolution({ ...resolution, resolutionType: event.target.value })}><MenuItem value="refund">استرداد نقدي فعلي</MenuItem><MenuItem value="credit">رصيد لدى المورد</MenuItem><MenuItem value="reversal">عكس دفعة لم تحدث</MenuItem><MenuItem value="reallocation">إعادة تخصيص</MenuItem></Select></FormControl>
+            <TextField required type="number" inputProps={{ min: 0.01, max: resolutionTarget?.amount, step: '0.01' }} label="المبلغ" value={resolution.amount} onChange={event => setResolution({ ...resolution, amount: event.target.value })} />
+            <TextField required multiline minRows={2} label="سبب التسوية" value={resolution.reason} onChange={event => setResolution({ ...resolution, reason: event.target.value })} />
+            <TextField label="مرجع الاسترداد" value={resolution.reference} onChange={event => setResolution({ ...resolution, reference: event.target.value })} />
+            {resolution.resolutionType === 'refund' && <FormControlLabel control={<Checkbox checked={resolution.directOwnerRecipient} onChange={event => setResolution({ ...resolution, directOwnerRecipient: event.target.checked })} />} label="المبلغ عاد مباشرة إلى المالك، وليس إلى عهدة المشروع" />}
+          </Stack></DialogContent>
+          <DialogActions><Button onClick={() => setResolutionTarget(null)} disabled={saving}>إلغاء</Button><Button type="submit" variant="contained" disabled={saving || !resolution.reason.trim()}>تسجيل التسوية</Button></DialogActions>
+        </Box>
       </Dialog>
       <ConfirmDialog open={Boolean(pendingDelete)} title="تأكيد حذف السجل" message="سيتم حذف السجل نهائيًا. هل تريد المتابعة؟" onCancel={() => setPendingDelete(null)} onConfirm={() => void confirmRemove()} />
     </Box>

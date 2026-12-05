@@ -1,0 +1,107 @@
+using System.Text.Json;
+using EMG.Api.Modules.Transactions.Dtos;
+using EMG.Api.Modules.Transactions.Services;
+using EMG.Domain.Entities;
+using EMG.Domain.Security;
+using EMG.Infrastructure.Db;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+namespace EMG.WebApi.Tests;
+
+public sealed class FinancialResolutionTests
+{
+    [Fact]
+    public async Task SupplierPreviewCalculatesLiabilityAndRejectsStaleExecution()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Preview QA", Code = "PRO04-PREVIEW" };
+        var supplier = new Supplier { Name = "Preview supplier" };
+        db.AddRange(project, supplier);
+        await db.SaveChangesAsync();
+        var supply = new SupplierSupply { ProjectId = project.Id, SupplierId = supplier.Id, ItemName = "Steel", SupplyType = "خامات", Unit = "طن", Quantity = 1, UnitPrice = 100000, TotalAmount = 100000, Status = "مرحّل" };
+        db.SupplierSupplies.Add(supply);
+        await db.SaveChangesAsync();
+        db.SupplierPayments.Add(new SupplierPayment { ProjectId = project.Id, SupplierId = supplier.Id, SupplyId = supply.Id, Amount = 40000, PaymentSource = "مكتب", Status = "مرحّل" });
+        await db.SaveChangesAsync();
+        var service = new TransactionCorrectionService(db);
+        var values = new Dictionary<string, JsonElement> { ["TotalAmount"] = JsonSerializer.SerializeToElement(80000m) };
+
+        var preview = await service.PreviewAsync("supplier-supply", supply.Id, values, 7, true, true, default);
+
+        Assert.NotNull(preview);
+        Assert.Equal(100000m, preview!.OriginalAmount);
+        Assert.Equal(80000m, preview.ProposedAmount);
+        Assert.Equal(40000m, preview.ExistingPayments);
+        Assert.Equal(40000m, preview.RemainingLiability);
+        Assert.False(preview.RequiresResolution);
+        var excessPreview = await service.PreviewAsync("supplier-supply", supply.Id,
+            new Dictionary<string, JsonElement> { ["TotalAmount"] = JsonSerializer.SerializeToElement(30000m) }, 7, true, true, default);
+        Assert.True(excessPreview!.RequiresResolution);
+        Assert.Contains(excessPreview.BlockingDependencies, item => item.Contains("10000.00", StringComparison.Ordinal));
+        supply.TotalAmount = 90000m;
+        await db.SaveChangesAsync();
+        await Assert.ThrowsAsync<TransactionValidationException>(() => service.CorrectAsync("supplier-supply", supply.Id,
+            new TransactionCorrectionRequest(values, "تصحيح", preview.StateVersion), 7, true, true, default));
+    }
+
+    [Fact]
+    public async Task RefundCreditsActualReceivingCustodyAndCannotBeDuplicated()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Resolution QA", Code = "PRO04-REFUND" };
+        var supplier = new Supplier { Name = "Resolution supplier" };
+        db.AddRange(project, supplier);
+        await db.SaveChangesAsync();
+        var payment = new SupplierPayment { ProjectId = project.Id, SupplierId = supplier.Id, Amount = 10000, PaymentSource = "مهندس", Status = "مرحّل" };
+        db.SupplierPayments.Add(payment);
+        await db.SaveChangesAsync();
+        var before = await EMG.Api.Modules.Advances.Services.CustodyTransferReader.PositionAsync(db, project.Id, "EGP", null, default);
+        var service = new FinancialResolutionService(db);
+        var request = new FinancialResolutionRequest("refund", 10000, "EGP", "استرداد فعلي", Reference: "REF-PRO04-1");
+
+        var result = await service.CreateAsync("supplier-payment", payment.Id, request, 7, true, true, default);
+
+        Assert.NotNull(result);
+        Assert.Equal(10000m, result!.Amount);
+        Assert.Equal(10000m, (await EMG.Api.Modules.Advances.Services.CustodyTransferReader.PositionAsync(db, project.Id, "EGP", null, default)) - before);
+        await Assert.ThrowsAsync<TransactionValidationException>(() => service.CreateAsync("supplier-payment", payment.Id, request with { Reference = "REF-PRO04-2" }, 7, true, true, default));
+        Assert.Equal(1, await db.FinancialResolutions.CountAsync());
+    }
+
+    [Fact]
+    public async Task CreditCanBeConsumedOnlyOnceAndDoesNotCreateCash()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Credit QA", Code = "PRO04-CREDIT" };
+        var supplier = new Supplier { Name = "Credit supplier" };
+        db.AddRange(project, supplier);
+        await db.SaveChangesAsync();
+        var payment = new SupplierPayment { ProjectId = project.Id, SupplierId = supplier.Id, Amount = 40000, PaymentSource = "مكتب", Status = "مرحّل" };
+        db.SupplierPayments.Add(payment);
+        await db.SaveChangesAsync();
+        var service = new FinancialResolutionService(db);
+        var credit = await service.CreateAsync("supplier-payment", payment.Id, new FinancialResolutionRequest("credit", 25000, "EGP", "رصيد مورد", Reference: "CREDIT-PRO04"), 7, true, true, default);
+        Assert.NotNull(credit);
+        var consumed = await service.ConsumeCreditAsync(credit!.ResolutionId, 15000, "تطبيق على التوريد التالي", 7, true, true, default);
+        Assert.Equal(10000m, consumed!.RemainingUnresolved);
+        await Assert.ThrowsAsync<TransactionValidationException>(() => service.ConsumeCreditAsync(credit.ResolutionId, 10001, "استهلاك زائد", 7, true, true, default));
+        Assert.Equal(25000m, (await db.FinancialResolutions.SingleAsync()).Amount);
+    }
+
+    private static EmgDbContext NewDb(SqliteConnection connection)
+    {
+        var options = new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options;
+        var db = new EmgDbContext(options);
+        db.Database.EnsureCreated();
+        db.Users.Add(new AppUser { Id = 7, UserName = "resolution-actor", Email = "resolution-actor@example.test", DisplayName = "Resolution actor", IsActive = true });
+        db.SaveChanges();
+        return db;
+    }
+}
