@@ -160,6 +160,9 @@ try {
   // Find legacy preexisting project created by workflow step if present
   const allProjects = await apiReq('projects');
   const legacyProj = allProjects.find((p) => !p.projectType);
+  const receiptUiProject = await apiReq('projects', 'POST', {
+    name: 'Default office receipt UI CI', code: 'CI-DEFAULT-OFFICE', clientName: 'CI Owner', officeSharePercentage: 0
+  });
 
   browser = await chromium.launch({ headless: true });
   const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
@@ -167,6 +170,21 @@ try {
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
   await ctx.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url: origin })));
+
+  // 0. Receipt form allows an omitted receiver and the API applies the office default.
+  await page.goto(`${origin}/emg/projects/${receiptUiProject.id}/advances`, { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'تسجيل دفعة', exact: true }).click();
+  const receiptDialog = page.getByRole('dialog');
+  await receiptDialog.getByLabel('قيمة الدفعة').fill('1234.56');
+  await receiptDialog.getByLabel('المرجع').fill('UI-DEFAULT-OFFICE');
+  await receiptDialog.getByRole('button', { name: 'حفظ الدفعة', exact: true }).click();
+  await receiptDialog.waitFor({ state: 'hidden', timeout: 15000 });
+  const uiReceipts = await apiReq(`advances?projectId=${receiptUiProject.id}`);
+  const uiReceipt = uiReceipts.find((row) => row.reference === 'UI-DEFAULT-OFFICE');
+  assert.ok(uiReceipt);
+  assert.equal(uiReceipt.receivingCustody, 'office');
+  assert.equal(uiReceipt.receivingCustodyBasis, 'policy_default');
+  console.log('PASS 0: Browser receipt form submits without receiver and persists office policy default');
 
   // 1. Concrete page section-local add button -> UnifiedOperationModal (quantity + supplier + custom unit + notes + technical fields + attachment)
   await page.goto(`${origin}/emg/projects/${structural.id}/concrete`, { waitUntil: 'networkidle' });

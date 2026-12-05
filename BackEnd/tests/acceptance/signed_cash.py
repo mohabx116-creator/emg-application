@@ -278,7 +278,20 @@ def verify(api, container, database, browser):
     financials = numeric_cells(f"/reports/projects/{project}.xlsx", 6)
     assert tuple(financials[k] for k in ("K9","K10","K15","I13")) == (70000,130000,60000,3500)
     legacy = post("/projects", name="Default office policy QA", code="QA-DEFAULT-OFFICE", officeSharePercentage=20)["id"]
-    post("/advances", projectId=legacy, amount=50000, currency="EGP", reference="QA-unattributed")
+    default_receipt = post("/advances", projectId=legacy, amount=50000, currency="EGP", reference="QA-default-office")
+    assert (default_receipt["receivingCustody"], default_receipt["receivingCustodyBasis"]) == ("office", "policy_default")
+    try:
+        post("/advances", projectId=legacy, amount=50000, currency="EGP", reference="QA-default-office")
+    except error.HTTPError as exc:
+        assert exc.code in (400, 409)
+    else:
+        raise AssertionError("Duplicate default receipt reference accepted")
+    try:
+        post("/advances", projectId=legacy, amount="50000.001", currency="EGP", reference="QA-default-precision")
+    except error.HTTPError as exc:
+        assert exc.code == 400
+    else:
+        raise AssertionError("Over-precision default receipt accepted")
     post("/site-movements", projectId=legacy, amount=50000, currency="EGP", movementType="وارد",
          description="QA legacy owner payment", fundingSource="مالك مباشر")
     post("/site-movements", projectId=legacy, amount=39223, movementType="مصروفات",

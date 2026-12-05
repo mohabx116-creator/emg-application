@@ -185,9 +185,10 @@ export default function EmgAdvances() {
     if (!draft.beginSubmit()) return;
     setSaving(true);
     try {
-      const created = await createEmgAdvance({ ...form, projectId: Number(form.projectId), amount,
-        receivingCustody: recipient === 'office' ? 'office' : 'engineer',
-        receivingCustodianId: recipient === 'office' ? null : Number(recipient) });
+      const custody = recipient
+        ? { receivingCustody: recipient === 'office' ? 'office' : 'engineer', receivingCustodianId: recipient === 'office' ? null : Number(recipient) }
+        : {};
+      const created = await createEmgAdvance({ ...form, projectId: Number(form.projectId), amount, ...custody });
       let severity: 'success' | 'warning' | 'error' = 'success';
       let text = 'تم تسجيل الدفعة تحت الحساب وترحيلها بنجاح.';
       if (attachment) {
@@ -1140,7 +1141,7 @@ export default function EmgAdvances() {
                 <TextField fullWidth required label="المرجع" value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
               </Grid>
               <Grid size={{ xs: 12, sm: 6 }}>
-                <TextField fullWidth select required label="مستلم العهدة" value={recipient} onChange={e => setRecipient(e.target.value)}>
+                <TextField fullWidth select label="مستلم العهدة (اختياري)" value={recipient} onChange={e => setRecipient(e.target.value)} helperText="عند تركه فارغًا تُنسب الدفعة إلى عهدة المكتب تلقائيًا.">
                   <MenuItem value="office">المكتب</MenuItem>
                   {custodians.map(c => <MenuItem key={c.id} value={String(c.id)}>{c.displayName} (#{c.id})</MenuItem>)}
                 </TextField>

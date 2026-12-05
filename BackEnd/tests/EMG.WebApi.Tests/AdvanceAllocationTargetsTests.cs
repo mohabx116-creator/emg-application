@@ -25,7 +25,7 @@ public sealed class AdvanceAllocationTargetsTests
 
         var service = new AdvancesService(db);
         var created = await service.CreateAsync(
-            new CreateAdvanceRequest(project.Id, null, null, 100, null, null, null, null),
+            new CreateAdvanceRequest(project.Id, null, null, 100, null, null, "DEFAULT-1", null),
             null, true, default);
 
         Assert.Equal("office", created!.ReceivingCustody);
@@ -33,6 +33,12 @@ public sealed class AdvanceAllocationTargetsTests
         var stored = await db.AdvancePayments.SingleAsync();
         Assert.Equal("office", stored.ReceivingCustody);
         Assert.Equal("policy_default", stored.ReceivingCustodyBasis);
+        Assert.Null(await service.CreateAsync(
+            new CreateAdvanceRequest(project.Id, null, null, 100, null, null, "DEFAULT-1", null),
+            null, true, default));
+        Assert.Null(await service.CreateAsync(
+            new CreateAdvanceRequest(project.Id, null, null, 100.001m, null, null, "DEFAULT-2", null),
+            null, true, default));
 
         db.AdvancePayments.Add(new AdvancePayment
         {

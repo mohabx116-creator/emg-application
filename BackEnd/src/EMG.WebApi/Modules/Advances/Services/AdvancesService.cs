@@ -32,20 +32,19 @@ public sealed partial class AdvancesService(EmgDbContext db) : IAdvancesService
         var currency = (request.Currency ?? "EGP").Trim().ToUpperInvariant();
         var receivingCustody = request.ReceivingCustody ?? "office";
         var receivingCustodyBasis = request.ReceivingCustody is null ? "policy_default" : "explicit";
+        var reference = request.Reference?.Trim();
+        var hasReference = !string.IsNullOrWhiteSpace(reference);
         if (project is null || request.Amount <= 0 || currency is not ("EGP" or "USD")) return null;
         if (receivingCustody is not ("office" or "engineer") ||
             (receivingCustody == "engineer") != request.ReceivingCustodianId.HasValue ||
-            request.ReceivingCustody != null && (string.IsNullOrWhiteSpace(request.Reference) ||
-                request.Reference.Trim().Length > 150 || decimal.Round(request.Amount, 2) != request.Amount)) return null;
+            request.ReceivingCustody != null && !hasReference ||
+            hasReference && reference!.Length > 150 || decimal.Round(request.Amount, 2) != request.Amount) return null;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (request.ReceivingCustody != null)
-        {
-            await EMG.Api.Modules.Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, request.ProjectId, cancellationToken);
-            if (request.ReceivingCustodianId is int recipient && !await db.UserProjectAssignments.AnyAsync(a =>
-                a.ProjectId == request.ProjectId && a.UserId == recipient && a.User.IsActive && a.IsActive && a.IsCustodian, cancellationToken)) return null;
-            if (await db.AdvancePayments.AnyAsync(p => p.ProjectId == request.ProjectId && p.Currency == currency &&
-                p.Reference == request.Reference!.Trim(), cancellationToken)) return null;
-        }
+        await EMG.Api.Modules.Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, request.ProjectId, cancellationToken);
+        if (request.ReceivingCustodianId is int recipient && !await db.UserProjectAssignments.AnyAsync(a =>
+            a.ProjectId == request.ProjectId && a.UserId == recipient && a.User.IsActive && a.IsActive && a.IsCustodian, cancellationToken)) return null;
+        if (hasReference && await db.AdvancePayments.AnyAsync(p => p.ProjectId == request.ProjectId && p.Currency == currency &&
+            p.Reference == reference, cancellationToken)) return null;
         var advance = new AdvancePayment
         {
             ProjectId = request.ProjectId, Currency = currency,
@@ -56,7 +55,7 @@ public sealed partial class AdvancesService(EmgDbContext db) : IAdvancesService
             Amount = request.Amount,
             PaymentDate = request.PaymentDate is null ? DateTime.UtcNow.Date : DateTime.SpecifyKind(request.PaymentDate.Value.Date, DateTimeKind.Utc),
             PaymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod) ? "تحويل" : request.PaymentMethod.Trim(),
-            Reference = request.Reference?.Trim(), Notes = request.Notes?.Trim(), CreatedByUserId = userId, Status = "مرحّل"
+            Reference = reference, Notes = request.Notes?.Trim(), CreatedByUserId = userId, Status = "مرحّل"
         };
         db.AdvancePayments.Add(advance);
         await db.SaveChangesAsync(cancellationToken);
