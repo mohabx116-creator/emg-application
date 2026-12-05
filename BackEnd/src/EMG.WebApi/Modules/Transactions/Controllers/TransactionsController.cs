@@ -26,15 +26,20 @@ public sealed class TransactionsController(ITransactionCorrectionService service
     }
 
     [HttpDelete("{entityType}/{entityId:int}")]
-    public async Task<ActionResult<TransactionOperationResult>> Delete(string entityType, int entityId, CancellationToken cancellationToken)
+    public async Task<ActionResult<TransactionOperationResult>> Delete(string entityType, int entityId, TransactionCancellationRequest? request, CancellationToken cancellationToken)
     {
-        var result = await service.DeleteAsync(entityType, entityId, CurrentUserId(), GlobalAccess(), await HasPermissionAsync("transactions.cancel"), cancellationToken, "transactions.cancel");
-        return result is null ? BadRequest(new { message = "لا يمكن حذف السجل: لا تملك الصلاحية، أو يوجد اعتماد مالي تابع، أو السجل غير موجود." }) : Ok(result);
+        if (request is null || string.IsNullOrWhiteSpace(request.Reason)) return BadRequest(new { message = "سبب الإلغاء أو الحذف مطلوب." });
+        try
+        {
+            var result = await service.DeleteAsync(entityType, entityId, CurrentUserId(), GlobalAccess(), await HasPermissionAsync("transactions.cancel"), cancellationToken, "transactions.cancel", request.Reason);
+            return result is null ? BadRequest(new { message = "لا يمكن إلغاء السجل: لا تملك الصلاحية، أو يوجد اعتماد مالي تابع، أو السجل غير موجود." }) : Ok(result);
+        }
+        catch (TransactionValidationException exception) { return UnprocessableEntity(new { message = exception.Message, checks = exception.Errors }); }
     }
 
     // Compatibility endpoint: the operation is now permanent deletion; the old reason is ignored.
     [HttpPost("{entityType}/{entityId:int}/cancel")]
-    public Task<ActionResult<TransactionOperationResult>> CancelCompatibility(string entityType, int entityId, TransactionCancellationRequest _, CancellationToken cancellationToken) => Delete(entityType, entityId, cancellationToken);
+    public Task<ActionResult<TransactionOperationResult>> CancelCompatibility(string entityType, int entityId, TransactionCancellationRequest request, CancellationToken cancellationToken) => Delete(entityType, entityId, request, cancellationToken);
 
     private bool GlobalAccess() => User.IsInRole("admin");
     private int? CurrentUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;

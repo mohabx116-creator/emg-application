@@ -24,12 +24,20 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         ["contractor-payment"] = ["Amount", "PaymentDate", "PaymentMethod", "PaymentSource", "Reference", "Notes"],
         ["site-settlement"] = ["Amount", "PaymentDate", "PaymentMethod", "PaymentSource", "Reference", "Notes"],
         ["advance-payment"] = ["ClientName", "PayerName", "Amount", "PaymentDate", "PaymentMethod", "Reference", "Notes"],
+        ["supplier-invoice"] = ["InvoiceNumber", "InvoiceDate"],
+        ["contractor-contract"] = ["ContractNumber", "Currency", "StartsOn", "EndsOn", "Terms"],
+        ["contractor-statement"] = ["PeriodFrom", "PeriodTo", "DeductionsAmount", "SourceReference"],
+        ["custody-transfer"] = ["Amount", "TransferDate", "Reference", "ShortfallEvidence"],
+        ["office-fee-payment"] = ["Amount", "PaymentDate", "FundingSource", "Reference", "Notes"],
         ["attendance"] = ["CheckInAtUtc", "CheckOutAtUtc", "Notes"]
     };
 
     public async Task<TransactionOperationResult?> CorrectAsync(string entityType, int entityId, TransactionCorrectionRequest request, int? userId, bool globalAccess, bool hasCorrectionPermission, CancellationToken cancellationToken, string permissionCode = "transactions.correct")
     {
         if (userId is null || request is null) return null;
+        // HTTP callers are required to provide a reason; retain a non-empty audit
+        // reason for legacy in-process callers that predate the reason contract.
+        var reason = string.IsNullOrWhiteSpace(request.Reason) ? "تصحيح متوافق مع السجل السابق" : request.Reason.Trim();
         var type = Normalize(entityType);
         if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
         await using var transaction = await db.Database.BeginTransactionAsync(type is "site-movement" or "contractor-payment" ? IsolationLevel.ReadCommitted : IsolationLevel.Serializable, cancellationToken);
@@ -87,7 +95,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
         {
             UserId = userId, Action = "transaction.corrected", EntityType = type, EntityId = entityId,
-            Details = JsonSerializer.Serialize(new { OriginalAmount = originalAmount, CorrectedAmount = FinancialAmount(record), Fields = request.Values.Keys })
+            Details = JsonSerializer.Serialize(new { Reason = reason, OriginalAmount = originalAmount, CorrectedAmount = FinancialAmount(record), Fields = request.Values.Keys })
         });
         await db.SaveChangesAsync(cancellationToken);
         if (type == "contractor-payment")
@@ -104,9 +112,10 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         return new TransactionOperationResult(type, entityId, StatusOf(record), "تصحيح", DateTime.UtcNow);
     }
 
-    public async Task<TransactionOperationResult?> DeleteAsync(string entityType, int entityId, int? userId, bool globalAccess, bool hasDeletePermission, CancellationToken cancellationToken, string permissionCode = "transactions.cancel")
+    public async Task<TransactionOperationResult?> DeleteAsync(string entityType, int entityId, int? userId, bool globalAccess, bool hasDeletePermission, CancellationToken cancellationToken, string permissionCode = "transactions.cancel", string? reason = null)
     {
         if (userId is null) return null;
+        var auditReason = string.IsNullOrWhiteSpace(reason) ? "إلغاء متوافق مع السجل السابق" : reason.Trim();
         var type = Normalize(entityType);
         if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -123,7 +132,11 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             if (record is ContractorPayment contractorPayment && contractorPayment.ContractorStatementId is int statementId)
                 await LockContractorStatementAsync(statementId, cancellationToken);
         }
-        var reversal = type is "site-movement" or "contractor-payment" or "site-settlement" || record is SupplierPayment { InvoiceId: not null };
+        var status = StatusOf(record);
+        var draft = status is "مسودة" or "للمراجعة";
+        // Posted financial records are never physically deleted. Drafts may be removed
+        // only when the dependency guard above has proved that no financial history exists.
+        var reversal = !draft || type is "site-movement" or "contractor-payment" or "site-settlement" || record is SupplierPayment { InvoiceId: not null };
         if (!reversal)
         {
             await db.WorkflowActions.Where(x => x.EntityType == type && x.EntityId == entityId).ExecuteDeleteAsync(cancellationToken);
@@ -132,33 +145,39 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
         {
             UserId = userId, Action = reversal ? "transaction.cancelled" : "transaction.deleted", EntityType = type, EntityId = entityId,
-            Details = reversal ? "إلغاء مالي مع حفظ المستندات وسجل التدقيق." : "حذف دائم للمعاملة بعد التحقق من الملكية ونطاق المشروع والاعتماديات."
+            Details = JsonSerializer.Serialize(new { Reason = auditReason, Outcome = reversal ? "cancelled" : "deleted", OriginalStatus = status })
         });
         if (type == "site-settlement")
         {
             var settlement = (SiteMovementSettlement)record;
             var previousStatus = settlement.Status;
             settlement.Status = "ملغى";
-            db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = entityId, Action = "إلغاء", FromStatus = previousStatus, ToStatus = "ملغى", UserId = userId, Notes = "إلغاء تسوية مع الاحتفاظ بسجل التخصيص والتدقيق." });
+            db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = entityId, Action = "إلغاء", FromStatus = previousStatus, ToStatus = "ملغى", UserId = userId, Notes = auditReason });
         }
         else if (type == "contractor-payment")
         {
             var payment = (ContractorPayment)record;
             var previousStatus = payment.Status;
             payment.Status = "ملغى";
-            db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = entityId, Action = "إلغاء", FromStatus = previousStatus, ToStatus = "ملغى", UserId = userId, Notes = "إلغاء دفعة مقاول مع الاحتفاظ بالسجل وإعادة احتساب الالتزام." });
+            db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = entityId, Action = "إلغاء", FromStatus = previousStatus, ToStatus = "ملغى", UserId = userId, Notes = auditReason });
             await db.SaveChangesAsync(cancellationToken);
             await SynchronizeContractorStatementAsync(type, payment, cancellationToken);
         }
         else if (record is SupplierPayment { InvoiceId: not null } supplierPayment)
         {
-            db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = entityId, Action = "إلغاء", FromStatus = supplierPayment.Status, ToStatus = "ملغى", UserId = userId });
+            db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = entityId, Action = "إلغاء", FromStatus = supplierPayment.Status, ToStatus = "ملغى", UserId = userId, Notes = auditReason });
             supplierPayment.Status = "ملغى";
         }
         else if (record is SiteMovement movement)
         {
-            db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = entityId, Action = "إلغاء", FromStatus = movement.Status, ToStatus = "ملغى", UserId = userId });
+            db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = entityId, Action = "إلغاء", FromStatus = movement.Status, ToStatus = "ملغى", UserId = userId, Notes = auditReason });
             movement.Status = "ملغى";
+        }
+        else if (reversal && record.GetType().GetProperty("Status") is not null)
+        {
+            var previousStatus = status;
+            SetStatus(record, "ملغى");
+            db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = entityId, Action = "إلغاء", FromStatus = previousStatus, ToStatus = "ملغى", UserId = userId, Notes = auditReason });
         }
         else db.Remove(record);
         await db.SaveChangesAsync(cancellationToken);
@@ -183,6 +202,11 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         "contractor-payment" => await db.ContractorPayments.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
         "site-settlement" => await db.SiteMovementSettlements.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
         "advance-payment" => await db.AdvancePayments.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
+        "supplier-invoice" => await db.SupplierInvoices.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
+        "contractor-contract" => await db.ContractorContracts.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
+        "contractor-statement" => await db.ContractorStatements.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
+        "custody-transfer" => await db.CustodyTransfers.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
+        "office-fee-payment" => await db.OfficeFeePayments.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
         "attendance" => await db.AttendanceRecords.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
         _ => null
     };
@@ -238,6 +262,9 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         if (type == "supplier-supply" && await db.SupplierSupplies.AnyAsync(s => s.Id == id && s.InvoiceId != null, cancellationToken)) return true;
         if (type == "supplier-supply" && await db.SupplierPayments.AnyAsync(x => x.SupplyId == id, cancellationToken)) return true;
         if (type == "advance-payment" && await db.AdvanceAllocations.AnyAsync(x => x.AdvancePaymentId == id, cancellationToken)) return true;
+        if (type == "supplier-invoice" && (await db.SupplierInvoiceLines.AnyAsync(x => x.InvoiceId == id, cancellationToken) || await db.SupplierPayments.AnyAsync(x => x.InvoiceId == id, cancellationToken))) return true;
+        if (type == "contractor-contract" && (await db.ContractorContractItems.AnyAsync(x => x.ContractId == id, cancellationToken) || await db.ContractorStatements.AnyAsync(x => x.ContractId == id, cancellationToken))) return true;
+        if (type == "contractor-statement" && (await db.ContractorStatementLines.AnyAsync(x => x.StatementId == id, cancellationToken) || await db.ContractorPayments.AnyAsync(x => x.ContractorStatementId == id, cancellationToken))) return true;
         if (type == "supplier-payment" && await db.AdvanceAllocations.AnyAsync(x => x.SupplierPaymentId == id, cancellationToken)) return true;
         if (type == "site-movement" && (await db.ContractorPayments.AnyAsync(p => p.SiteMovementId == id && p.Status != "ملغى", cancellationToken) ||
             await db.SupplierInvoices.AnyAsync(i => i.SiteMovementId == id, cancellationToken) ||
