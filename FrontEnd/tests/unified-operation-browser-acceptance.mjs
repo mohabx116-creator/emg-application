@@ -358,7 +358,10 @@ try {
   const uiContract = await apiReq(`contractors/${uiContractor.id}/contracts`, 'POST', { projectId: contractorProject.id, contractNumber: 'PRO04A-C-1', currency: 'EGP' });
   const uiItem = await apiReq(`contractors/contracts/${uiContract.id}/items`, 'POST', { description: 'UI contractor work', unit: 'm', approvedQuantity: 1, unitRate: 100000 });
   const uiWork = await apiReq('site-movements', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, currency: 'EGP', movementType: 'مصروفات', description: 'UI contractor work', expenseCategory: 'تشغيل', unit: 'm', quantity: 1, unitPrice: 100000, isPaid: false });
-  const uiStatement = await apiReq('contractors/statements/draft', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: 'site-movement', sourceEntityId: uiWork.id, quantity: 1, unitRate: 100000, sourceReference: 'PRO04A-C-W' }] });
+  const uiEligible = await apiReq(`contractors/contracts/${uiContract.id}/eligible-work`);
+  const uiEligibleWork = uiEligible.find((row) => row.sourceEntityType === 'site-movement' && row.sourceEntityId === uiWork.id && !row.alreadyUsed);
+  assert.ok(uiEligibleWork, 'contractor source work must be eligible before UI statement creation');
+  const uiStatement = await apiReq('contractors/statements/draft', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: uiEligibleWork.sourceEntityType, sourceEntityId: uiEligibleWork.sourceEntityId, quantity: uiEligibleWork.quantity, unitRate: uiEligibleWork.unitRate, sourceReference: uiEligibleWork.sourceReference }] });
   await apiReq(`workflow/contractor-statement/${uiStatement.id}/إرسال`, 'POST', { notes: 'UI contractor acceptance' });
   await apiReq(`workflow/contractor-statement/${uiStatement.id}/اعتماد`, 'POST', { notes: 'UI contractor acceptance' });
   await apiReq(`workflow/contractor-statement/${uiStatement.id}/ترحيل`, 'POST', { notes: 'UI contractor acceptance' });
@@ -391,7 +394,9 @@ try {
   await resolutionDialog.getByRole('button', { name: 'معاينة مالية', exact: true }).click();
   await resolutionDialog.getByRole('button', { name: 'تنفيذ', exact: true }).click();
   const uiTargetWork = await apiReq('site-movements', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, currency: 'EGP', movementType: 'مصروفات', description: 'UI contractor replacement', expenseCategory: 'تشغيل', unit: 'm', quantity: 1, unitPrice: 30000, isPaid: false });
-  const uiTarget = await apiReq('contractors/statements/draft', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: 'site-movement', sourceEntityId: uiTargetWork.id, quantity: 1, unitRate: 30000, sourceReference: 'PRO04A-C-W2' }] });
+  const uiTargetEligible = (await apiReq(`contractors/contracts/${uiContract.id}/eligible-work`)).find((row) => row.sourceEntityType === 'site-movement' && row.sourceEntityId === uiTargetWork.id && !row.alreadyUsed);
+  assert.ok(uiTargetEligible, 'replacement contractor work must be eligible before credit target creation');
+  const uiTarget = await apiReq('contractors/statements/draft', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: uiTargetEligible.sourceEntityType, sourceEntityId: uiTargetEligible.sourceEntityId, quantity: uiTargetEligible.quantity, unitRate: uiTargetEligible.unitRate, sourceReference: uiTargetEligible.sourceReference }] });
   await apiReq(`workflow/contractor-statement/${uiTarget.id}/إرسال`, 'POST', { notes: 'UI contractor acceptance' });
   await apiReq(`workflow/contractor-statement/${uiTarget.id}/اعتماد`, 'POST', { notes: 'UI contractor acceptance' });
   await apiReq(`workflow/contractor-statement/${uiTarget.id}/ترحيل`, 'POST', { notes: 'UI contractor acceptance' });
