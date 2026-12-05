@@ -99,7 +99,7 @@ public sealed class ReportsController(IReportsService reportsService, EmgDbConte
 
     private async Task<bool> HasGlobalProjectAccess(string[] permissions, CancellationToken ct)
     {
-        if (db is null) return HttpContext?.User?.IsInRole("admin") == true;
+        if (db is null) return false;
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)) return false;
         foreach (var permission in permissions)
             if (!await db.HasGlobalProjectAccessAsync(id, permission, ct)) return false;
