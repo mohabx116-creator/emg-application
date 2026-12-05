@@ -13,6 +13,43 @@ namespace EMG.WebApi.Tests;
 public sealed class AdvanceAllocationTargetsTests
 {
     [Fact]
+    public async Task MissingReceiverDefaultsToOfficeWithoutReclassifyingLegacyUnknownReceipts()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var project = new Project { Code = "DEFAULT", Name = "Default office receipt" };
+        db.Add(project);
+        await db.SaveChangesAsync();
+
+        var service = new AdvancesService(db);
+        var created = await service.CreateAsync(
+            new CreateAdvanceRequest(project.Id, null, null, 100, null, null, null, null),
+            null, true, default);
+
+        Assert.Equal("office", created!.ReceivingCustody);
+        Assert.Equal("policy_default", created.ReceivingCustodyBasis);
+        var stored = await db.AdvancePayments.SingleAsync();
+        Assert.Equal("office", stored.ReceivingCustody);
+        Assert.Equal("policy_default", stored.ReceivingCustodyBasis);
+
+        db.AdvancePayments.Add(new AdvancePayment
+        {
+            ProjectId = project.Id, Amount = 25, Currency = "EGP", Status = "مرحّل",
+            ReceivingCustody = null, ReceivingCustodyBasis = null
+        });
+        await db.SaveChangesAsync();
+
+        var account = await new EMG.Api.Modules.FinalAccounts.Services.FinalAccountsService(db)
+            .GetAsync(project.Id, null, true, default);
+        var cash = Assert.Single(account!.ConfirmedCashMovements);
+        Assert.Equal(100m, cash.OfficeReceipts);
+        Assert.Equal(25m, cash.UnattributedReceipts);
+        Assert.Contains(account.FinancialWarnings, warning => warning.Contains("25.00"));
+    }
+
+    [Fact]
     public async Task ReceiptCustodyUsesDesignatedRecipientAndRecognizesFundingOnce()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

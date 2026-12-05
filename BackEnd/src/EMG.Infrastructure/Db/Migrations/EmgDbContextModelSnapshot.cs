@@ -124,6 +124,10 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<string>("ReceivingCustody")
                         .HasColumnType("text");
 
+                    b.Property<string>("ReceivingCustodyBasis")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
                     b.Property<string>("Reference")
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");

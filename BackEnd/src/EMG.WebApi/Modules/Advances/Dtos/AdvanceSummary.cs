@@ -21,4 +21,5 @@ public sealed record AdvanceSummary(
 {
     public string? ReceivingCustody { get; init; }
     public int? ReceivingCustodianId { get; init; }
+    public string? ReceivingCustodyBasis { get; init; }
 }

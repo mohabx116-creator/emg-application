@@ -10,6 +10,9 @@ public sealed class AdvancePayment
     public decimal Amount { get; set; }
     public string? ReceivingCustody { get; set; }
     public int? ReceivingCustodianId { get; set; }
+    // Distinguishes an explicit receiver from the current office-default policy.
+    // Null is retained for legacy rows whose historical receiver is unknown.
+    public string? ReceivingCustodyBasis { get; set; }
     public string Currency { get; set; } = "EGP";
     public DateTime? PaymentDate { get; set; } = DateTime.UtcNow.Date;
     public string PaymentMethod { get; set; } = "تحويل";

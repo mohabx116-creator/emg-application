@@ -638,6 +638,9 @@ export type EmgAdvance = {
   reference: string;
   status: string;
   notes: string;
+  receivingCustody?: 'office' | 'engineer' | null;
+  receivingCustodianId?: number | null;
+  receivingCustodyBasis?: 'explicit' | 'policy_default' | 'historical_unattributed' | null;
 };
 export type EmgAdvanceAllocation = {
   id: number;
