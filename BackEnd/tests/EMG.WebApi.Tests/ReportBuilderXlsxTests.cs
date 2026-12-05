@@ -139,7 +139,17 @@ public sealed class ReportBuilderXlsxTests
     {
         var fixture = Example(atCapacity: true);
         var excess = fixture.Transactions.First(row => row.Category == "Steel") with { EntityId = 9000 };
-        var controller = Controller(new FixtureService(fixture with { Transactions = [.. fixture.Transactions, excess] }), Principal(1));
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = CreateDb(connection);
+        await db.Database.EnsureCreatedAsync();
+        var admin = new AppUser { UserName = "builder-admin", Email = "builder-admin@example.test", IsActive = true };
+        var role = new Role { Name = "admin", DisplayName = "Admin" };
+        db.AddRange(admin, role, new Project { Id = 1, Name = "Builder", Code = "BUILDER" });
+        await db.SaveChangesAsync();
+        db.UserRoles.Add(new UserRole { UserId = admin.Id, RoleId = role.Id });
+        await db.SaveChangesAsync();
+        var controller = Controller(new FixtureService(fixture with { Transactions = [.. fixture.Transactions, excess] }), Principal(admin.Id), db);
         var outcome = Assert.IsType<UnprocessableEntityObjectResult>(
             await controller.ExportExcel(new(fixture.Query, "detailed"), CancellationToken.None));
         using var body = JsonDocument.Parse(JsonSerializer.Serialize(outcome.Value));
@@ -171,7 +181,18 @@ public sealed class ReportBuilderXlsxTests
             Supply(hidden, supplier, 999, January, "secret-source-QA"));
         await db.SaveChangesAsync();
         var service = new ReportBuilderService(db, new AccountingClassificationService(db));
-        var controller = Controller(service, Principal(user.Id));
+        var role = new Role { Name = "builder-scope", DisplayName = "Builder scope" };
+        var viewPermission = new Permission { Code = "reports.view" };
+        var exportPermission = new Permission { Code = "reports.export" };
+        db.Add(role);
+        db.AddRange(viewPermission, exportPermission);
+        await db.SaveChangesAsync();
+        db.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = role.Id });
+        db.RolePermissions.AddRange(
+            new RolePermission { RoleId = role.Id, PermissionId = viewPermission.Id, Scope = "assigned" },
+            new RolePermission { RoleId = role.Id, PermissionId = exportPermission.Id, Scope = "assigned" });
+        await db.SaveChangesAsync();
+        var controller = Controller(service, Principal(user.Id), db);
         var query = new ReportBuilderQuery(ProjectIds: [visible.Id, hidden.Id], FromDate: January, ToDate: January.AddDays(1),
             Categories: ["SupplierSupply"], Parties: ["Supplier A"], Dimensions: ["supplier-supply"],
             GroupBy: ["project", "party", "dimension"], Columns: ["source", "currentAmount", "importedAmount", "project"], SortBy: "date");
@@ -248,8 +269,8 @@ public sealed class ReportBuilderXlsxTests
 
     private static ClaimsPrincipal Principal(int userId) => new(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "qa"));
 
-    private static ReportBuilderController Controller(IReportBuilderService service, ClaimsPrincipal principal) =>
-        new(service, NullLogger<ReportBuilderController>.Instance) { ControllerContext = new ControllerContext
+    private static ReportBuilderController Controller(IReportBuilderService service, ClaimsPrincipal principal, EmgDbContext? db = null) =>
+        new(service, NullLogger<ReportBuilderController>.Instance, db) { ControllerContext = new ControllerContext
             { HttpContext = new DefaultHttpContext { User = principal } } };
 
     private static ReportBuilderPreview Example(bool atCapacity = false, bool twoProjects = false)

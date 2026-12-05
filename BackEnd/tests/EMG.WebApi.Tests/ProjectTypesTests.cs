@@ -84,6 +84,11 @@ public sealed class ProjectTypesTests
         var engineer = new AppUser { UserName = "eng", Email = "eng@test.local", DisplayName = "Eng", PasswordHash = "x", IsActive = true };
         db.Users.AddRange(admin, engineer);
         await db.SaveChangesAsync();
+        var adminRole = new Role { Name = "admin", DisplayName = "Admin" };
+        db.Roles.Add(adminRole);
+        await db.SaveChangesAsync();
+        db.UserRoles.Add(new UserRole { UserId = admin.Id, RoleId = adminRole.Id });
+        await db.SaveChangesAsync();
 
         var repo = new EfProjectsRepository(db);
         var finishingProject = await repo.CreateAsync(new CreateProjectRequest(
@@ -115,7 +120,7 @@ public sealed class ProjectTypesTests
         await db.SaveChangesAsync();
 
         var reportsService = new ReportsService(db, new FinalAccountsService(db));
-        var adminController = new ReportsController(reportsService)
+        var adminController = new ReportsController(reportsService, db)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = BuildPrincipal(admin.Id, "admin") } }
         };
@@ -141,7 +146,7 @@ public sealed class ProjectTypesTests
         Assert.IsType<NotFoundResult>(await adminController.Finishing(structuralProject.Id, from, to, CancellationToken.None));
 
         // 4. Unassigned engineer => 404
-        var unassignedController = new ReportsController(reportsService)
+        var unassignedController = new ReportsController(reportsService, db)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = BuildPrincipal(engineer.Id, "engineer") } }
         };
