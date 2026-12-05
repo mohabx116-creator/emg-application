@@ -977,8 +977,8 @@ export async function deleteEmgSiteMovement(id: number): Promise<void> {
 export async function correctEmgTransaction(entityType: string, entityId: number, values: Record<string, unknown>, reason: string): Promise<void> {
   await axios.put(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}`, { values, reason });
 }
-export async function deleteEmgTransaction(entityType: string, entityId: number): Promise<void> {
-  await axios.delete(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}`);
+export async function deleteEmgTransaction(entityType: string, entityId: number, reason = 'إلغاء من شاشة العمليات'): Promise<void> {
+  await axios.delete(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}`, { data: { reason } });
 }
 export async function cancelEmgTransaction(entityType: string, entityId: number, reason: string): Promise<void> {
   void reason;
