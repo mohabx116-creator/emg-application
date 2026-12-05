@@ -59,6 +59,8 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
             .Select(p => new ContractorAccountSource(p.ContractorId, p.ProjectId, p.Currency, "contractor-payment", p.Id, 0, p.Amount, p.ContractorStatementId, p.SiteMovementId)).ToListAsync(cancellationToken));
         sources.AddRange(await db.FinancialResolutions.Where(r => r.ResolutionType == "credit-consumption" && r.Status == "فعّال" && r.PartyType == "contractor" && (globalAccess || assigned.Contains(r.ProjectId)))
             .Select(r => new ContractorAccountSource(r.PartyId, r.ProjectId, r.Currency, "contractor-credit", r.Id, 0, r.Amount, r.TargetEntityType == "contractor-statement" ? r.TargetEntityId : null, null)).ToListAsync(cancellationToken));
+        sources.AddRange(await db.FinancialResolutions.Where(r => r.ResolutionType == "credit" && r.Status == "فعّال" && r.PartyType == "contractor" && r.RemainingAmount > 0m && (globalAccess || assigned.Contains(r.ProjectId)))
+            .Select(r => new ContractorAccountSource(r.PartyId, r.ProjectId, r.Currency, "contractor-credit", r.Id, 0, r.RemainingAmount, null, null)).ToListAsync(cancellationToken));
         var accounts = sources.ToLookup(x => x.ContractorId);
         var legacy = historical.GroupBy(x => new { x.Row.ContractorId, x.Row.ProjectId, x.Name, x.Row.Currency })
             .ToLookup(g => g.Key.ContractorId, g => new ContractorHistoricalBalance(g.Key.ProjectId, g.Key.Name, g.Key.Currency, g.Sum(x => x.Row.Obligation), g.Sum(x => x.Row.Paid)));
