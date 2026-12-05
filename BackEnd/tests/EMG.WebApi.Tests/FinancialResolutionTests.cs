@@ -95,6 +95,33 @@ public sealed class FinancialResolutionTests
         Assert.Equal(25000m, (await db.FinancialResolutions.SingleAsync()).Amount);
     }
 
+    [Fact]
+    public async Task FullPaymentReallocationPreservesCashAndChangesOnlyEligibleObligationLink()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Reallocation QA", Code = "PRO04-REALLOC" };
+        var supplier = new Supplier { Name = "Reallocation supplier" };
+        db.AddRange(project, supplier);
+        await db.SaveChangesAsync();
+        var first = new SupplierSupply { ProjectId = project.Id, SupplierId = supplier.Id, ItemName = "First", Unit = "قطعة", SupplyType = "خامات", Quantity = 1, UnitPrice = 10000, TotalAmount = 10000, Status = "مرحّل" };
+        var target = new SupplierSupply { ProjectId = project.Id, SupplierId = supplier.Id, ItemName = "Target", Unit = "قطعة", SupplyType = "خامات", Quantity = 1, UnitPrice = 10000, TotalAmount = 10000, Status = "مرحّل" };
+        db.AddRange(first, target);
+        await db.SaveChangesAsync();
+        var payment = new SupplierPayment { ProjectId = project.Id, SupplierId = supplier.Id, SupplyId = first.Id, Amount = 10000, PaymentSource = "مكتب", Status = "مرحّل" };
+        db.SupplierPayments.Add(payment);
+        await db.SaveChangesAsync();
+        var service = new FinancialResolutionService(db);
+
+        var result = await service.CreateAsync("supplier-payment", payment.Id,
+            new FinancialResolutionRequest("reallocation", 10000, "EGP", "تصحيح الالتزام", TargetEntityType: "supplier-supply", TargetEntityId: target.Id), 7, true, true, default);
+
+        Assert.NotNull(result);
+        Assert.Equal(target.Id, (await db.SupplierPayments.SingleAsync()).SupplyId);
+        Assert.Equal(1, await db.FinancialResolutions.CountAsync());
+    }
+
     private static EmgDbContext NewDb(SqliteConnection connection)
     {
         var options = new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options;

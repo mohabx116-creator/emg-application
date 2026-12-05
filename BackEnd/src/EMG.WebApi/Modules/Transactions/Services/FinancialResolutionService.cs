@@ -35,6 +35,8 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
             throw new TransactionValidationException(["قيمة التسوية تتجاوز المبلغ غير المحسوم."]);
         if (request.ResolutionType == "reallocation" && (request.TargetEntityId is null || string.IsNullOrWhiteSpace(request.TargetEntityType)))
             throw new TransactionValidationException(["إعادة التخصيص تتطلب التزامًا مستهدفًا."]);
+        if (request.ResolutionType == "reallocation")
+            await ReallocateAsync(type, entityId, source.Value, request, ct);
         if (request.ResolutionType == "refund" && request.DirectOwnerRecipient && request.ReceivingCustodianId is not null)
             throw new TransactionValidationException(["الدفع المباشر للمالك لا يجمع بين مستلم عهدة ومتلقي مباشر."]);
         if (request.ReceivingCustodianId is int custodian && !await CustodyTransferReader.EligibleAsync(db, source.Value.ProjectId.Value, custodian, ct))
@@ -58,6 +60,35 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         decimal? position = request.ResolutionType == "refund" && !request.DirectOwnerRecipient
             ? await CustodyTransferReader.PositionAsync(db, source.Value.ProjectId.Value, source.Value.Currency, request.ReceivingCustodianId, ct) : null;
         return new(resolution.Id, resolution.ResolutionType, resolution.Amount, source.Value.Amount - resolved - resolution.Amount, position, resolution.Status);
+    }
+
+    private async Task ReallocateAsync(string sourceType, int sourceId, (int? ProjectId, decimal Amount, string Currency, string PartyType, int PartyId, string Status) source, FinancialResolutionRequest request, CancellationToken ct)
+    {
+        if (request.Amount != source.Amount)
+            throw new TransactionValidationException(["إعادة التخصيص الجزئي غير مدعومة دون إنشاء سجل دفع منفصل يحفظ أثر النقد؛ استخدم المبلغ الكامل."]);
+        var targetType = Normalize(request.TargetEntityType!);
+        if (sourceType == "supplier-payment" && targetType == "supplier-supply")
+        {
+            var target = await db.SupplierSupplies.SingleOrDefaultAsync(item => item.Id == request.TargetEntityId && item.ProjectId == source.ProjectId && item.SupplierId == source.PartyId && item.Status != "ملغى", ct);
+            if (target is null) throw new TransactionValidationException(["الالتزام المستهدف لا يطابق المورد والمشروع."]);
+            var other = await db.SupplierPayments.Where(item => item.SupplyId == target.Id && item.Id != sourceId && item.Status != "ملغى").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
+            if (other + request.Amount > target.TotalAmount) throw new TransactionValidationException(["المبلغ يتجاوز المتبقي على الالتزام المستهدف."]);
+            var payment = await db.SupplierPayments.SingleAsync(item => item.Id == sourceId, ct);
+            payment.SupplyId = target.Id;
+            payment.ProjectId = target.ProjectId;
+            return;
+        }
+        if (sourceType == "contractor-payment" && targetType == "contractor-statement")
+        {
+            var target = await db.ContractorStatements.SingleOrDefaultAsync(item => item.Id == request.TargetEntityId && item.ProjectId == source.ProjectId && item.ContractorId == source.PartyId && item.Currency == source.Currency && item.Status != "ملغى", ct);
+            if (target is null) throw new TransactionValidationException(["الكشف المستهدف لا يطابق المقاول والمشروع والعملة."]);
+            var other = await db.ContractorPayments.Where(item => item.ContractorStatementId == target.Id && item.Id != sourceId && item.Status != "ملغى").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
+            if (other + request.Amount > target.NetAmount) throw new TransactionValidationException(["المبلغ يتجاوز المتبقي على كشف المقاول."]);
+            var payment = await db.ContractorPayments.SingleAsync(item => item.Id == sourceId, ct);
+            payment.ContractorStatementId = target.Id;
+            return;
+        }
+        throw new TransactionValidationException(["نوع الالتزام المستهدف لا يدعم إعادة تخصيص هذا الدفع."]);
     }
 
     public async Task<FinancialResolutionResult?> ConsumeCreditAsync(int resolutionId, decimal amount, string reason, int userId, bool globalAccess, bool hasPermission, CancellationToken ct)
@@ -87,7 +118,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
 
     private static string Normalize(string type) => type.Trim().ToLowerInvariant() switch
     {
-        "payment" or "supplier-payment" => "supplier-payment", "contractorpayment" or "contractor-payment" => "contractor-payment",
+        "payment" or "supplier-payment" => "supplier-payment", "supplier" or "supplier-supply" => "supplier-supply", "contractorpayment" or "contractor-payment" => "contractor-payment", "contractorstatement" or "contractor-statement" => "contractor-statement",
         "settlement" or "site-settlement" => "site-settlement", _ => type.Trim().ToLowerInvariant()
     };
 }
