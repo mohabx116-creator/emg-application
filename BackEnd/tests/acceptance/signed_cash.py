@@ -447,7 +447,7 @@ def verify(api, container, database, browser):
         correct(1000)
         balances(6000,5000,0,4000)
         reject(lambda: correct(6000))
-        post(correction, method="DELETE")
+        post(correction, method="DELETE", reason="Custody QA cancellation")
         balances(6000,5000,0,5000)
 
 
