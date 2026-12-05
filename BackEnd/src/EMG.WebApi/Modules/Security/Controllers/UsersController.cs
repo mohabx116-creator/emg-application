@@ -142,16 +142,19 @@ public sealed class UsersController(IUsersService usersService, EmgDbContext db)
     }
 
     [HttpDelete("{userId:int}")]
-    [Authorize(Roles = "admin")]
     [PermissionAuthorize("users.update")]
-    public async Task<IActionResult> DeleteUnused(int userId, CancellationToken ct)
+    public async Task<IActionResult> DeleteUnused(int userId, DeleteUserRequest request, CancellationToken ct)
     {
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return Forbid();
-        return await usersService.DeleteUnusedAsync(userId, actor, ct) switch
+        // Deletion is an administrator-only operation established from the live
+        // database grant, never from a stale role claim or request payload.
+        if (!await db.UserRoles.AnyAsync(link => link.UserId == actor && link.User.IsActive && link.Role.Name == "admin", ct)) return Forbid();
+        var result = await usersService.DeleteAccountAsync(userId, actor, request, ct);
+        return result switch
         {
-            true => NoContent(),
+            { Success: true } => Ok(result),
             null => NotFound(),
-            false => Conflict(new { message = "يمكن حذف الحسابات غير النشطة التي لم تُستخدم فقط. احتفظ بالحسابات ذات السجل معطّلة." })
+            _ => Conflict(new { message = result.Error, historicalRecordCount = result.HistoricalRecordCount })
         };
     }
 

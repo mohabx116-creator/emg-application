@@ -262,7 +262,7 @@ export default function EmgUsers() {
   };
 
   const canDelete = (item: EmgUser) => (user?.role === 'admin' || user?.roles?.includes('admin')) &&
-    !item.isActive && !item.roles.includes('admin');
+    item.id !== Number(user?.id) && !item.roles.includes('admin');
   const deleteUnused = (item: EmgUser) => {
     setPendingUserAction({ kind: 'delete', item });
   };
@@ -276,7 +276,7 @@ export default function EmgUsers() {
     }
     try {
       await deleteUnusedEmgUser(action.item.id);
-      setMessage({ type: 'success', text: 'تم حذف الحساب غير المستخدم.' });
+      setMessage({ type: 'success', text: 'تم أرشفة حساب المستخدم وإبطال بيانات الدخول مع الحفاظ على السجل المالي.' });
       load();
     } catch (error: any) {
       setMessage({ type: 'error', text: error?.response?.data?.message || 'تعذر حذف الحساب.' });
@@ -483,8 +483,8 @@ export default function EmgUsers() {
                           </IconButton>
                         </Tooltip>
                         {canDelete(item) && (
-                          <Tooltip title="حذف حساب غير مستخدم">
-                            <IconButton aria-label="حذف حساب غير مستخدم" size="small" color="error" onClick={() => void deleteUnused(item)}>
+                          <Tooltip title="أرشفة وحذف الحساب">
+                            <IconButton aria-label="أرشفة وحذف الحساب" size="small" color="error" onClick={() => void deleteUnused(item)}>
                               <IconTrash size={18} />
                             </IconButton>
                           </Tooltip>

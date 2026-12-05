@@ -77,6 +77,12 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(project => project.ProjectType).HasMaxLength(40);
         });
 
+        modelBuilder.Entity<AppUser>(entity =>
+        {
+            entity.Property(user => user.DeletionReason).HasMaxLength(2000);
+            entity.HasIndex(user => user.IsDeleted);
+        });
+
         modelBuilder.Entity<ProjectExecutionSection>(entity =>
         {
             entity.ToTable("project_execution_sections");

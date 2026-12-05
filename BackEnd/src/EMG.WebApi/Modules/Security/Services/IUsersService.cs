@@ -11,4 +11,5 @@ public interface IUsersService
     Task<bool> UnassignProjectAsync(int userId, int projectId, CancellationToken cancellationToken);
     Task<bool> ResetPasswordAsync(int userId, string? password, CancellationToken cancellationToken);
     Task<bool?> DeleteUnusedAsync(int userId, int actorId, CancellationToken cancellationToken);
+    Task<AccountDeletionResult?> DeleteAccountAsync(int userId, int actorId, DeleteUserRequest request, CancellationToken cancellationToken);
 }

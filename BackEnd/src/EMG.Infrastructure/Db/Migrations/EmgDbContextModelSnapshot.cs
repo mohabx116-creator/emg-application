@@ -2630,6 +2630,13 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeletionReason")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
                     b.Property<string>("DisplayName")
                         .IsRequired()
                         .HasMaxLength(250)
@@ -2641,6 +2648,9 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasColumnType("character varying(250)");
 
                     b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
                     b.Property<DateTime?>("LastLoginAtUtc")
@@ -2666,6 +2676,8 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     b.HasIndex("Email")
                         .IsUnique();
+
+                    b.HasIndex("IsDeleted");
 
                     b.HasIndex("UserName")
                         .IsUnique();

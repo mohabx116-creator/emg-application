@@ -10,7 +10,8 @@ namespace EMG.Api.Modules.Security.Services;
 public sealed class UsersService(
     EmgDbContext db,
     IPasswordHasher<AppUser> passwordHasher,
-    IAuthSessionService sessions) : IUsersService
+    IAuthSessionService sessions,
+    IWebHostEnvironment? environment = null) : IUsersService
 {
     public async Task<IReadOnlyList<UserSummary>> GetUsersAsync(CancellationToken cancellationToken) =>
         await db.Users.AsNoTracking()
@@ -165,6 +166,91 @@ public sealed class UsersService(
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return true;
+    }
+
+    public async Task<AccountDeletionResult?> DeleteAccountAsync(int userId, int actorId, DeleteUserRequest request, CancellationToken ct)
+    {
+        if (userId == actorId) return new(false, "لا يمكن حذف الحساب المستخدم حاليًا.", 0);
+        if (request is null || !request.Confirm || string.IsNullOrWhiteSpace(request.Reason))
+            return new(false, "التأكيد وسبب الحذف مطلوبان.", 0);
+
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var target = await db.Users.Include(user => user.UserRoles).ThenInclude(link => link.Role)
+            .Include(user => user.ProjectAssignments)
+            .SingleOrDefaultAsync(user => user.Id == userId && !user.IsDeleted, ct);
+        if (target is null) return null;
+
+        var isAdmin = target.UserRoles.Any(link => link.Role.Name == "admin");
+        if (isAdmin && await db.Users.CountAsync(user => user.IsActive && !user.IsDeleted && user.UserRoles.Any(link => link.Role.Name == "admin"), ct) <= 1)
+            return new(false, "لا يمكن حذف آخر مدير نشط.", 0);
+
+        foreach (var assignment in target.ProjectAssignments.Where(item => item.IsActive))
+            if (await CustodyAssignmentGuard.HasOpenPositionAsync(db, assignment.ProjectId, userId, ct))
+                return new(false, $"توجد عهدة مالية مفتوحة في المشروع {assignment.ProjectId}.", 0);
+
+        var historyCount = await CountAccountHistoryAsync(userId, ct);
+        await sessions.RevokeAllAsync(userId, ct);
+        await db.PasswordResetTokens.Where(item => item.UserId == userId).ExecuteDeleteAsync(ct);
+        await db.Notifications.Where(item => item.UserId == userId).ExecuteDeleteAsync(ct);
+        db.UserProjectAssignments.RemoveRange(target.ProjectAssignments);
+        target.UserRoles.Clear();
+        target.IsActive = false;
+        target.IsDeleted = true;
+        target.DeletedAtUtc = DateTime.UtcNow;
+        target.DeletionReason = request.Reason.Trim();
+        DeleteProfileImageSafely(target.ProfileImagePath, environment);
+        target.ProfileImagePath = null;
+        target.PasswordHash = string.Empty;
+        target.MustChangePassword = true;
+        target.UserName = $"deleted-user-{target.Id}";
+        target.Email = $"deleted-user-{target.Id}@invalid.local";
+        db.SecurityAuditLogs.Add(new SecurityAuditLog
+        {
+            UserId = actorId, Action = "user.deleted", EntityType = "user", EntityId = userId,
+            Details = System.Text.Json.JsonSerializer.Serialize(new { request.Reason, HistoricalRecordCount = historyCount, ArchivedUserId = userId })
+        });
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return new(true, null, historyCount);
+    }
+
+    private async Task<int> CountAccountHistoryAsync(int id, CancellationToken ct)
+    {
+        var total = 0;
+        total += await db.SiteMovements.CountAsync(item => item.CreatedByUserId == id, ct);
+        total += await db.ExcavationRecords.CountAsync(item => item.CreatedByUserId == id, ct);
+        total += await db.ConcreteRecords.CountAsync(item => item.CreatedByUserId == id, ct);
+        total += await db.SteelRecords.CountAsync(item => item.CreatedByUserId == id, ct);
+        total += await db.FinishingRecords.CountAsync(item => item.CreatedByUserId == id, ct);
+        total += await db.AdvancePayments.CountAsync(item => item.CreatedByUserId == id, ct);
+        total += await db.SupplierSupplies.CountAsync(item => item.CreatedByUserId == id, ct);
+        total += await db.SupplierPayments.CountAsync(item => item.CreatedByUserId == id, ct);
+        total += await db.SupplierInvoices.CountAsync(item => item.CreatedByUserId == id, ct);
+        total += await db.ContractorContracts.CountAsync(item => item.CreatedByUserId == id, ct);
+        total += await db.ContractorStatements.CountAsync(item => item.CreatedByUserId == id, ct);
+        total += await db.SecurityAuditLogs.CountAsync(item => item.UserId == id || (item.EntityType == "user" && item.EntityId == id), ct);
+        total += await db.AttendanceRecords.CountAsync(item => item.UserId == id, ct);
+        total += await db.WorkflowActions.CountAsync(item => item.UserId == id, ct);
+        total += await db.HistoricalImportAuditEvents.CountAsync(item => item.ActorUserId == id, ct);
+        return total;
+    }
+
+    private static void DeleteProfileImageSafely(string? relativePath, IWebHostEnvironment? environment)
+    {
+        if (environment is null || string.IsNullOrWhiteSpace(relativePath)) return;
+        var uploadsRoot = Path.GetFullPath(Path.Combine(environment.ContentRootPath, "uploads"));
+        var candidate = Path.GetFullPath(Path.Combine(environment.ContentRootPath, relativePath));
+        var allowedPrefix = uploadsRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!candidate.StartsWith(allowedPrefix, StringComparison.OrdinalIgnoreCase)) return;
+        try
+        {
+            if (File.Exists(candidate)) File.Delete(candidate);
+        }
+        catch (IOException)
+        {
+            // The database archival is authoritative; an operational cleanup job can
+            // retry an orphaned personal image without touching company attachments.
+        }
     }
 
     private async Task<bool> HasAccountHistoryAsync(int id, CancellationToken ct) =>

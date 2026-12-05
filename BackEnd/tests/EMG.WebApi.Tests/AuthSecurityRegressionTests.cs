@@ -227,6 +227,35 @@ public sealed class AuthSecurityRegressionTests
     }
 
     [Fact]
+    public async Task DeletingUsedAccountArchivesLoginAndPreservesHistoricalActor()
+    {
+        await using var db = CreateSqliteDb();
+        var hasher = new PasswordHasher<AppUser>();
+        var sessions = new AuthSessionService(db);
+        var users = new UsersService(db, hasher, sessions);
+        var admin = new AppUser { UserName = "archive-admin", Email = "archive-admin@example.test", IsActive = true };
+        var target = new AppUser { UserName = "used-user", Email = "used-user@example.test", DisplayName = "Used User", IsActive = true };
+        target.PasswordHash = hasher.HashPassword(target, "Valid-password-2026!");
+        var project = new EMG.Domain.Entities.Project { Code = "ARCHIVE-QA", Name = "Archive QA" };
+        db.AddRange(admin, target, project);
+        await db.SaveChangesAsync();
+        var movement = new EMG.Domain.Entities.SiteMovement { ProjectId = project.Id, CreatedByUserId = target.Id, Description = "Historical actor" };
+        db.SiteMovements.Add(movement);
+        await db.SaveChangesAsync();
+
+        var result = await users.DeleteAccountAsync(target.Id, admin.Id, new DeleteUserRequest("حذف حساب اختباري", true), default);
+
+        Assert.True(result?.Success);
+        var archived = await db.Users.SingleAsync(item => item.Id == target.Id);
+        Assert.True(archived.IsDeleted);
+        Assert.False(archived.IsActive);
+        Assert.Equal(string.Empty, archived.PasswordHash);
+        Assert.Equal(target.Id, (await db.SiteMovements.SingleAsync()).CreatedByUserId);
+        Assert.Null(await new AccountService(db, hasher, sessions).LoginAsync(new("used-user@example.test", "Valid-password-2026!"), default));
+        Assert.Contains(await db.SecurityAuditLogs.ToListAsync(), item => item.Action == "user.deleted" && item.EntityId == target.Id);
+    }
+
+    [Fact]
     public async Task UserCreationRequiresAnExplicitTemporaryPassword()
     {
         await using var db = CreateSqliteDb();
