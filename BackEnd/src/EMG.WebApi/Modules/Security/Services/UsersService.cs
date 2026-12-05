@@ -15,6 +15,7 @@ public sealed class UsersService(
 {
     public async Task<IReadOnlyList<UserSummary>> GetUsersAsync(CancellationToken cancellationToken) =>
         await db.Users.AsNoTracking()
+            .Where(user => !user.IsDeleted)
             .Include(user => user.UserRoles).ThenInclude(userRole => userRole.Role)
             .Include(user => user.ProjectAssignments)
             .OrderBy(user => user.DisplayName)
@@ -53,7 +54,7 @@ public sealed class UsersService(
         var user = await db.Users
             .Include(item => item.UserRoles)
             .FirstOrDefaultAsync(item => item.Id == userId, cancellationToken);
-        if (user is null) return null;
+        if (user is null || user.IsDeleted) return null;
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var roleNames = NormalizeRoleNames(request.Role, request.Roles);
@@ -72,7 +73,7 @@ public sealed class UsersService(
         return await db.Users.AsNoTracking()
             .Include(item => item.UserRoles).ThenInclude(item => item.Role)
             .Include(item => item.ProjectAssignments)
-            .Where(item => item.Id == userId)
+            .Where(item => item.Id == userId && !item.IsDeleted)
             .Select(item => new UserSummary(
                 item.Id, item.UserName, item.Email, item.DisplayName, item.IsActive,
                 item.MustChangePassword,
@@ -109,7 +110,7 @@ public sealed class UsersService(
 
     public async Task<bool> AssignProjectAsync(int userId, int projectId, CancellationToken cancellationToken)
     {
-        if (!await db.Users.AnyAsync(user => user.Id == userId && user.IsActive, cancellationToken) ||
+        if (!await db.Users.AnyAsync(user => user.Id == userId && user.IsActive && !user.IsDeleted, cancellationToken) ||
             !await db.Projects.AnyAsync(project => project.Id == projectId, cancellationToken)) return false;
         var assignment = await db.UserProjectAssignments.FindAsync([userId, projectId], cancellationToken);
         if (assignment is null) db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = userId, ProjectId = projectId });
@@ -136,7 +137,7 @@ public sealed class UsersService(
     {
         if (string.IsNullOrWhiteSpace(password)) return false;
         var user = await db.Users.FirstOrDefaultAsync(item => item.Id == userId, cancellationToken);
-        if (user is null) return false;
+        if (user is null || user.IsDeleted) return false;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         user.PasswordHash = passwordHasher.HashPassword(user, password);
         user.MustChangePassword = true;
@@ -184,21 +185,31 @@ public sealed class UsersService(
         if (isAdmin && await db.Users.CountAsync(user => user.IsActive && !user.IsDeleted && user.UserRoles.Any(link => link.Role.Name == "admin"), ct) <= 1)
             return new(false, "لا يمكن حذف آخر مدير نشط.", 0);
 
-        foreach (var assignment in target.ProjectAssignments.Where(item => item.IsActive))
-            if (await CustodyAssignmentGuard.HasOpenPositionAsync(db, assignment.ProjectId, userId, ct))
-                return new(false, $"توجد عهدة مالية مفتوحة في المشروع {assignment.ProjectId}.", 0);
+        // Historical custody rows retain their composite assignment identity.  The
+        // assignment is made inactive below; it must still be included in the
+        // preflight even when it is no longer an active project grant.
+        foreach (var projectId in target.ProjectAssignments.Select(item => item.ProjectId).Distinct())
+            if (await CustodyAssignmentGuard.HasOpenPositionAsync(db, projectId, userId, ct))
+                return new(false, $"توجد عهدة مالية مفتوحة في المشروع {projectId}.", 0);
 
         var historyCount = await CountAccountHistoryAsync(userId, ct);
         await sessions.RevokeAllAsync(userId, ct);
         await db.PasswordResetTokens.Where(item => item.UserId == userId).ExecuteDeleteAsync(ct);
         await db.Notifications.Where(item => item.UserId == userId).ExecuteDeleteAsync(ct);
-        db.UserProjectAssignments.RemoveRange(target.ProjectAssignments);
+        // Do not remove assignments referenced by historical custody transfers or
+        // receipts.  Retain the identity for referential integrity while revoking
+        // all current access and custodian designation.
+        foreach (var assignment in target.ProjectAssignments)
+        {
+            assignment.IsActive = false;
+            assignment.IsCustodian = false;
+        }
         target.UserRoles.Clear();
         target.IsActive = false;
         target.IsDeleted = true;
         target.DeletedAtUtc = DateTime.UtcNow;
         target.DeletionReason = request.Reason.Trim();
-        DeleteProfileImageSafely(target.ProfileImagePath, environment);
+        var personalProfileImage = target.ProfileImagePath;
         target.ProfileImagePath = null;
         target.PasswordHash = string.Empty;
         target.MustChangePassword = true;
@@ -211,6 +222,10 @@ public sealed class UsersService(
         });
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
+        // The database archival is authoritative.  Remove only the validated
+        // personal image after commit so a file-system failure cannot roll back
+        // or partially commit the account archival transaction.
+        DeleteProfileImageSafely(personalProfileImage, environment);
         return new(true, null, historyCount);
     }
 

@@ -256,6 +256,32 @@ public sealed class AuthSecurityRegressionTests
     }
 
     [Fact]
+    public async Task ArchivedAccountIsHiddenAndHistoricalAssignmentIsRetained()
+    {
+        await using var db = CreateSqliteDb();
+        var hasher = new PasswordHasher<AppUser>();
+        var users = new UsersService(db, hasher, new AuthSessionService(db));
+        var admin = new AppUser { UserName = "archive-admin-2", Email = "archive-admin-2@example.test", DisplayName = "Admin", IsActive = true };
+        var target = new AppUser { UserName = "archive-target", Email = "archive-target@example.test", DisplayName = "Target", IsActive = true };
+        var project = new EMG.Domain.Entities.Project { Code = "ARCHIVE-QA-2", Name = "Archive QA 2" };
+        db.AddRange(admin, target, project);
+        await db.SaveChangesAsync();
+        db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = target.Id, ProjectId = project.Id, IsActive = true, IsCustodian = false });
+        await db.SaveChangesAsync();
+
+        var result = await users.DeleteAccountAsync(target.Id, admin.Id, new DeleteUserRequest("اختبار أرشفة", true), default);
+
+        Assert.True(result?.Success);
+        Assert.DoesNotContain(await users.GetUsersAsync(default), item => item.Id == target.Id);
+        Assert.False(await users.UpdateAsync(target.Id, new("archived@example.test", "Archived", "user", false), default) is not null);
+        Assert.False(await users.ResetPasswordAsync(target.Id, "New-password-2026!", default));
+        Assert.False(await users.AssignProjectAsync(target.Id, project.Id, default));
+        var assignment = await db.UserProjectAssignments.SingleAsync(item => item.UserId == target.Id && item.ProjectId == project.Id);
+        Assert.False(assignment.IsActive);
+        Assert.False(assignment.IsCustodian);
+    }
+
+    [Fact]
     public async Task UserCreationRequiresAnExplicitTemporaryPassword()
     {
         await using var db = CreateSqliteDb();

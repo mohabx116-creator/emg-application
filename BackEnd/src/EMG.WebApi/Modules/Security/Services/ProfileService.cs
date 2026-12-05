@@ -41,7 +41,7 @@ public sealed class ProfileService(EmgDbContext db, IPasswordHasher<AppUser> pas
 
     public async Task<bool> RequestResetAsync(string email, CancellationToken cancellationToken)
     {
-        var user = await db.Users.FirstOrDefaultAsync(item => item.Email == email.Trim() && item.IsActive, cancellationToken);
+        var user = await db.Users.FirstOrDefaultAsync(item => item.Email == email.Trim() && item.IsActive && !item.IsDeleted, cancellationToken);
         if (user is null) return false;
         var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).Replace("+", "-").Replace("/", "_").TrimEnd('=');
         if (!await recoveryDelivery.DeliverAsync(user.Email, rawToken, cancellationToken)) return false;
@@ -53,7 +53,7 @@ public sealed class ProfileService(EmgDbContext db, IPasswordHasher<AppUser> pas
     public async Task<bool> ConfirmResetAsync(string email, string token, string newPassword, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 8) return false;
-        var user = await db.Users.FirstOrDefaultAsync(item => item.Email == email.Trim() && item.IsActive, cancellationToken);
+        var user = await db.Users.FirstOrDefaultAsync(item => item.Email == email.Trim() && item.IsActive && !item.IsDeleted, cancellationToken);
         if (user is null) return false;
         var tokenHash = Hash(token);
         var reset = await db.PasswordResetTokens.Where(item => item.UserId == user.Id && item.TokenHash == tokenHash && item.UsedAtUtc == null && item.ExpiresAtUtc > DateTime.UtcNow).OrderByDescending(item => item.CreatedAtUtc).FirstOrDefaultAsync(cancellationToken);

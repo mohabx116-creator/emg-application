@@ -179,7 +179,17 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             SetStatus(record, "ملغى");
             db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = entityId, Action = "إلغاء", FromStatus = previousStatus, ToStatus = "ملغى", UserId = userId, Notes = auditReason });
         }
-        else db.Remove(record);
+        else if (!reversal)
+        {
+            // A posted entity without an explicit cancellation state is not safe
+            // to physically delete.  Fail closed rather than destroying financial
+            // history merely because a legacy type lacks a Status property.
+            return null;
+        }
+        else
+        {
+            return null;
+        }
         await db.SaveChangesAsync(cancellationToken);
         if (type == "site-settlement")
         {

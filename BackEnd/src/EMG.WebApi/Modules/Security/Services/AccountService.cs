@@ -15,7 +15,7 @@ public sealed class AccountService(
     {
         var user = await db.Users.Include(item => item.UserRoles).ThenInclude(item => item.Role)
             .FirstOrDefaultAsync(item => item.UserName == request.Email || item.Email == request.Email, cancellationToken);
-        if (user is null || !user.IsActive) return null;
+        if (user is null || !user.IsActive || user.IsDeleted) return null;
 
         var verification = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
         if (verification == PasswordVerificationResult.Failed) return null;

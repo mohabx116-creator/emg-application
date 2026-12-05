@@ -23,7 +23,7 @@ public sealed class AuthSessionService(EmgDbContext db) : IAuthSessionService
 
     public Task<AppUser?> ValidateAsync(string secret, CancellationToken cancellationToken) =>
         db.AuthSessions.AsNoTracking().Include(item => item.User).ThenInclude(user => user.UserRoles).ThenInclude(link => link.Role)
-            .Where(item => item.TokenHash == Hash(secret) && item.RevokedAtUtc == null && item.ExpiresAtUtc > DateTime.UtcNow && item.User.IsActive)
+            .Where(item => item.TokenHash == Hash(secret) && item.RevokedAtUtc == null && item.ExpiresAtUtc > DateTime.UtcNow && item.User.IsActive && !item.User.IsDeleted)
             .Select(item => item.User).SingleOrDefaultAsync(cancellationToken);
 
     public async Task RevokeAsync(string secret, CancellationToken cancellationToken)
