@@ -362,7 +362,9 @@ try {
   await apiReq(`contractors/${uiContractor.id}/payments`, 'POST', { projectId: contractorProject.id, contractorStatementId: uiStatement.id, amount: 40000, currency: 'EGP', paymentSource: 'مكتب', reference: 'PRO04A-C-P' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/emg/contractor-statements`, { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'فتح حساب المقاول', exact: true }).last().click();
+  const contractorCard = page.locator('div').filter({ hasText: 'ZZZ PRO-04A UI contractor' }).filter({ has: page.getByRole('button', { name: 'فتح حساب المقاول', exact: true }) }).last();
+  await contractorCard.getByRole('button', { name: 'فتح حساب المقاول', exact: true }).click();
+  await page.getByText('ZZZ PRO-04A UI contractor', { exact: true }).last().waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('tab', { name: /الكشوف/ }).click();
   await page.getByRole('button', { name: 'تصحيح الخصم', exact: true }).click();
   let resolutionDialog = page.getByRole('dialog').last();

@@ -1,4 +1,5 @@
 import useAuth from 'hooks/useAuth';
+import { hasPermission } from '../roleAccess';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -126,8 +127,8 @@ export default function ContractorStatements() {
   const canPay = !!user?.permissions?.includes('suppliers.payments-create');
   const canReport = !!user?.permissions?.includes('reports.view');
   const canPostStatement = !!user?.permissions?.includes('suppliers.post');
-  const canCorrectPayment = !!user?.permissions?.includes('transactions.correct');
-  const canCancelPayment = !!user?.permissions?.includes('transactions.cancel');
+  const canCorrectPayment = hasPermission(user, 'transactions.correct');
+  const canCancelPayment = hasPermission(user, 'transactions.cancel');
   const paymentLock = useRef(false);
   const theme = useTheme();
   const downSM = useMediaQuery(theme.breakpoints.down('sm'));
@@ -733,7 +734,7 @@ export default function ContractorStatements() {
         setMessage('تم تصحيح العمل المصدر ومزامنة كشف المقاول.');
       } else if (resolutionMode === 'credit') {
         if (!resolutionTargetId) throw new Error('اختر كشف المقاول المستهدف.');
-        const source = selectedAccount?.accountSources.find(item => item.sourceType === 'contractor-credit' && item.outstanding > 0);
+        const source = selectedAccount?.accountSources.find(item => item.sourceType === 'contractor-credit' && item.paid > 0);
         if (!source) throw new Error('لا يوجد رصيد مقاول متاح.');
         await consumeEmgCredit(source.sourceId, Number(resolutionAmount), resolutionReason.trim(), 'contractor-statement', Number(resolutionTargetId));
         setMessage('تم تطبيق رصيد المقاول على الكشف المحدد.');
