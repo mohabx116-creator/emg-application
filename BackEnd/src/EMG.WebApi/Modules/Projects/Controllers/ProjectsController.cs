@@ -73,8 +73,8 @@ public sealed class ProjectsController(IProjectsService projectsService, EmgDbCo
     [PermissionAuthorize("projects.update")]
     public async Task<ActionResult<ProjectSummary>> UpdateProject(int id, [FromBody] UpdateProjectRequest request, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Code))
-            return BadRequest(new { message = "اسم المشروع وكود المشروع مطلوبان." });
+        if (string.IsNullOrWhiteSpace(request.Name))
+            return BadRequest(new { message = "اسم المشروع مطلوب." });
         if (request.OfficeSharePercentage is < 0 or > 100)
             return BadRequest(new { message = "نسبة المكتب يجب أن تكون بين 0 و100." });
         if (request.ProjectType is not null && EMG.Domain.Entities.ProjectTypeCatalog.Normalize(request.ProjectType) is null)

@@ -29,5 +29,6 @@ public sealed record ProjectSummary(
     public string? ProjectType { get; init; }
     public string OwnerName { get; init; } = string.Empty;
     public string PayerName { get; init; } = string.Empty;
+    public decimal? OfficeSharePercentage { get; init; }
     public IReadOnlyList<string> ExecutionSections { get; init; } = [];
 }

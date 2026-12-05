@@ -35,7 +35,7 @@ public sealed class ReportsController(IReportsService reportsService, EmgDbConte
     private async Task<IActionResult> FinishingPeriod(int projectId, DateOnly? from, DateOnly? to, bool export, CancellationToken ct)
     {
         if (from > to) return BadRequest(new { message = "بداية الفترة بعد نهايتها." });
-        var project = await reportsService.GetProjectReportAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess("reports.export", ct), ct);
+        var project = await reportsService.GetProjectReportAsync(projectId, CurrentUserId(), await HasGlobalProjectAccess(export ? "reports.export" : "reports.view", ct), ct);
         if (project?.ProjectType != EMG.Domain.Entities.ProjectTypeCatalog.Finishing) return NotFound();
         var report = FinishingReport.Build(project, from, to);
         return export ? File(report.Workbook(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

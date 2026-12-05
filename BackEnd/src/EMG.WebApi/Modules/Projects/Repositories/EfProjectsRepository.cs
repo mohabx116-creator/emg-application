@@ -22,7 +22,7 @@ public sealed class EfProjectsRepository(EmgDbContext db) : IProjectsRepository
             db.SiteMovements.Count(movement => movement.ProjectId == project.Id && movement.Status == "للمراجعة"),
             (db.SiteMovements.Where(movement => movement.ProjectId == project.Id && movement.MovementType == "مصروفات" && (movement.Status == "معتمد" || movement.Status == "مرحّل")).Sum(movement => (decimal?)movement.TotalAmount) ?? 0m)
                 + (db.SupplierPayments.Where(payment => payment.ProjectId == project.Id && (payment.Status == "معتمد" || payment.Status == "مرحّل")).Sum(payment => (decimal?)payment.Amount) ?? 0m),
-            db.AdvancePayments.Where(advance => advance.ProjectId == project.Id && advance.Currency == "EGP" && (advance.Status == "معتمد" || advance.Status == "مرحّل")).Sum(advance => (decimal?)advance.Amount) ?? 0m) { ProjectType = project.ProjectType }).ToListAsync(cancellationToken);
+            db.AdvancePayments.Where(advance => advance.ProjectId == project.Id && advance.Currency == "EGP" && (advance.Status == "معتمد" || advance.Status == "مرحّل")).Sum(advance => (decimal?)advance.Amount) ?? 0m) { ProjectType = project.ProjectType, OwnerName = project.OwnerName ?? string.Empty, PayerName = project.PayerName ?? string.Empty, OfficeSharePercentage = project.OfficeSharePercentage }).ToListAsync(cancellationToken);
         return await AttachSectionsAsync(projects, cancellationToken);
     }
 
@@ -38,7 +38,7 @@ public sealed class EfProjectsRepository(EmgDbContext db) : IProjectsRepository
             db.SiteMovements.Count(movement => movement.ProjectId == item.Id && movement.Status == "للمراجعة"),
             (db.SiteMovements.Where(movement => movement.ProjectId == item.Id && movement.MovementType == "مصروفات" && (movement.Status == "معتمد" || movement.Status == "مرحّل")).Sum(movement => (decimal?)movement.TotalAmount) ?? 0m)
                 + (db.SupplierPayments.Where(payment => payment.ProjectId == item.Id && (payment.Status == "معتمد" || payment.Status == "مرحّل")).Sum(payment => (decimal?)payment.Amount) ?? 0m),
-            db.AdvancePayments.Where(advance => advance.ProjectId == item.Id && advance.Currency == "EGP" && (advance.Status == "معتمد" || advance.Status == "مرحّل")).Sum(advance => (decimal?)advance.Amount) ?? 0m) { ProjectType = item.ProjectType }).FirstOrDefaultAsync(cancellationToken);
+            db.AdvancePayments.Where(advance => advance.ProjectId == item.Id && advance.Currency == "EGP" && (advance.Status == "معتمد" || advance.Status == "مرحّل")).Sum(advance => (decimal?)advance.Amount) ?? 0m) { ProjectType = item.ProjectType, OwnerName = item.OwnerName ?? string.Empty, PayerName = item.PayerName ?? string.Empty, OfficeSharePercentage = item.OfficeSharePercentage }).FirstOrDefaultAsync(cancellationToken);
         return project is null ? null : (await AttachSectionsAsync([project], cancellationToken)).Single();
     }
 
@@ -113,14 +113,19 @@ public sealed class EfProjectsRepository(EmgDbContext db) : IProjectsRepository
         if (!await db.GrantedAsync(actorUserId, "projects.update", id, cancellationToken)) throw new UnauthorizedAccessException();
         var entity = await db.Projects.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (entity is null) return null;
-        var sensitiveChanged = entity.OfficeSharePercentage != request.OfficeSharePercentage ||
+        var sensitiveChanged = (request.OfficeSharePercentage is decimal officeSharePercentage && entity.OfficeSharePercentage != officeSharePercentage) ||
             (request.ProjectType is not null && entity.ProjectType != ProjectTypeCatalog.Normalize(request.ProjectType));
         if (sensitiveChanged && !await db.GrantedAsync(actorUserId, "projects.update-sensitive", id, cancellationToken))
             throw new UnauthorizedAccessException();
-        entity.Name = request.Name.Trim(); entity.Code = request.Code.Trim(); entity.ClientName = request.ClientName?.Trim();
-        entity.OwnerName = request.OwnerName?.Trim(); entity.PayerName = request.PayerName?.Trim(); entity.Location = request.Location?.Trim();
-        entity.Status = string.IsNullOrWhiteSpace(request.Status) ? "نشط" : request.Status.Trim();
-        entity.EngineerName = request.EngineerName?.Trim(); entity.OfficeSharePercentage = request.OfficeSharePercentage;
+        entity.Name = request.Name.Trim();
+        if (request.Code is not null) entity.Code = request.Code.Trim();
+        if (request.ClientName is not null) entity.ClientName = request.ClientName.Trim();
+        if (request.OwnerName is not null) entity.OwnerName = request.OwnerName.Trim();
+        if (request.PayerName is not null) entity.PayerName = request.PayerName.Trim();
+        if (request.Location is not null) entity.Location = request.Location.Trim();
+        if (!string.IsNullOrWhiteSpace(request.Status)) entity.Status = request.Status.Trim();
+        if (request.EngineerName is not null) entity.EngineerName = request.EngineerName.Trim();
+        if (request.OfficeSharePercentage is decimal) entity.OfficeSharePercentage = request.OfficeSharePercentage.Value;
         if (request.ProjectType is not null)
             entity.ProjectType = ProjectTypeCatalog.Normalize(request.ProjectType);
         await db.SaveChangesAsync(cancellationToken);
@@ -180,6 +185,7 @@ public sealed class EfProjectsRepository(EmgDbContext db) : IProjectsRepository
     {
         OwnerName = project.OwnerName ?? string.Empty,
         PayerName = project.PayerName ?? string.Empty,
+        OfficeSharePercentage = project.OfficeSharePercentage,
         ProjectType = project.ProjectType,
         ExecutionSections = project.ProjectType == null ? Array.Empty<string>() : ProjectTypeCatalog.DefaultSections(project.ProjectType)
     };

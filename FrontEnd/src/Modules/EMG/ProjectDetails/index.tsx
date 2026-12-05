@@ -171,8 +171,11 @@ function ProjectDetails({ id }: { id: number }) {
     if (!project || !canEditProject || !editForm.name.trim()) return;
     setEditSaving(true); setEditError(null);
     try {
-      const updated = await updateEmgProject(id, { ...editForm, code: project.code, officeSharePercentage: project.officeSharePercentage ?? 0, projectType: project.projectType ?? null });
-      setProject(updated); setEditOpen(false);
+      await updateEmgProject(id, { ...editForm, code: project.code, officeSharePercentage: project.officeSharePercentage ?? undefined, projectType: project.projectType ?? undefined });
+      const refreshed = await getEmgProject(id);
+      setProject(refreshed);
+      refreshFinancials((revision) => revision + 1);
+      setEditOpen(false);
     } catch (error: any) {
       setEditError(error?.response?.data?.message || 'تعذر حفظ بيانات المشروع.');
     } finally { setEditSaving(false); }
