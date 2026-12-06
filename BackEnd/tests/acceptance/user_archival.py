@@ -229,7 +229,9 @@ session_b = request.build_opener(request.ProxyHandler({}), request.HTTPCookiePro
 login(admin_a["email"], admin_a_password, session=session_a, cookie_jar=jar_a)
 login(admin_b["email"], admin_b_password, session=session_b, cookie_jar=jar_b)
 # Remove the bootstrap admin first, leaving exactly the two competing admins.
-call(f"/users/{admin['id']}", "DELETE", {"reason": "reduce admin fixture", "confirm": True}, 200, session_a, jar_a)
+# Use the bootstrap administrator session that completed the mandatory password
+# change; newly created admins may still be gated by the first-login policy.
+call(f"/users/{admin['id']}", "DELETE", {"reason": "reduce admin fixture", "confirm": True})
 with ThreadPoolExecutor(max_workers=2) as executor:
     admin_statuses = list(executor.map(lambda item: status_call(item[0], "DELETE", {"reason": "اختبار حماية آخر مدير", "confirm": True}, item[1], item[2]), [
         (f"/users/{admin_b['id']}", session_a, jar_a),
