@@ -411,14 +411,14 @@ try {
   await page.getByRole('tab', { name: /الكشوف/ }).click();
   await page.getByText(new RegExp(`كشف #${uiTarget.id}`)).waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('tab', { name: /نظرة عامة/ }).click();
-  await page.getByRole('button', { name: 'تطبيق الرصيد على توريدة', exact: true }).click();
-  resolutionDialog = page.getByRole('dialog').filter({ hasText: 'تطبيق رصيد متاح لدى المورد على توريدة' }).last();
+  await page.getByRole('button', { name: 'تطبيق الرصيد المتاح', exact: true }).click();
+  resolutionDialog = page.getByRole('dialog').filter({ hasText: 'سيُخصم المبلغ من الرصيد المتاح لدى المقاول' }).last();
   await resolutionDialog.waitFor({ state: 'visible', timeout: 10000 });
   await resolutionDialog.locator('[role="combobox"]').first().click();
   await page.getByRole('option', { name: new RegExp(`كشف #${uiTarget.id}`) }).click();
-  await resolutionDialog.getByLabel('المبلغ المستخدم').fill('25000');
+  await resolutionDialog.getByLabel('المبلغ المستخدم من الرصيد').fill('25000');
   await resolutionDialog.getByLabel('سبب العملية (إجباري)').fill('UI contractor credit application');
-  await resolutionDialog.getByRole('button', { name: 'تأكيد تطبيق الرصيد', exact: true }).click();
+  await resolutionDialog.getByRole('button', { name: 'تنفيذ', exact: true }).click();
   contractorFinal = await apiReq(`final-accounts/projects/${contractorProject.id}`);
   assert.deepEqual([contractorFinal.totalWorks, contractorFinal.recognizedOwnerFunding, contractorFinal.officeCashBalance], [30000, 200000, 175000]);
   assert.ok((await apiReq('contractors')).find((row) => row.id === uiContractor.id).accountBalances.some((row) => row.outstanding === 5000));
