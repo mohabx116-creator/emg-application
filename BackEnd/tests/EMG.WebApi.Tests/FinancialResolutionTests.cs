@@ -128,6 +128,38 @@ public sealed class FinancialResolutionTests
     }
 
     [Fact]
+    public async Task PartialPaymentReallocationPreservesOriginalPaymentAndRecordsOnlyTheMovedAmount()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Partial reallocation QA", Code = "PRO04-PREALLOC" };
+        var supplier = new Supplier { Name = "Partial reallocation supplier" };
+        db.AddRange(project, supplier);
+        await db.SaveChangesAsync();
+        var first = new SupplierSupply { ProjectId = project.Id, SupplierId = supplier.Id, ItemName = "First", Unit = "قطعة", SupplyType = "خامات", Quantity = 1, UnitPrice = 70000, TotalAmount = 70000, Status = "مرحّل" };
+        var target = new SupplierSupply { ProjectId = project.Id, SupplierId = supplier.Id, ItemName = "Target", Unit = "قطعة", SupplyType = "خامات", Quantity = 1, UnitPrice = 30000, TotalAmount = 30000, Status = "مرحّل" };
+        db.AddRange(first, target);
+        await db.SaveChangesAsync();
+        var payment = new SupplierPayment { ProjectId = project.Id, SupplierId = supplier.Id, SupplyId = first.Id, Amount = 100000, PaymentSource = "مكتب", Status = "مرحّل" };
+        db.SupplierPayments.Add(payment);
+        await db.SaveChangesAsync();
+
+        var result = await new FinancialResolutionService(db).CreateAsync("supplier-payment", payment.Id,
+            new FinancialResolutionRequest("reallocation", 30000, "EGP", "نقل جزء من الدفعة إلى الالتزام الصحيح", TargetEntityType: "supplier-supply", TargetEntityId: target.Id), 7, true, true, default);
+
+        Assert.NotNull(result);
+        Assert.Equal(first.Id, (await db.SupplierPayments.SingleAsync()).SupplyId);
+        var allocation = await db.FinancialResolutions.SingleAsync(item => item.ResolutionType == "reallocation");
+        Assert.Equal(30000m, allocation.Amount);
+        Assert.Equal(target.Id, allocation.TargetEntityId);
+        Assert.Equal(100000m, await db.SupplierPayments.SumAsync(item => item.Amount));
+        var obligations = await new EMG.Api.Modules.Suppliers.Services.SuppliersService(db).GetSuppliesAsync(supplier.Id, null, true, default);
+        Assert.Equal(70000m, obligations.Single(item => item.Id == first.Id).PaidAmount);
+        Assert.Equal(30000m, obligations.Single(item => item.Id == target.Id).PaidAmount);
+    }
+
+    [Fact]
     public async Task ErroneousReversalCancelsRecognitionWithoutCreatingRefundCash()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

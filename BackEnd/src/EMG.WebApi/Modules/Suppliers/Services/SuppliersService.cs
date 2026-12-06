@@ -207,11 +207,16 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         var rows = await db.SupplierSupplies.AsNoTracking()
             .Where(item => item.SupplierId == supplierId && (globalAccess || userId.HasValue && db.UserProjectAssignments.Any(a => a.ProjectId == item.ProjectId && a.UserId == userId && a.IsActive)))
             .OrderByDescending(item => item.SupplyDate).Select(ToSummary()).ToListAsync(cancellationToken);
+        var (reallocatedOut, reallocatedIn) = await LoadSupplyReallocationAdjustmentsAsync(supplierId, cancellationToken);
         var creditBySupply = await db.FinancialResolutions.AsNoTracking()
             .Where(item => item.PartyType == "supplier" && item.PartyId == supplierId && item.ResolutionType == "credit-consumption" && item.Status == "فعّال" && item.TargetEntityType == "supplier-supply")
             .GroupBy(item => item.TargetEntityId!.Value).Select(group => new { Id = group.Key, Amount = group.Sum(item => item.Amount) })
             .ToDictionaryAsync(item => item.Id, item => item.Amount, cancellationToken);
-        return rows.Select(row => { var paid = row.PaidAmount + creditBySupply.GetValueOrDefault(row.Id); return row with { PaidAmount = paid, RemainingAmount = Math.Max(0m, decimal.Round(row.TotalAmount - paid, 2)) }; }).ToList();
+        return rows.Select(row =>
+        {
+            var paid = row.PaidAmount - reallocatedOut.GetValueOrDefault(row.Id) + reallocatedIn.GetValueOrDefault(row.Id) + creditBySupply.GetValueOrDefault(row.Id);
+            return row with { PaidAmount = paid, RemainingAmount = Math.Max(0m, decimal.Round(row.TotalAmount - paid, 2)) };
+        }).ToList();
     }
 
     public async Task<IReadOnlyList<SupplierObligationSummary>> GetObligationsAsync(int supplierId, int? userId, bool globalAccess, CancellationToken cancellationToken)
@@ -271,6 +276,7 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             .GroupBy(item => item.TargetEntityId!.Value)
             .Select(group => new { SupplyId = group.Key, Amount = group.Sum(item => item.Amount) })
             .ToDictionaryAsync(item => item.SupplyId, item => item.Amount, cancellationToken);
+        var (reallocatedOut, reallocatedIn) = await LoadSupplyReallocationAdjustmentsAsync(supplierId, cancellationToken);
         var supplies = await db.SupplierSupplies.AsNoTracking()
             .Where(item => item.SupplierId == supplierId && effective.Contains(item.Status) && (globalAccess || assigned.Contains(item.ProjectId)))
             .Select(item => new { item.Id, item.ProjectId, ProjectName = item.Project.Name, item.SupplyType, item.ItemName, item.Unit, item.Quantity, item.UnitPrice, item.TotalAmount, item.SupplyDate, item.Status })
@@ -278,11 +284,26 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         foreach (var item in supplies)
         {
             var paid = await db.SupplierPayments.AsNoTracking().Where(payment => payment.SupplyId == item.Id && effective.Contains(payment.Status)).SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0m;
-            paid += creditBySupply.GetValueOrDefault(item.Id);
+            paid += reallocatedIn.GetValueOrDefault(item.Id) - reallocatedOut.GetValueOrDefault(item.Id) + creditBySupply.GetValueOrDefault(item.Id);
             rows.Add(new SupplierObligationSummary("supplier-supply", item.Id, item.ProjectId, item.ProjectName, item.SupplyType, item.ItemName, "EGP", "quantity", item.Quantity, item.UnitPrice, item.Unit, item.TotalAmount, paid, Math.Max(0m, decimal.Round(item.TotalAmount - paid, 2)), item.SupplyDate, item.Status));
         }
 
         return rows.OrderByDescending(r => r.ObligationDate).ThenByDescending(r => r.SourceEntityId).ToList();
+    }
+
+    private async Task<(Dictionary<int, decimal> Outgoing, Dictionary<int, decimal> Incoming)> LoadSupplyReallocationAdjustmentsAsync(int supplierId, CancellationToken cancellationToken)
+    {
+        var reallocations = await db.FinancialResolutions.AsNoTracking()
+            .Where(item => item.PartyType == "supplier" && item.PartyId == supplierId && item.ResolutionType == "reallocation" && item.Status == "فعّال" && item.TargetEntityType == "supplier-supply" && item.TargetEntityId != null)
+            .Select(item => new { item.OriginalPaymentEntityId, TargetSupplyId = item.TargetEntityId!.Value, item.Amount })
+            .ToListAsync(cancellationToken);
+        if (reallocations.Count == 0) return (new(), new());
+        var paymentIds = reallocations.Select(item => item.OriginalPaymentEntityId).Distinct().ToArray();
+        var sourceLinks = await db.SupplierPayments.AsNoTracking().Where(item => paymentIds.Contains(item.Id) && item.SupplyId != null)
+            .Select(item => new { item.Id, SupplyId = item.SupplyId!.Value }).ToDictionaryAsync(item => item.Id, item => item.SupplyId, cancellationToken);
+        var outgoing = reallocations.Where(item => sourceLinks.ContainsKey(item.OriginalPaymentEntityId)).GroupBy(item => sourceLinks[item.OriginalPaymentEntityId]).ToDictionary(group => group.Key, group => group.Sum(item => item.Amount));
+        var incoming = reallocations.GroupBy(item => item.TargetSupplyId).ToDictionary(group => group.Key, group => group.Sum(item => item.Amount));
+        return (outgoing, incoming);
     }
 
     public async Task<SupplySummary?> AddSupplyAsync(int supplierId, CreateSupplyRequest request, int? userId, bool globalAccess, CancellationToken cancellationToken)

@@ -91,8 +91,6 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
 
     private async Task ReallocateAsync(string sourceType, int sourceId, (int? ProjectId, decimal Amount, string Currency, string PartyType, int PartyId, string Status) source, FinancialResolutionRequest request, CancellationToken ct)
     {
-        if (request.Amount != source.Amount)
-            throw new TransactionValidationException(["إعادة التخصيص الجزئي غير مدعومة دون إنشاء سجل دفع منفصل يحفظ أثر النقد؛ استخدم المبلغ الكامل."]);
         var targetType = Normalize(request.TargetEntityType!);
         if (sourceType == "supplier-payment" && targetType == "supplier-supply")
         {
@@ -100,9 +98,12 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
             if (target is null) throw new TransactionValidationException(["الالتزام المستهدف لا يطابق المورد والمشروع."]);
             var other = await db.SupplierPayments.Where(item => item.SupplyId == target.Id && item.Id != sourceId && item.Status != "ملغى").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
             if (other + request.Amount > target.TotalAmount) throw new TransactionValidationException(["المبلغ يتجاوز المتبقي على الالتزام المستهدف."]);
-            var payment = await db.SupplierPayments.SingleAsync(item => item.Id == sourceId, ct);
-            payment.SupplyId = target.Id;
-            payment.ProjectId = target.ProjectId;
+            if (request.Amount == source.Amount)
+            {
+                var payment = await db.SupplierPayments.SingleAsync(item => item.Id == sourceId, ct);
+                payment.SupplyId = target.Id;
+                payment.ProjectId = target.ProjectId;
+            }
             return;
         }
         if (sourceType == "contractor-payment" && targetType == "contractor-statement")
@@ -111,8 +112,11 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
             if (target is null) throw new TransactionValidationException(["الكشف المستهدف لا يطابق المقاول والمشروع والعملة."]);
             var other = await db.ContractorPayments.Where(item => item.ContractorStatementId == target.Id && item.Id != sourceId && item.Status != "ملغى").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
             if (other + request.Amount > target.NetAmount) throw new TransactionValidationException(["المبلغ يتجاوز المتبقي على كشف المقاول."]);
-            var payment = await db.ContractorPayments.SingleAsync(item => item.Id == sourceId, ct);
-            payment.ContractorStatementId = target.Id;
+            if (request.Amount == source.Amount)
+            {
+                var payment = await db.ContractorPayments.SingleAsync(item => item.Id == sourceId, ct);
+                payment.ContractorStatementId = target.Id;
+            }
             return;
         }
         throw new TransactionValidationException(["نوع الالتزام المستهدف لا يدعم إعادة تخصيص هذا الدفع."]);
