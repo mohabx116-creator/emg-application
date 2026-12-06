@@ -218,6 +218,10 @@ admin_a_password = "PRO04B-admin-a-2026!Aa"
 admin_b_password = "PRO04B-admin-b-2026!Aa"
 ordinary_target = admin_a
 call(f"/users/{ordinary_target['id']}", "DELETE", {"reason": "ordinary admin protection", "confirm": True}, 403, ordinary_session, ordinary_jar)
+# The API deliberately rate-limits repeated login attempts.  Let the
+# concurrency fixture's independent sessions age out before authenticating the
+# two administrator accounts used by the last-admin race assertion.
+time.sleep(65)
 jar_a = CookieJar()
 session_a = request.build_opener(request.ProxyHandler({}), request.HTTPCookieProcessor(jar_a))
 jar_b = CookieJar()
