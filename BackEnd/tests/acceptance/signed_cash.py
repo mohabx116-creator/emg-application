@@ -188,14 +188,14 @@ def verify(api, container, database, browser):
     for amount in (1000, 4000):
         post(item, method="PUT", **(fee | {"amount": amount}))
         fee_check(amount)
-    post(item, method="DELETE")
+    post(item, method="DELETE", reason="QA office fee cancellation")
     fee_check(0)
     direct_fee = fee | {"fundingSource": "مالك مباشر", "reference": "QA-FEE-DIRECT"}
     item = fees_path + "/" + str(post(fees_path, **direct_fee)["id"])
     fee_check(1500, 1500)
     post(item, method="PUT", **(direct_fee | {"amount": 1000}))
     fee_check(1000, 1000)
-    post(item, method="DELETE")
+    post(item, method="DELETE", reason="QA direct owner office fee cancellation")
     fee_check(0)
 
 
