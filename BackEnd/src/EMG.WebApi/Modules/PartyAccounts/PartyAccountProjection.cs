@@ -25,7 +25,7 @@ public static class PartyAccountProjection
     public static PartyAccountPage Page(
         IEnumerable<PartyProjectPosition> authorizedPositions,
         string? search = null, int? projectId = null, string? currency = null,
-        int page = 1, int pageSize = 25, bool descending = false)
+        int page = 1, int pageSize = 25, bool descending = false, string sort = "name")
     {
         if (page < 1 || pageSize is < 1 or > 100)
             throw new ArgumentOutOfRangeException(nameof(page), "Page must be positive and pageSize must be between 1 and 100.");
@@ -44,7 +44,7 @@ public static class PartyAccountProjection
                 balances.Any(b => b.OutstandingLiability > 0m) ? "outstanding" :
                 balances.Any(b => b.AvailableCredit > 0m || b.OwedToCompany > 0m) ? "credit" : "settled");
         });
-        var ordered = descending
+        var ordered = sort == "id" ? (descending ? rows.OrderByDescending(p => p.PartyId) : rows.OrderBy(p => p.PartyId)) : descending
             ? rows.OrderByDescending(p => p.Name, StringComparer.Ordinal).ThenBy(p => p.PartyId)
             : rows.OrderBy(p => p.Name, StringComparer.Ordinal).ThenBy(p => p.PartyId);
         var all = ordered.ToArray();

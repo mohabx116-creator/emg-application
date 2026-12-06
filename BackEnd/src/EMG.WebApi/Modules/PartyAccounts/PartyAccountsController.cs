@@ -1,0 +1,118 @@
+using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
+using EMG.Api.Modules.Security.Authorization;
+using EMG.Api.Modules.Suppliers.Services;
+using EMG.Api.Modules.Contractors.Services;
+using EMG.Infrastructure.Db;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace EMG.Api.Modules.PartyAccounts;
+
+public sealed class PartyAccountQuery
+{
+    public string? Search { get; set; }
+    public int? ProjectId { get; set; }
+    public string? Currency { get; set; }
+    [Range(1, int.MaxValue)] public int Page { get; set; } = 1;
+    [Range(1, 100)] public int PageSize { get; set; } = 25;
+    [RegularExpression("^(name|id)$")] public string Sort { get; set; } = "name";
+    [RegularExpression("^(asc|desc)$")] public string Direction { get; set; } = "asc";
+}
+
+public sealed record PartyProjectRow(int ProjectId, string Name, IReadOnlyList<PartyCurrencySummary> Balances);
+public sealed record PartyProjectPage(int PartyId, string Name, IReadOnlyList<PartyProjectRow> Items,
+    int Page, int PageSize, int TotalItems, IReadOnlyList<PartyCurrencySummary> Summary);
+
+[ApiController, Authorize, PermissionAuthorize("suppliers.view")]
+public sealed class PartyAccountsController(EmgDbContext db, ISuppliersService suppliers,
+    IContractorStatementService contractors) : ControllerBase
+{
+    [HttpGet("api/suppliers/accounts")]
+    public Task<ActionResult<PartyAccountPage>> Suppliers([FromQuery] PartyAccountQuery query, CancellationToken ct) => List(false, query, ct);
+    [HttpGet("api/contractors/accounts")]
+    public Task<ActionResult<PartyAccountPage>> Contractors([FromQuery] PartyAccountQuery query, CancellationToken ct) => List(true, query, ct);
+    [HttpGet("api/suppliers/{id:int}/account")]
+    public Task<ActionResult<PartyProjectPage>> Supplier(int id, [FromQuery] PartyAccountQuery query, CancellationToken ct) => Detail(false, id, query, ct);
+    [HttpGet("api/contractors/{id:int}/account")]
+    public Task<ActionResult<PartyProjectPage>> Contractor(int id, [FromQuery] PartyAccountQuery query, CancellationToken ct) => Detail(true, id, query, ct);
+
+    private async Task<ActionResult<PartyAccountPage>> List(bool contractor, PartyAccountQuery query, CancellationToken ct)
+    {
+        var rows = await Read(contractor, null, ct);
+        var result = PartyAccountProjection.Page(rows, query.Search, query.ProjectId, query.Currency,
+            query.Page, query.PageSize, query.Direction == "desc", query.Sort);
+        return Ok(result);
+    }
+
+    private async Task<ActionResult<PartyProjectPage>> Detail(bool contractor, int id, PartyAccountQuery query, CancellationToken ct)
+    {
+        var rows = await Read(contractor, id, ct);
+        if (rows.Count == 0) return NotFound();
+        var name = rows[0].PartyName;
+        var filtered = rows.Where(p => (!query.ProjectId.HasValue || p.ProjectId == query.ProjectId) &&
+            (string.IsNullOrWhiteSpace(query.Currency) || p.Currency == query.Currency.Trim().ToUpperInvariant()) &&
+            (string.IsNullOrWhiteSpace(query.Search) || p.ProjectName.Contains(query.Search.Trim(), StringComparison.OrdinalIgnoreCase))).ToArray();
+        var projects = filtered.GroupBy(p => p.ProjectId).Select(g => new PartyProjectRow(g.Key, g.First().ProjectName, PartyAccountProjection.Summarize(g)));
+        var ordered = query.Sort == "id" ? (query.Direction == "desc" ? projects.OrderByDescending(p => p.ProjectId) : projects.OrderBy(p => p.ProjectId)) :
+            (query.Direction == "desc" ? projects.OrderByDescending(p => p.Name) : projects.OrderBy(p => p.Name));
+        var all = ordered.ThenBy(p => p.ProjectId).ToArray();
+        var offset = ((long)query.Page - 1) * query.PageSize;
+        return Ok(new PartyProjectPage(id, name, offset >= all.Length ? [] : all.Skip((int)offset).Take(query.PageSize).ToArray(),
+            query.Page, query.PageSize, all.Length, PartyAccountProjection.Summarize(filtered)));
+    }
+
+    private async Task<List<PartyProjectPosition>> Read(bool contractor, int? partyId, CancellationToken ct)
+    {
+        int? actor = int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId) ? userId : null;
+        var scope = db.AccessibleProjectIds(actor, "suppliers.view");
+        var projects = await db.Projects.AsNoTracking().Where(p => scope.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Name, ct);
+        if (projects.Count == 0) return [];
+        var resolutions = await db.FinancialResolutions.AsNoTracking().Where(r => scope.Contains(r.ProjectId) && r.Status == "فعّال" &&
+            r.PartyType == (contractor ? "contractor" : "supplier") && (!partyId.HasValue || r.PartyId == partyId)).ToListAsync(ct);
+        var result = new List<PartyProjectPosition>();
+        if (contractor)
+        {
+            var parties = await contractors.GetContractorsAsync(actor, await db.HasGlobalProjectAccessAsync(actor, "suppliers.view", ct), ct);
+            foreach (var party in parties.Where(p => !partyId.HasValue || p.Id == partyId))
+            {
+                var sources = party.AccountSources.Where(s => projects.ContainsKey(s.ProjectId) && s.SourceType != "contractor-credit").ToArray();
+                var keys = sources.Select(s => (s.ProjectId, s.Currency)).Concat(resolutions.Where(r => r.PartyId == party.Id).Select(r => (r.ProjectId, r.Currency))).Distinct();
+                foreach (var key in keys)
+                {
+                    var group = sources.Where(s => s.ProjectId == key.ProjectId && s.Currency == key.Currency).ToArray();
+                    var rs = resolutions.Where(r => r.PartyId == party.Id && r.ProjectId == key.ProjectId && r.Currency == key.Currency).ToArray();
+                    var obligation = group.Sum(s => s.Obligation);
+                    var paid = group.Sum(s => s.Paid) + rs.Where(r => r.ResolutionType == "credit-consumption").Sum(r => r.Amount);
+                    result.Add(new(party.Id, party.Name, key.ProjectId, projects[key.ProjectId], key.Currency, obligation, paid,
+                        Math.Max(0, obligation - paid), rs.Where(r => r.ResolutionType == "credit").Sum(r => r.RemainingAmount), Math.Max(0, paid - obligation)));
+                }
+            }
+        }
+        else
+        {
+            var parties = await db.Suppliers.AsNoTracking().Where(p => !partyId.HasValue || p.Id == partyId).Select(p => new { p.Id, p.Name }).ToListAsync(ct);
+            foreach (var party in parties)
+            {
+                var obligations = (await suppliers.GetObligationsAsync(party.Id, actor, await db.HasGlobalProjectAccessAsync(actor, "suppliers.view", ct), ct)).Where(o => projects.ContainsKey(o.ProjectId)).ToArray();
+                var payments = await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == party.Id && p.ProjectId != null && scope.Contains(p.ProjectId.Value) && (p.Status == "مرحّل" || p.Status == "معتمد")).ToListAsync(ct);
+                var history = await db.HistoricalWorkLines.AsNoTracking().Where(h => h.SupplierId == party.Id && scope.Contains(h.Batch.ProjectId) && h.OperationalId == null).Select(h => new { ProjectId = h.Batch.ProjectId, h.Currency, h.Amount }).ToListAsync(ct);
+                var settlements = await db.HistoricalSettlements.AsNoTracking().Where(h => h.SupplierId == party.Id && scope.Contains(h.Batch.ProjectId)).Select(h => new { ProjectId = h.Batch.ProjectId, h.Currency, h.Amount }).ToListAsync(ct);
+                var keys = obligations.Select(o => (o.ProjectId, o.Currency)).Concat(history.Select(h => (h.ProjectId, h.Currency)))
+                    .Concat(settlements.Select(h => (h.ProjectId, h.Currency))).Concat(payments.Select(p => (p.ProjectId!.Value, "EGP")))
+                    .Concat(resolutions.Where(r => r.PartyId == party.Id).Select(r => (r.ProjectId, r.Currency))).Distinct();
+                foreach (var key in keys)
+                {
+                    var rs = resolutions.Where(r => r.PartyId == party.Id && r.ProjectId == key.Item1 && r.Currency == key.Item2).ToArray();
+                    var obligation = obligations.Where(o => o.ProjectId == key.Item1 && o.Currency == key.Item2).Sum(o => o.TotalAmount) + history.Where(h => h.ProjectId == key.Item1 && h.Currency == key.Item2).Sum(h => h.Amount);
+                    var paid = payments.Where(p => p.ProjectId == key.Item1 && key.Item2 == "EGP").Sum(p => p.Amount) + settlements.Where(h => h.ProjectId == key.Item1 && h.Currency == key.Item2).Sum(h => h.Amount)
+                        - rs.Where(r => r.ResolutionType is "refund" or "credit").Sum(r => r.Amount) + rs.Where(r => r.ResolutionType == "credit-consumption").Sum(r => r.Amount);
+                    result.Add(new(party.Id, party.Name, key.Item1, projects[key.Item1], key.Item2, obligation, paid, Math.Max(0, obligation - paid),
+                        rs.Where(r => r.ResolutionType == "credit").Sum(r => r.RemainingAmount), Math.Max(0, paid - obligation)));
+                }
+            }
+        }
+        return result;
+    }
+}
