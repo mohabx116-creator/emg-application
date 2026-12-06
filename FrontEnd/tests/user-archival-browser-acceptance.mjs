@@ -110,7 +110,7 @@ try {
           if (!response.ok) throw new Error(`${method} ${path} failed: ${response.status}`);
           return response.status === 204 ? null : response.json();
         };
-        const project = await request('/api/projects', 'POST', { name: 'PRO-04B browser custody', code: `PRO04B-BROWSER-${Date.now()}`, officeSharePercentage: 0 });
+        const project = await request('/api/projects', 'POST', { name: 'PRO-04B browser custody', code: `PRO04B-BROWSER-${Date.now()}`, clientName: 'PRO-04B browser client', projectType: 'Structural', officeSharePercentage: 0 });
         const engineer = await request('/api/users', 'POST', { userName: `pro04b_open_${Date.now()}`, email: `pro04b_open_${Date.now()}@example.test`, displayName: 'PRO-04B browser open custody', password: 'PRO04B-Open-2026!Aa', role: 'engineer' });
         await request(`/api/users/${engineer.id}/projects/${project.id}`, 'POST');
         await request(`/api/users/${engineer.id}/projects/${project.id}/custodian`, 'PUT', true);

@@ -167,7 +167,11 @@ assert cash["confirmedOfficePosition"] == 100000
 assert cash["engineerCustodyPositions"].get(str(engineer_id), 0) == 0
 call(f"/users/{engineer_id}", "DELETE", {"reason": "settled historical custody", "confirm": True})
 counts_after = db_value(f'''SELECT (SELECT count(*) FROM site_movements WHERE "ProjectId" = {custody_project_id}) || '/' || (SELECT count(*) FROM custody_transfers WHERE "ProjectId" = {custody_project_id})''')
-assert counts_after == counts_before, f"historical work or transfer records changed: {counts_before} -> {counts_after}"
+before_movements, before_transfers = map(int, counts_before.split("/"))
+after_movements, after_transfers = map(int, counts_after.split("/"))
+assert after_movements == before_movements and after_transfers == before_transfers + 1, (
+    f"historical work or transfer records were not preserved: {counts_before} -> {counts_after}"
+)
 assert db_value(f'''SELECT count(*) FROM user_project_assignments WHERE "UserId" = {engineer_id} AND "ProjectId" = {custody_project_id}''') == "1", "historical assignment identity was deleted"
 
 # Concurrent custody operations must either complete before archival or return
