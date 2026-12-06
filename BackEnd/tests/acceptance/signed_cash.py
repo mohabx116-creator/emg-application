@@ -181,9 +181,8 @@ def verify(api, container, database, browser):
     allocation_path = f"/advances/{allocation_receipt['id']}/allocations/{allocation['id']}"
     post(allocation_path, method="PUT", amount=25000, accountCategory="المكتب", notes="PRO-04 allocation correction")
     post(allocation_path, method="DELETE", reason="PRO-04 allocation cancellation")
-    allocation_details = get(f"/advances/{allocation_receipt['id']}")
-    assert not any(item.get("id") == allocation["id"] and item.get("status") == "فعّال"
-                   for item in allocation_details.get("allocations", []))
+    allocation_details = get(f"/advances/{allocation_receipt['id']}/allocations")
+    assert not any(item.get("id") == allocation["id"] for item in allocation_details)
     print("PRO-04 receipt/allocation PostgreSQL lifecycle: PASS")
 
     supplier = post("/suppliers", name="QA supplier")["id"]
