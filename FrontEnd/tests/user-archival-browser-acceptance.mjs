@@ -11,8 +11,11 @@ const { chromium } = require('playwright');
 const root = path.resolve(import.meta.dirname, '..', '..');
 const pg = process.env.EMG_USER_ARCHIVAL_PG_CONNECTION;
 assert.ok(pg, 'EMG_USER_ARCHIVAL_PG_CONNECTION is required');
-const email = process.env.EMG_USER_ARCHIVAL_EMAIL || 'pro04b-browser@example.test';
-const password = process.env.EMG_USER_ARCHIVAL_PASSWORD || 'Pro04B-Browser-2026!Aa';
+// The unified browser acceptance runs immediately before this script on the same
+// disposable database and rotates its bootstrap password through the official API.
+// Reuse that existing acceptance account rather than creating a second smoke user.
+const email = process.env.EMG_USER_ARCHIVAL_EMAIL || 'uop-ci@example.test';
+const password = process.env.EMG_USER_ARCHIVAL_PASSWORD || 'UopCiAccept!2026Aa1R1!';
 const artifact = path.join(root, 'FrontEnd', 'test-artifacts', 'user-archival');
 fs.mkdirSync(artifact, { recursive: true });
 
