@@ -204,6 +204,11 @@ assert all(status in {200, 201, 204, 400, 403, 404, 409, 422} for status in conc
 concurrent_account = call(f"/final-accounts/projects/{concurrent_project_id}")
 concurrent_cash = concurrent_account["confirmedCashMovements"][0]
 engineer_position = concurrent_cash["engineerCustodyPositions"].get(str(concurrent_engineer_id), 0)
+immediate_state = db_value(f'''SELECT ("IsDeleted"::int || '/' || "IsActive"::int) || '/' || (SELECT count(*) FROM user_project_assignments WHERE "UserId" = {concurrent_engineer_id} AND "IsActive" = true) FROM users WHERE "Id" = {concurrent_engineer_id}''')
+if concurrent_statuses[-1] == 200:
+    assert immediate_state == "1/0/0" and engineer_position == 0, (
+        f"archival returned success while custody/access remained: {concurrent_statuses}, {immediate_state}, {engineer_position}"
+    )
 if engineer_position:
     call(f"/projects/{concurrent_project_id}/custody/transfers", "POST", {"fromCustodianId": concurrent_engineer_id, "toCustodianId": None, "amount": engineer_position, "currency": "EGP", "transferDate": "2026-12-06", "reference": f"PRO04B-CON-SETTLE-{run}", "shortfallEvidence": None})
 if concurrent_statuses[-1] != 200:
@@ -216,6 +221,8 @@ admin_a = create("admin-a", "admin")
 admin_b = create("admin-b", "admin")
 admin_a_password = "PRO04B-admin-a-2026!Aa"
 admin_b_password = "PRO04B-admin-b-2026!Aa"
+admin_a_rotated_password = admin_a_password + "R1!"
+admin_b_rotated_password = admin_b_password + "R1!"
 ordinary_target = admin_a
 call(f"/users/{ordinary_target['id']}", "DELETE", {"reason": "ordinary admin protection", "confirm": True}, 403, ordinary_session, ordinary_jar)
 # The API deliberately rate-limits repeated login attempts.  Let the
@@ -228,10 +235,16 @@ jar_b = CookieJar()
 session_b = request.build_opener(request.ProxyHandler({}), request.HTTPCookieProcessor(jar_b))
 login(admin_a["email"], admin_a_password, session=session_a, cookie_jar=jar_a)
 login(admin_b["email"], admin_b_password, session=session_b, cookie_jar=jar_b)
+call("/account/change-password", "POST", {"currentPassword": admin_a_password, "newPassword": admin_a_rotated_password}, session=session_a, cookie_jar=jar_a)
+call("/account/change-password", "POST", {"currentPassword": admin_b_password, "newPassword": admin_b_rotated_password}, session=session_b, cookie_jar=jar_b)
+admin_a_password = admin_a_rotated_password
+admin_b_password = admin_b_rotated_password
+login(admin_a["email"], admin_a_password, session=session_a, cookie_jar=jar_a)
+login(admin_b["email"], admin_b_password, session=session_b, cookie_jar=jar_b)
+assert call("/account/me", session=session_a, cookie_jar=jar_a)["user"]["id"] == admin_a["id"]
+assert call("/account/me", session=session_b, cookie_jar=jar_b)["user"]["id"] == admin_b["id"]
 # Remove the bootstrap admin first, leaving exactly the two competing admins.
-# Use the bootstrap administrator session that completed the mandatory password
-# change; newly created admins may still be gated by the first-login policy.
-call(f"/users/{admin['id']}", "DELETE", {"reason": "reduce admin fixture", "confirm": True})
+call(f"/users/{admin['id']}", "DELETE", {"reason": "reduce admin fixture", "confirm": True}, session=session_a, cookie_jar=jar_a)
 with ThreadPoolExecutor(max_workers=2) as executor:
     admin_statuses = list(executor.map(lambda item: status_call(item[0], "DELETE", {"reason": "اختبار حماية آخر مدير", "confirm": True}, item[1], item[2]), [
         (f"/users/{admin_b['id']}", session_a, jar_a),
