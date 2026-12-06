@@ -145,7 +145,7 @@ try {
       const refreshedUsersBody = await (await refreshedUsers).json();
       assert.ok(refreshedUsersBody.some((user) => user.displayName === openCustody.name && user.isActive !== false), 'open-custody fixture missing from refreshed user list');
       await page.getByPlaceholder('ابحث بالاسم الكامل أو البريد الإلكتروني أو الدور الوظيفي...').fill(openCustody.name);
-      const openUser = page.getByText(openCustody.name, { exact: true });
+      const openUser = page.getByText(openCustody.name);
       const openRow = viewport.width <= 500 ? openUser.locator('..').locator('..').locator('..') : page.getByRole('row').filter({ hasText: openCustody.name });
       if (await openUser.count() === 0) {
         await page.screenshot({ path: path.join(artifact, 'users-open-custody-debug.png'), fullPage: true });
