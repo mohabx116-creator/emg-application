@@ -78,13 +78,22 @@ public sealed class PartyAccountsController(EmgDbContext db, ISuppliersService s
             foreach (var party in parties.Where(p => !partyId.HasValue || p.Id == partyId))
             {
                 var sources = party.AccountSources.Where(s => projects.ContainsKey(s.ProjectId) && s.SourceType != "contractor-credit").ToArray();
-                var keys = sources.Select(s => (s.ProjectId, s.Currency)).Concat(resolutions.Where(r => r.PartyId == party.Id).Select(r => (r.ProjectId, r.Currency))).Distinct();
+                var payments = await db.ContractorPayments.AsNoTracking().Where(p => p.ContractorId == party.Id && scope.Contains(p.ProjectId) && p.Status != "ملغى").ToListAsync(ct);
+                var contracts = await db.ContractorContracts.AsNoTracking().Where(c => c.ContractorId == party.Id && scope.Contains(c.ProjectId)).Select(c => new { c.ProjectId, c.Currency }).ToListAsync(ct);
+                var keys = sources.Select(s => (s.ProjectId, s.Currency)).Concat(resolutions.Where(r => r.PartyId == party.Id).Select(r => (r.ProjectId, r.Currency)))
+                    .Concat(payments.Select(p => (p.ProjectId, p.Currency))).Concat(contracts.Select(c => (c.ProjectId, c.Currency))).Distinct();
                 foreach (var key in keys)
                 {
                     var group = sources.Where(s => s.ProjectId == key.ProjectId && s.Currency == key.Currency).ToArray();
                     var rs = resolutions.Where(r => r.PartyId == party.Id && r.ProjectId == key.ProjectId && r.Currency == key.Currency).ToArray();
                     var obligation = group.Sum(s => s.Obligation);
-                    var paid = group.Sum(s => s.Paid) + rs.Where(r => r.ResolutionType == "credit-consumption").Sum(r => r.Amount);
+                    // Cancelled obligations do not erase real payments. At project level
+                    // reallocations cancel out; refunds/retained credits release settlement,
+                    // and credit applications settle targets without another cash payment.
+                    var paid = group.Where(s => s.SourceType != "contractor-payment").Sum(s => s.Paid)
+                        + payments.Where(p => p.ProjectId == key.ProjectId && p.Currency == key.Currency).Sum(p => p.Amount)
+                        - rs.Where(r => r.ResolutionType is "refund" or "credit").Sum(r => r.Amount)
+                        + rs.Where(r => r.ResolutionType == "credit-consumption").Sum(r => r.Amount);
                     result.Add(new(party.Id, party.Name, key.ProjectId, projects[key.ProjectId], key.Currency, obligation, paid,
                         Math.Max(0, obligation - paid), rs.Where(r => r.ResolutionType == "credit").Sum(r => r.RemainingAmount), Math.Max(0, paid - obligation)));
                 }
@@ -96,16 +105,22 @@ public sealed class PartyAccountsController(EmgDbContext db, ISuppliersService s
             foreach (var party in parties)
             {
                 var obligations = (await suppliers.GetObligationsAsync(party.Id, actor, await db.HasGlobalProjectAccessAsync(actor, "suppliers.view", ct), ct)).Where(o => projects.ContainsKey(o.ProjectId)).ToArray();
+                // Invoice components already appear in obligations; never add their
+                // linked movement or invoice header a second time.
+                var site = await db.SiteMovements.AsNoTracking().Where(m => m.SupplierId == party.Id && scope.Contains(m.ProjectId) && m.MovementType != "وارد" &&
+                    (m.Status == "مرحّل" || m.Status == "معتمد") && !db.SupplierInvoices.Any(i => i.SiteMovementId == m.Id))
+                    .Select(m => new { m.ProjectId, m.Currency, m.TotalAmount }).ToListAsync(ct);
                 var payments = await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == party.Id && p.ProjectId != null && scope.Contains(p.ProjectId.Value) && (p.Status == "مرحّل" || p.Status == "معتمد")).ToListAsync(ct);
                 var history = await db.HistoricalWorkLines.AsNoTracking().Where(h => h.SupplierId == party.Id && scope.Contains(h.Batch.ProjectId) && h.OperationalId == null).Select(h => new { ProjectId = h.Batch.ProjectId, h.Currency, h.Amount }).ToListAsync(ct);
                 var settlements = await db.HistoricalSettlements.AsNoTracking().Where(h => h.SupplierId == party.Id && scope.Contains(h.Batch.ProjectId)).Select(h => new { ProjectId = h.Batch.ProjectId, h.Currency, h.Amount }).ToListAsync(ct);
-                var keys = obligations.Select(o => (o.ProjectId, o.Currency)).Concat(history.Select(h => (h.ProjectId, h.Currency)))
+                var keys = obligations.Select(o => (o.ProjectId, o.Currency)).Concat(site.Select(m => (m.ProjectId, m.Currency))).Concat(history.Select(h => (h.ProjectId, h.Currency)))
                     .Concat(settlements.Select(h => (h.ProjectId, h.Currency))).Concat(payments.Select(p => (p.ProjectId!.Value, "EGP")))
                     .Concat(resolutions.Where(r => r.PartyId == party.Id).Select(r => (r.ProjectId, r.Currency))).Distinct();
                 foreach (var key in keys)
                 {
                     var rs = resolutions.Where(r => r.PartyId == party.Id && r.ProjectId == key.Item1 && r.Currency == key.Item2).ToArray();
-                    var obligation = obligations.Where(o => o.ProjectId == key.Item1 && o.Currency == key.Item2).Sum(o => o.TotalAmount) + history.Where(h => h.ProjectId == key.Item1 && h.Currency == key.Item2).Sum(h => h.Amount);
+                    var obligation = obligations.Where(o => o.ProjectId == key.Item1 && o.Currency == key.Item2).Sum(o => o.TotalAmount) + history.Where(h => h.ProjectId == key.Item1 && h.Currency == key.Item2).Sum(h => h.Amount)
+                        + site.Where(m => m.ProjectId == key.Item1 && m.Currency == key.Item2).Sum(m => m.TotalAmount);
                     var paid = payments.Where(p => p.ProjectId == key.Item1 && key.Item2 == "EGP").Sum(p => p.Amount) + settlements.Where(h => h.ProjectId == key.Item1 && h.Currency == key.Item2).Sum(h => h.Amount)
                         - rs.Where(r => r.ResolutionType is "refund" or "credit").Sum(r => r.Amount) + rs.Where(r => r.ResolutionType == "credit-consumption").Sum(r => r.Amount);
                     result.Add(new(party.Id, party.Name, key.Item1, projects[key.Item1], key.Item2, obligation, paid, Math.Max(0, obligation - paid),

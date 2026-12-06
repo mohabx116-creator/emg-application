@@ -33,6 +33,13 @@ def contractor_balance(contractor_id, project):
 
 def assert_account(project, expected, label):
     actual = account(project); assert actual == tuple(map(Decimal, expected)), f"{label}: {actual} != {expected}"; print(label, actual)
+    if os.environ.get("EMG_PARTY_ACCOUNT_ACCEPTANCE") == "true":
+        summary = call(f"/contractors/{contractor}/account?projectId={project}")["summary"][0]
+        liability = {"contractor initial":60000,"statement deduction":40000,"actual work corrected":40000,"contractor cancelled":0,"contractor credit applied":5000}[label]
+        assert summary["outstandingLiability"] == liability, (label, summary)
+        assert summary["availableCredit"] == (25000 if label == "contractor cancelled" else 0), (label, summary)
+        assert summary["obligations"] == expected[0] - (20000 if label == "statement deduction" else 0), (label, summary)
+        print("contractor account reconciliation", label, summary)
 
 session.open(api + "/account/csrf", timeout=30).close()
 email = os.environ["Security__BootstrapAdmin__Email"]
@@ -74,6 +81,10 @@ contract2 = call(f"/contractors/{contractor}/contracts", "POST", {"projectId": p
 item2 = call(f"/contractors/contracts/{contract2}/items", "POST", {"description": "QA replacement", "unit": "m", "approvedQuantity": 1, "unitRate": 30000})["id"]
 work2 = call("/site-movements", "POST", {"projectId": project, "contractorId": contractor, "currency": "EGP", "movementType": "مصروفات", "description": "QA replacement", "expenseCategory": "تشغيل", "unit": "m", "quantity": 1, "unitPrice": 30000, "isPaid": False})["id"]
 statement2 = call("/contractors/statements", "POST", {"projectId": project, "contractorId": contractor, "contractId": contract2, "periodFrom": "2026-12-01", "periodTo": "2026-12-31", "currency": "EGP", "lines": [{"contractItemId": item2, "sourceEntityType": "site-movement", "sourceEntityId": work2, "quantity": 1, "unitRate": 30000, "sourceReference": f"C-W2-{suffix}"}]})
+if os.environ.get("EMG_PARTY_ACCOUNT_ACCEPTANCE") == "true":
+    simultaneous = call(f"/contractors/{contractor}/account?projectId={project}")["summary"][0]
+    assert (simultaneous["outstandingLiability"], simultaneous["availableCredit"]) == (30000,25000), simultaneous
+    print("contractor simultaneous liability/credit", 30000, 25000)
 call(f"/transactions/resolutions/{credit_id}/consume", "POST", {"amount": 25000, "reason": "apply contractor credit", "targetEntityType": "contractor-statement", "targetEntityId": statement2["id"]})
 assert_account(project, (30000, 200000, 175000), "contractor credit applied")
 assert contractor_balance(contractor, project) == Decimal("5000")

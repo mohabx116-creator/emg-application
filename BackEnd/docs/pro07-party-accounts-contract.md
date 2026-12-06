@@ -1,4 +1,78 @@
-# PRO-07.1 implementation checkpoint — not an accepted API contract
+# PRO-07.1-B — Account API contract and acceptance
+
+## Current acceptance — 2026-12-07
+
+This section supersedes the earlier implementation checkpoints below. Slice B implements only Levels 1 and 2. No migrations, frontend changes, production access, Level 3 or new XLSX implementation.
+
+### Routes and DTOs
+
+- GET `/api/suppliers/accounts` and `/api/contractors/accounts`: `PartyAccountPage`.
+- GET `/api/suppliers/{id}/account` and `/api/contractors/{id}/account`: `PartyProjectPage`.
+- Existing `/api/suppliers` and `/api/contractors` remain array responses, unchanged.
+
+Query: `search?: string`, `projectId?: int`, `currency?: string`, `page=1`, `pageSize=25` (1–100), `sort=name|id`, `direction=asc|desc`. Invalid page/sort inputs return 400. Currency is trimmed/uppercased; unmatched currencies return empty results, never conversion or currency aggregation.
+
+`PartyAccountPage`: items, page, pageSize, totalItems, summary.
+`PartyAccountRow`: partyId, name, authorizedProjectCount, balances, accountStatus (`outstanding`, `credit`, `settled`).
+`PartyProjectPage`: partyId, name, items, page, pageSize, totalItems, summary.
+`PartyProjectRow`: projectId, name, balances.
+`PartyCurrencySummary`: currency, obligations, effectivePaid, outstandingLiability, availableCredit, owedToCompany, owedByCompany (decimal monetary values).
+
+Level 1 search matches party or project names; Level 2 search matches project names. Search, project and currency filters affect the entire matching summary; pagination affects items only. Counts are matching parties or distinct projects, respectively. ID breaks sorting ties. An invisible direct party returns 404; an authorized party with no matching filtered projects returns empty items/summary. Authentication and existing `suppliers.view` are mandatory; canonical effective project scope filters financial results and metadata. Normal 401/403 responses apply.
+
+### Financial semantics and Arabic labels
+
+`obligations` — إجمالي المستحق: current party obligations, including contractor deductions; deductions do not reduce recognized source works.
+`effectivePaid` — إجمالي المدفوع: effective settlement, including consumed credit and excluding refunds/retained credit. It is NOT actual cash expenditure.
+`outstandingLiability` — الرصيد المتبقي and `owedByCompany` — علينا: nonnegative liability within each project/currency, summed without cross-project offsets.
+`owedToCompany` — لينا: positive effective-settlement surplus over obligations; not proof of a refundable cash entitlement.
+`availableCredit` — الرصيد الدائن المتاح: remaining canonical credit, separate from receivables and liabilities.
+
+Invoice component obligations are counted once; headers/generated movements are not added again. Non-invoice supplier site work is included. Contractor contract-only associations remain visible. Actual payments survive obligation cancellation; refunds and retained credits release settlement, and consumed credits settle the target without creating cash. Same-project reallocation has no consolidated cash effect. Payment endpoints and business rules are unchanged.
+
+### Sanitized HTTP example
+
+Actual four-project supplier fixture, identity/name sanitized and items abbreviated:
+
+```json
+{"partyId":1,"name":"QA Supplier","items":[{"projectId":1,"name":"Project A","balances":[{"currency":"EGP","obligations":30000,"effectivePaid":10000,"outstandingLiability":20000,"availableCredit":0,"owedToCompany":0,"owedByCompany":20000}]}],"page":1,"pageSize":1,"totalItems":4,"summary":[{"currency":"EGP","obligations":100000,"effectivePaid":45000,"outstandingLiability":55000,"availableCredit":0,"owedToCompany":0,"owedByCompany":55000}]}
+```
+
+### Executed evidence
+
+Real Release API with cookie authentication, password rotation and CSRF against disposable PostgreSQL 16.16 (`emg_pro071b_qa`, port 55479; API 5149). No production data/configuration was copied.
+
+| Fixture | Expected | Actual |
+|---|---|---|
+| Supplier/contractor oracle independently | obligations 100000 / paid 45000 / liability 55000 | Exact match |
+| 100 projects for each party | 100 unique sorted rows across six pages, stable summary | PASS |
+| Search/project filter | One matching project and scoped totals | PASS |
+| Engineer assigned to A | 30000 obligations, hidden project empty, hidden party 404, hidden search count 0 | PASS for both |
+| Contractor USD source work | USD 700; EGP 100000 unchanged | Exact match |
+| Historical EGP for each party | 1000 / 300 / 700 | Exact match |
+| Historical USD for each party | 200 / 50 / 150 | Exact match; currency filters isolated |
+| Invoice components 400 + 600 | 1000, without header/movement duplication | 1000 |
+| Supplier/contractor initial lifecycle | 100000 / 40000 / 60000 | Exact match |
+| Contractor deduction 20000 | obligation 80000, liability 40000; works remain 100000 | Exact match, cash unchanged |
+| Source correction | obligation 80000, liability 40000 | Exact match |
+| Refund 15000 + credit 25000 cancellation | obligation 0, cash 175000, liability 0, credit 25000 | Exact match for both |
+| New obligation before credit application | liability 30000 AND credit 25000 | Separate values, exact match |
+| Credit consumed | obligation 30000, effective paid 25000, liability 5000, credit 0 | Exact match; cash unchanged |
+| Existing list contracts | JSON arrays | PASS |
+
+Executed `party_accounts.py`, `party_accounts_history.py`, plus existing `supplier_lifecycle.py` and `contractor_lifecycle.py` with `EMG_PARTY_ACCOUNT_ACCEPTANCE=true`. Existing assertions were preserved, including supplier concurrent cancellation/consumption and its existing export check (not a claim of new exact-cell XLSX acceptance).
+
+Release regression filter: PartyAccountProjectionTests, PartyVisibilityTests, SupplierInvoiceTests, CanonicalRoleScopeTests, FinancialResolutionTests, ProjectAccountingLifecycleTests, AdvanceAllocationIntegrityTests, AdvanceAllocationTargetsTests and CustodyTransferTests: **43 passed, 0 failed, 0 skipped**. Includes PRO-03 receipt/optional reference checks and PRO-04 financial regressions. Release build passed with four existing warnings. This is focused regression evidence, not an assertion that every repository test/CI workflow was rerun.
+
+### Reproduction, frontend handoff and limits
+
+Run the Release API on a disposable migrated database with synthetic bootstrap. `party_accounts.py` requires `EMG_PARTY_API_URL` and `EMG_PARTY_QA_PASSWORD`; password rotation appends `R1!`, so subsequent scripts require the current password. Historical preparation requires `psycopg[binary]==3.2.10`, `EMG_PARTY_QA_DSN`, and asserts the exact local QA database/port before inserting synthetic fixtures. Its assertions use authenticated HTTP. Other financial fixture mutations use existing APIs.
+
+Antigravity: Level 1 table; Level 2 summary plus paginated project table. No project tabs/chips or payment actions in either overview. Use server summaries, not page totals. Current positions only: dates, Level 3 and new exports are deferred. Complete original workbook corpus remains unavailable; no broken `#REF!` formulas or full historical-parity claim.
+
+100-project tests establish functional scalability, not production latency. Current readers materialize scoped positions and perform per-party queries; profile larger populations before optimizing. Supplier operational payments remain EGP under the existing contract; historical currencies remain separate. Future payment controls must revalidate current capacity and existing action permissions through existing mutation APIs.
+
+## Earlier checkpoints (historical; superseded above)
 
 ## Slice B execution checkpoint
 
