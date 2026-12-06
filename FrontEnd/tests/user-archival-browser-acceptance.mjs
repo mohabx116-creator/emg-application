@@ -57,7 +57,8 @@ try {
           await page.goto(url, { waitUntil: 'domcontentloaded' });
           return;
         } catch (error) {
-          if (!String(error).includes('ERR_ABORTED') || attempt === 2) throw error;
+          const retryableNavigation = String(error).includes('ERR_ABORTED') || String(error).includes('interrupted by another navigation');
+          if (!retryableNavigation || attempt === 2) throw error;
           await delay(250);
         }
       }
