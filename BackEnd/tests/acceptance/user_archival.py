@@ -44,6 +44,9 @@ def login(email, password, expected=200, session=http, cookie_jar=jar):
     session.open(API + "/account/csrf", timeout=30).close()
     call("/account/login", "POST", {"email": email, "password": password}, expected, session, cookie_jar)
 
+def db_value(sql):
+    return subprocess.run(["psql", PG, "-Atqc", sql], check=True, capture_output=True, text=True).stdout.strip()
+
 login(ADMIN_EMAIL, ADMIN_PASSWORD)
 rotated_admin_password = ADMIN_PASSWORD + "R1!"
 call("/account/change-password", "POST", {"currentPassword": ADMIN_PASSWORD, "newPassword": rotated_admin_password})
@@ -73,6 +76,12 @@ users = call("/users")
 assert any(item["id"] == target_id for item in users), "new user missing from active management"
 call(f"/users/{target_id}/reset-password", "POST", {"password": target_password})
 
+# Reset-password revokes the old session. Re-authenticate and prove that this
+# is a valid session immediately before archival, so the post-delete 401 is
+# evidence of archival revocation rather than the earlier password reset.
+login(target_email, target_password, session=target_session, cookie_jar=target_jar)
+call("/account/me", session=target_session, cookie_jar=target_jar)
+
 # An ordinary user cannot delete another account.
 ordinary = create("ordinary")
 ordinary_password = "PRO04B-ordinary-2026!Aa"
@@ -89,6 +98,7 @@ call(f"/users/{admin['id']}", "DELETE", {"reason": "self deletion test", "confir
 call(f"/users/{target_id}", "DELETE", {"reason": "PRO-04B archival acceptance", "confirm": True})
 assert not any(item["id"] == target_id for item in call("/users")), "archived user leaked into active management"
 call("/account/me", expected=401, session=target_session, cookie_jar=target_jar)
+login(target_email, target_password, expected=401, session=target_session, cookie_jar=target_jar)
 
 # Archived IDs cannot be reactivated or reset through ordinary account APIs.
 call(f"/users/{target_id}/reset-password", "POST", {"password": "NeverUsed-2026!Aa"}, 404)
@@ -107,8 +117,42 @@ assert replacement["id"] != target_id and replacement["isActive"] is True
 # Verify persistence without exposing password hashes or account secrets.
 sql = ('SELECT "IsDeleted"::int || \'/\' || (("PasswordHash" IS NULL) OR "PasswordHash" = \'\')::int || \'/\' || "UserName" '
        f'FROM users WHERE "Id" = {int(target_id)}')
-row = subprocess.run(["psql", PG, "-Atqc", sql], check=True, capture_output=True, text=True).stdout.strip()
+row = db_value(sql)
 assert row.startswith("1/1/"), f"database archival state or credential removal was not persisted: {row!r}"
 
+# Open custody must block archival; after a real reverse-direction transfer,
+# the settled historical engineer can be archived without changing records.
+custody_project = call("/projects", "POST", {"name": "PRO-04B custody deletion", "code": f"PRO04B-CUST-{run}", "officeSharePercentage": 0})
+custody_project_id = custody_project["id"]
+engineer = create("custody-engineer", "engineer")
+engineer_id = engineer["id"]
+call(f"/users/{engineer_id}/projects/{custody_project_id}", "POST", {})
+call(f"/users/{engineer_id}/projects/{custody_project_id}/custodian", "PUT", True)
+call("/advances", "POST", {"projectId": custody_project_id, "amount": 100000, "currency": "EGP", "receivingCustody": "office", "reference": f"PRO04B-CUST-R-{run}"})
+movement = call("/site-movements", "POST", {"projectId": custody_project_id, "amount": 1000, "currency": "EGP", "movementType": "مصروفات", "description": "Historical work preservation", "expenseCategory": "تشغيل", "reference": f"PRO04B-WORK-{run}", "isPaid": False})
+transfer_path = f"/projects/{custody_project_id}/custody/transfers"
+call(transfer_path, "POST", {"fromCustodianId": None, "toCustodianId": engineer_id, "amount": 20000, "currency": "EGP", "transferDate": "2026-12-06", "reference": f"PRO04B-CUST-T-{run}", "shortfallEvidence": None})
+account = call(f"/final-accounts/projects/{custody_project_id}")
+cash = account["confirmedCashMovements"][0]
+assert cash["confirmedOfficePosition"] == 80000
+assert cash["engineerCustodyPositions"][str(engineer_id)] == 20000
+counts_before = db_value(f'''SELECT (SELECT count(*) FROM "SiteMovements" WHERE "ProjectId" = {custody_project_id}) || '/' || (SELECT count(*) FROM "CustodyTransfers" WHERE "ProjectId" = {custody_project_id})''')
+call(f"/users/{engineer_id}", "DELETE", {"reason": "open custody must block", "confirm": True}, 409)
+assert any(item["id"] == engineer_id and item["isActive"] for item in call("/users")), "open-custody rejection changed active management"
+call(transfer_path, "POST", {"fromCustodianId": engineer_id, "toCustodianId": None, "amount": 20000, "currency": "EGP", "transferDate": "2026-12-06", "reference": f"PRO04B-CUST-RETURN-{run}", "shortfallEvidence": None})
+account = call(f"/final-accounts/projects/{custody_project_id}")
+cash = account["confirmedCashMovements"][0]
+assert cash["confirmedOfficePosition"] == 100000
+assert cash["engineerCustodyPositions"].get(str(engineer_id), 0) == 0
+call(f"/users/{engineer_id}", "DELETE", {"reason": "settled historical custody", "confirm": True})
+counts_after = db_value(f'''SELECT (SELECT count(*) FROM "SiteMovements" WHERE "ProjectId" = {custody_project_id}) || '/' || (SELECT count(*) FROM "CustodyTransfers" WHERE "ProjectId" = {custody_project_id})''')
+assert counts_after == counts_before, f"historical work or transfer records changed: {counts_before} -> {counts_after}"
+assert db_value(f'''SELECT count(*) FROM "UserProjectAssignments" WHERE "UserId" = {engineer_id} AND "ProjectId" = {custody_project_id}''') == "1", "historical assignment identity was deleted"
+
+# Database evidence: all sessions are revoked and reset tokens are absent after
+# archival; no credential or active identity remains for the target account.
+session_state = db_value(f'''SELECT (SELECT count(*) FROM "AuthSessions" WHERE "UserId" = {target_id} AND "RevokedAtUtc" IS NULL) || '/' || (SELECT count(*) FROM "PasswordResetTokens" WHERE "UserId" = {target_id})''')
+assert session_state == "0/0", f"archival security artifacts remain active: {session_state}"
+
 print("PRO-04B authenticated PostgreSQL API acceptance: PASS")
-print("PASS active deletion, non-admin denial, self-delete denial, session/login invalidation, reactivation denial, identifier reuse and DB persistence")
+print("PASS active deletion, open/settled custody, historical preservation, session/login invalidation, reactivation denial, identifier reuse and DB persistence")

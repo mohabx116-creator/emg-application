@@ -102,6 +102,38 @@ try {
     await deletion.getByRole('button', { name: 'حذف الحساب', exact: true }).click();
     assert.equal((await deletionResponse).status(), 200);
     await page.getByText(displayName, { exact: true }).waitFor({ state: 'detached', timeout: 15000 });
+    if (viewport.width === 1440) {
+      const openCustody = await page.evaluate(async () => {
+        const csrf = () => decodeURIComponent(document.cookie.split('; ').find(item => item.startsWith('emg_csrf='))?.split('=').slice(1).join('=') ?? '');
+        const request = async (path, method = 'GET', body) => {
+          const response = await fetch(path, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf() }, body: body === undefined ? undefined : JSON.stringify(body) });
+          if (!response.ok) throw new Error(`${method} ${path} failed: ${response.status}`);
+          return response.status === 204 ? null : response.json();
+        };
+        const project = await request('/api/projects', 'POST', { name: 'PRO-04B browser custody', code: `PRO04B-BROWSER-${Date.now()}`, officeSharePercentage: 0 });
+        const engineer = await request('/api/users', 'POST', { userName: `pro04b_open_${Date.now()}`, email: `pro04b_open_${Date.now()}@example.test`, displayName: 'PRO-04B browser open custody', password: 'PRO04B-Open-2026!Aa', role: 'engineer' });
+        await request(`/api/users/${engineer.id}/projects/${project.id}`, 'POST');
+        await request(`/api/users/${engineer.id}/projects/${project.id}/custodian`, 'PUT', true);
+        await request('/api/advances', 'POST', { projectId: project.id, amount: 100000, currency: 'EGP', receivingCustody: 'office', reference: `PRO04B-BROWSER-RECEIPT-${Date.now()}` });
+        await request(`/api/projects/${project.id}/custody/transfers`, 'POST', { fromCustodianId: null, toCustodianId: engineer.id, amount: 20000, currency: 'EGP', transferDate: '2026-12-06', reference: `PRO04B-BROWSER-TRANSFER-${Date.now()}`, shortfallEvidence: null });
+        return { id: engineer.id, name: engineer.displayName };
+      });
+      await page.reload({ waitUntil: 'networkidle' });
+      const openUser = page.getByText(openCustody.name, { exact: true });
+      const openRow = viewport.width <= 500 ? openUser.locator('..').locator('..').locator('..') : page.getByRole('row').filter({ hasText: openCustody.name });
+      await openRow.getByRole('button', { name: viewport.width <= 500 ? 'حذف' : 'أرشفة وحذف الحساب', exact: viewport.width <= 500 }).click();
+      const blocked = page.getByRole('dialog');
+      const blockedDelete = blocked.getByRole('button', { name: 'حذف الحساب', exact: true });
+      assert.equal(await blockedDelete.isDisabled(), true, 'deletion confirmation must require a reason');
+      await blocked.getByLabel('سبب الأرشفة والإيقاف').fill('PRO-04B open custody rejection');
+      const blockedResponse = page.waitForResponse(response => response.url().includes(`/api/users/${openCustody.id}`) && response.request().method() === 'DELETE');
+      await blockedDelete.click();
+      assert.equal((await blockedResponse).status(), 409, 'open custody deletion must return HTTP 409');
+      await blocked.getByText(/عهدة|custody/i).waitFor({ state: 'visible', timeout: 10000 });
+      await openUser.waitFor({ state: 'visible', timeout: 10000 });
+      await page.screenshot({ path: path.join(artifact, 'users-open-custody-rejected-1440.png'), fullPage: true });
+      await blocked.getByRole('button', { name: /إغلاق|Close|إلغاء|Cancel/i }).first().click().catch(() => {});
+    }
     await page.screenshot({ path: path.join(artifact, `users-${viewport.width}.png`), fullPage: true });
     await context.close();
   }
