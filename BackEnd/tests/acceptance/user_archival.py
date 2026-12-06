@@ -157,7 +157,7 @@ account = call(f"/final-accounts/projects/{custody_project_id}")
 cash = account["confirmedCashMovements"][0]
 assert cash["confirmedOfficePosition"] == 80000
 assert cash["engineerCustodyPositions"][str(engineer_id)] == 20000
-counts_before = db_value(f'''SELECT (SELECT count(*) FROM "SiteMovements" WHERE "ProjectId" = {custody_project_id}) || '/' || (SELECT count(*) FROM "CustodyTransfers" WHERE "ProjectId" = {custody_project_id})''')
+counts_before = db_value(f'''SELECT (SELECT count(*) FROM site_movements WHERE "ProjectId" = {custody_project_id}) || '/' || (SELECT count(*) FROM custody_transfers WHERE "ProjectId" = {custody_project_id})''')
 call(f"/users/{engineer_id}", "DELETE", {"reason": "open custody must block", "confirm": True}, 409)
 assert any(item["id"] == engineer_id and item["isActive"] for item in call("/users")), "open-custody rejection changed active management"
 call(transfer_path, "POST", {"fromCustodianId": engineer_id, "toCustodianId": None, "amount": 20000, "currency": "EGP", "transferDate": "2026-12-06", "reference": f"PRO04B-CUST-RETURN-{run}", "shortfallEvidence": None})
@@ -166,9 +166,9 @@ cash = account["confirmedCashMovements"][0]
 assert cash["confirmedOfficePosition"] == 100000
 assert cash["engineerCustodyPositions"].get(str(engineer_id), 0) == 0
 call(f"/users/{engineer_id}", "DELETE", {"reason": "settled historical custody", "confirm": True})
-counts_after = db_value(f'''SELECT (SELECT count(*) FROM "SiteMovements" WHERE "ProjectId" = {custody_project_id}) || '/' || (SELECT count(*) FROM "CustodyTransfers" WHERE "ProjectId" = {custody_project_id})''')
+counts_after = db_value(f'''SELECT (SELECT count(*) FROM site_movements WHERE "ProjectId" = {custody_project_id}) || '/' || (SELECT count(*) FROM custody_transfers WHERE "ProjectId" = {custody_project_id})''')
 assert counts_after == counts_before, f"historical work or transfer records changed: {counts_before} -> {counts_after}"
-assert db_value(f'''SELECT count(*) FROM "UserProjectAssignments" WHERE "UserId" = {engineer_id} AND "ProjectId" = {custody_project_id}''') == "1", "historical assignment identity was deleted"
+assert db_value(f'''SELECT count(*) FROM user_project_assignments WHERE "UserId" = {engineer_id} AND "ProjectId" = {custody_project_id}''') == "1", "historical assignment identity was deleted"
 
 # Concurrent custody operations must either complete before archival or return
 # controlled conflicts; an archived account may not retain custody or active
@@ -204,7 +204,7 @@ if engineer_position:
     call(f"/projects/{concurrent_project_id}/custody/transfers", "POST", {"fromCustodianId": concurrent_engineer_id, "toCustodianId": None, "amount": engineer_position, "currency": "EGP", "transferDate": "2026-12-06", "reference": f"PRO04B-CON-SETTLE-{run}", "shortfallEvidence": None})
 if concurrent_statuses[-1] != 200:
     call(f"/users/{concurrent_engineer_id}", "DELETE", {"reason": "تسوية تعارض العهدة", "confirm": True})
-assert db_value(f'''SELECT count(*) FROM "UserProjectAssignments" WHERE "UserId" = {concurrent_engineer_id} AND "IsActive" = true''') == "0", "archived concurrent engineer retained active project access"
+assert db_value(f'''SELECT count(*) FROM user_project_assignments WHERE "UserId" = {concurrent_engineer_id} AND "IsActive" = true''') == "0", "archived concurrent engineer retained active project access"
 
 # Administrator protection: a non-admin cannot archive an administrator, and
 # two administrators racing to archive each other cannot remove the last one.
@@ -232,7 +232,7 @@ assert int(db_value('SELECT count(*) FROM users WHERE "IsActive" = true AND "IsD
 
 # Database evidence: all sessions are revoked and reset tokens are absent after
 # archival; no credential or active identity remains for the target account.
-session_state = db_value(f'''SELECT (SELECT count(*) FROM "AuthSessions" WHERE "UserId" = {target_id} AND "RevokedAtUtc" IS NULL) || '/' || (SELECT count(*) FROM "PasswordResetTokens" WHERE "UserId" = {target_id})''')
+session_state = db_value(f'''SELECT (SELECT count(*) FROM auth_sessions WHERE "UserId" = {target_id} AND "RevokedAtUtc" IS NULL) || '/' || (SELECT count(*) FROM password_reset_tokens WHERE "UserId" = {target_id})''')
 assert session_state == "0/0", f"archival security artifacts remain active: {session_state}"
 
 print("PRO-04B authenticated PostgreSQL API acceptance: PASS")
