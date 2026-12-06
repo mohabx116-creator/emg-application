@@ -405,6 +405,8 @@ try {
   const refreshedContractorCard = page.locator('div').filter({ hasText: 'ZZZ PRO-04A UI contractor' }).filter({ has: page.getByRole('button', { name: 'فتح حساب المقاول', exact: true }) }).last();
   await refreshedContractorCard.getByRole('button', { name: 'فتح حساب المقاول', exact: true }).click();
   await page.getByText('ZZZ PRO-04A UI contractor', { exact: true }).last().waitFor({ state: 'visible', timeout: 10000 });
+  await page.getByRole('tab', { name: /الكشوف/ }).click();
+  await page.getByText(new RegExp(`كشف #${uiTarget.id}`)).waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('tab', { name: /نظرة عامة/ }).click();
   await page.getByRole('button', { name: 'تطبيق الائتمان', exact: true }).click();
   resolutionDialog = page.getByRole('dialog').last();
