@@ -162,7 +162,17 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
         if (projectId is not null) query = query.Where(item => item.ProjectId == projectId);
         if (!globalAccess) query = query.Where(item => userId.HasValue && db.UserProjectAssignments.Any(assignment => assignment.ProjectId == item.ProjectId && assignment.UserId == userId && assignment.IsActive));
         var statements = await query.OrderByDescending(item => item.Id).ToListAsync(cancellationToken);
-        return statements.Select(ToSummary).ToList();
+        var result = new List<ContractorStatementSummary>(statements.Count);
+        foreach (var statement in statements)
+        {
+            var paid = await ContractorSourcePayments.EffectiveAmountAsync(db, statement.Id, cancellationToken);
+            result.Add(ToSummary(statement) with
+            {
+                PreviousPaymentsAmount = paid,
+                NetAmount = decimal.Round(statement.GrossAmount - paid - statement.DeductionsAmount, 2, MidpointRounding.AwayFromZero)
+            });
+        }
+        return result;
     }
 
     public async Task<IReadOnlyList<ContractorPaymentSummary>> GetPaymentsAsync(int? projectId, int? contractorId, int? userId, bool globalAccess, CancellationToken cancellationToken)
@@ -290,7 +300,7 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
             throw new InvalidOperationException("مرجع دفعة المقاول مستخدم بالفعل داخل المشروع.");
         if (statement is not null)
         {
-            var paid = await ContractorSourcePayments.ForStatement(db, statement.Id).SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
+            var paid = await ContractorSourcePayments.EffectiveAmountAsync(db, statement.Id, cancellationToken);
             statement.PreviousPaymentsAmount = paid;
             statement.NetAmount = decimal.Round(statement.GrossAmount - statement.PreviousPaymentsAmount - statement.DeductionsAmount, 2);
         }
@@ -397,7 +407,17 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext('emg.contractor-statement'), {statementId})", cancellationToken);
     }
 
-    private async Task<ContractorStatementSummary?> LoadSummaryAsync(int id, CancellationToken cancellationToken) => (await db.ContractorStatements.AsNoTracking().Include(item => item.Project).Include(item => item.Contractor).Include(item => item.Contract).Include(item => item.Lines).ThenInclude(line => line.ContractItem).SingleOrDefaultAsync(item => item.Id == id, cancellationToken)) is { } statement ? ToSummary(statement) : null;
+    private async Task<ContractorStatementSummary?> LoadSummaryAsync(int id, CancellationToken cancellationToken)
+    {
+        var statement = await db.ContractorStatements.AsNoTracking().Include(item => item.Project).Include(item => item.Contractor).Include(item => item.Contract).Include(item => item.Lines).ThenInclude(line => line.ContractItem).SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (statement is null) return null;
+        var paid = await ContractorSourcePayments.EffectiveAmountAsync(db, statement.Id, cancellationToken);
+        return ToSummary(statement) with
+        {
+            PreviousPaymentsAmount = paid,
+            NetAmount = decimal.Round(statement.GrossAmount - paid - statement.DeductionsAmount, 2, MidpointRounding.AwayFromZero)
+        };
+    }
     private Task<bool> CanAccessProjectAsync(int projectId, int? userId, bool globalAccess, CancellationToken cancellationToken) => Task.FromResult(globalAccess || userId is not null && HasProjectAccess(projectId, userId));
     private bool HasProjectAccess(int projectId, int? userId) => userId is not null && db.UserProjectAssignments.Any(item => item.ProjectId == projectId && item.UserId == userId && item.IsActive);
     private static DateTime? DateOnly(DateTime? value) => value is null ? null : DateTime.SpecifyKind(value.Value.Date, DateTimeKind.Utc);

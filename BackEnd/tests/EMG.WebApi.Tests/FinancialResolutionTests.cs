@@ -160,6 +160,38 @@ public sealed class FinancialResolutionTests
     }
 
     [Fact]
+    public async Task PartialContractorReallocationUpdatesBothStatementBalancesWithoutNewCash()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Contractor reallocation QA", Code = "PRO04-CREALLOC" };
+        var contractor = new Contractor { Name = "Contractor reallocation" };
+        db.AddRange(project, contractor);
+        await db.SaveChangesAsync();
+        var contract = new ContractorContract { ProjectId = project.Id, ContractorId = contractor.Id, ContractNumber = "CR-1", Currency = "EGP", Status = "معتمد" };
+        db.ContractorContracts.Add(contract);
+        await db.SaveChangesAsync();
+        var first = new ContractorStatement { ProjectId = project.Id, ContractorId = contractor.Id, ContractId = contract.Id, PeriodFrom = DateTime.UtcNow.Date, PeriodTo = DateTime.UtcNow.Date, Currency = "EGP", Status = "مرحّل", GrossAmount = 70000m, NetAmount = 70000m };
+        var target = new ContractorStatement { ProjectId = project.Id, ContractorId = contractor.Id, ContractId = contract.Id, PeriodFrom = DateTime.UtcNow.Date, PeriodTo = DateTime.UtcNow.Date, Currency = "EGP", Status = "مرحّل", GrossAmount = 30000m, NetAmount = 30000m };
+        db.AddRange(first, target);
+        await db.SaveChangesAsync();
+        var payment = new ContractorPayment { ProjectId = project.Id, ContractorId = contractor.Id, ContractorStatementId = first.Id, Amount = 100000m, Currency = "EGP", PaymentSource = "مكتب", Status = "مرحّل" };
+        db.ContractorPayments.Add(payment);
+        await db.SaveChangesAsync();
+
+        await new FinancialResolutionService(db).CreateAsync("contractor-payment", payment.Id,
+            new FinancialResolutionRequest("reallocation", 30000m, "EGP", "نقل جزء من الدفعة", TargetEntityType: "contractor-statement", TargetEntityId: target.Id), 7, true, true, default);
+
+        var statements = await new EMG.Api.Modules.Contractors.Services.ContractorStatementService(db).GetStatementsAsync(null, null, true, default);
+        Assert.Equal(70000m, statements.Single(item => item.Id == first.Id).PreviousPaymentsAmount);
+        Assert.Equal(0m, statements.Single(item => item.Id == first.Id).NetAmount);
+        Assert.Equal(30000m, statements.Single(item => item.Id == target.Id).PreviousPaymentsAmount);
+        Assert.Equal(0m, statements.Single(item => item.Id == target.Id).NetAmount);
+        Assert.Equal(100000m, await db.ContractorPayments.SumAsync(item => item.Amount));
+    }
+
+    [Fact]
     public async Task ErroneousReversalCancelsRecognitionWithoutCreatingRefundCash()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

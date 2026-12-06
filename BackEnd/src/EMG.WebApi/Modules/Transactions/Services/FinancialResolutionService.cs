@@ -96,8 +96,9 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         {
             var target = await db.SupplierSupplies.SingleOrDefaultAsync(item => item.Id == request.TargetEntityId && item.ProjectId == source.ProjectId && item.SupplierId == source.PartyId && item.Status != "ملغى", ct);
             if (target is null) throw new TransactionValidationException(["الالتزام المستهدف لا يطابق المورد والمشروع."]);
-            var other = await db.SupplierPayments.Where(item => item.SupplyId == target.Id && item.Id != sourceId && item.Status != "ملغى").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
-            if (other + request.Amount > target.TotalAmount) throw new TransactionValidationException(["المبلغ يتجاوز المتبقي على الالتزام المستهدف."]);
+            var other = await EffectiveSupplierPaymentAsync(target.Id, sourceId, ct);
+            var creditApplied = await db.FinancialResolutions.Where(item => item.PartyType == "supplier" && item.ResolutionType == "credit-consumption" && item.TargetEntityType == "supplier-supply" && item.TargetEntityId == target.Id && item.Status == "فعّال").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
+            if (other + creditApplied + request.Amount > target.TotalAmount) throw new TransactionValidationException(["المبلغ يتجاوز المتبقي على الالتزام المستهدف."]);
             if (request.Amount == source.Amount)
             {
                 var payment = await db.SupplierPayments.SingleAsync(item => item.Id == sourceId, ct);
@@ -110,8 +111,10 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         {
             var target = await db.ContractorStatements.SingleOrDefaultAsync(item => item.Id == request.TargetEntityId && item.ProjectId == source.ProjectId && item.ContractorId == source.PartyId && item.Currency == source.Currency && item.Status != "ملغى", ct);
             if (target is null) throw new TransactionValidationException(["الكشف المستهدف لا يطابق المقاول والمشروع والعملة."]);
-            var other = await db.ContractorPayments.Where(item => item.ContractorStatementId == target.Id && item.Id != sourceId && item.Status != "ملغى").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
-            if (other + request.Amount > target.NetAmount) throw new TransactionValidationException(["المبلغ يتجاوز المتبقي على كشف المقاول."]);
+            var other = await EffectiveContractorPaymentAsync(target.Id, sourceId, ct);
+            var creditApplied = await db.FinancialResolutions.Where(item => item.PartyType == "contractor" && item.ResolutionType == "credit-consumption" && item.TargetEntityType == "contractor-statement" && item.TargetEntityId == target.Id && item.Status == "فعّال").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
+            var obligation = target.GrossAmount - target.DeductionsAmount;
+            if (other + creditApplied + request.Amount > obligation) throw new TransactionValidationException(["المبلغ يتجاوز المتبقي على كشف المقاول."]);
             if (request.Amount == source.Amount)
             {
                 var payment = await db.ContractorPayments.SingleAsync(item => item.Id == sourceId, ct);
@@ -141,15 +144,15 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
             var target = await db.SupplierSupplies.SingleOrDefaultAsync(item => item.Id == targetEntityId && item.SupplierId == credit.PartyId && item.ProjectId == credit.ProjectId && item.Status != "ملغى", ct);
             if (target is null) throw new TransactionValidationException(["التوريدة المستهدفة لا تطابق المورد والمشروع."]);
             targetAmount = target.TotalAmount;
-            paid = await db.SupplierPayments.Where(item => item.SupplyId == targetEntityId && item.Status != "ملغى").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
+            paid = await EffectiveSupplierPaymentAsync(targetEntityId, null, ct);
         }
         else if (targetType == "contractor-statement")
         {
             if (credit.PartyType != "contractor") throw new TransactionValidationException(["رصيد الطرف لا يطابق كشف المقاول المستهدف."]);
             var target = await db.ContractorStatements.SingleOrDefaultAsync(item => item.Id == targetEntityId && item.ContractorId == credit.PartyId && item.ProjectId == credit.ProjectId && item.Currency == credit.Currency && item.Status != "ملغى", ct);
             if (target is null) throw new TransactionValidationException(["كشف المقاول المستهدف لا يطابق المقاول والمشروع والعملة."]);
-            targetAmount = target.NetAmount;
-            paid = await db.ContractorPayments.Where(item => item.ContractorStatementId == targetEntityId && item.Status != "ملغى").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
+            targetAmount = target.GrossAmount - target.DeductionsAmount;
+            paid = await EffectiveContractorPaymentAsync(targetEntityId, null, ct);
         }
         else throw new TransactionValidationException(["نوع الالتزام المستهدف لا يدعم تطبيق هذا الرصيد."]);
         applied = await db.FinancialResolutions.Where(item => item.ResolutionType == "credit-consumption" && item.TargetEntityType == targetType && item.TargetEntityId == targetEntityId && item.Status == "فعّال").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
@@ -306,6 +309,28 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         "site-settlement" => await db.SiteMovementSettlements.Where(p => p.Id == id).Select(p => new ValueTuple<int?, decimal, string, string, int, string>((int?)p.ProjectId, p.Amount, p.Currency, "site", 0, p.Status)).SingleOrDefaultAsync(ct),
         _ => null
     };
+
+    private async Task<decimal> EffectiveSupplierPaymentAsync(int supplyId, int? excludedPaymentId, CancellationToken ct)
+    {
+        var payments = await db.SupplierPayments.AsNoTracking().Where(p => p.SupplyId == supplyId && p.Status != "ملغى" && (!excludedPaymentId.HasValue || p.Id != excludedPaymentId.Value)).Select(p => new { p.Id, p.Amount, p.SupplyId }).ToListAsync(ct);
+        var ids = payments.Select(p => p.Id).ToArray();
+        var reallocations = await db.FinancialResolutions.AsNoTracking().Where(r => r.ResolutionType == "reallocation" && r.Status == "فعّال" && r.PartyType == "supplier" &&
+            (r.TargetEntityType == "supplier-supply" && r.TargetEntityId == supplyId || r.OriginalPaymentEntityType == "supplier-payment" && ids.Contains(r.OriginalPaymentEntityId)))
+            .Select(r => new { r.Amount, r.TargetEntityId, r.OriginalPaymentEntityId }).ToListAsync(ct);
+        return payments.Sum(p => p.Amount) - reallocations.Where(r => ids.Contains(r.OriginalPaymentEntityId) && r.TargetEntityId != supplyId).Sum(r => r.Amount) +
+            reallocations.Where(r => r.TargetEntityId == supplyId && payments.All(p => p.Id != r.OriginalPaymentEntityId || p.SupplyId != supplyId)).Sum(r => r.Amount);
+    }
+
+    private async Task<decimal> EffectiveContractorPaymentAsync(int statementId, int? excludedPaymentId, CancellationToken ct)
+    {
+        var payments = await db.ContractorPayments.AsNoTracking().Where(p => p.ContractorStatementId == statementId && p.Status != "ملغى" && (!excludedPaymentId.HasValue || p.Id != excludedPaymentId.Value)).Select(p => new { p.Id, p.Amount, p.ContractorStatementId }).ToListAsync(ct);
+        var ids = payments.Select(p => p.Id).ToArray();
+        var reallocations = await db.FinancialResolutions.AsNoTracking().Where(r => r.ResolutionType == "reallocation" && r.Status == "فعّال" && r.PartyType == "contractor" &&
+            (r.TargetEntityType == "contractor-statement" && r.TargetEntityId == statementId || r.OriginalPaymentEntityType == "contractor-payment" && ids.Contains(r.OriginalPaymentEntityId)))
+            .Select(r => new { r.Amount, r.TargetEntityId, r.OriginalPaymentEntityId }).ToListAsync(ct);
+        return payments.Sum(p => p.Amount) - reallocations.Where(r => ids.Contains(r.OriginalPaymentEntityId) && r.TargetEntityId != statementId).Sum(r => r.Amount) +
+            reallocations.Where(r => r.TargetEntityId == statementId && payments.All(p => p.Id != r.OriginalPaymentEntityId || p.ContractorStatementId != statementId)).Sum(r => r.Amount);
+    }
 
     private static string Normalize(string type) => type.Trim().ToLowerInvariant() switch
     {

@@ -55,6 +55,7 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             .Select(g => new { Id = g.Key, Amount = g.Sum(w => w.Amount) }).ToDictionaryAsync(g => g.Id,g => g.Amount,cancellationToken);
         var creditApplied = await db.FinancialResolutions.AsNoTracking()
             .Where(item => item.ResolutionType == "credit-consumption" && item.Status == "فعّال" &&
+                item.PartyType == "supplier" &&
                 (globalAccess || projectIds.Contains(item.ProjectId)))
             .GroupBy(item => item.PartyId)
             .Select(group => new { SupplierId = group.Key, Amount = group.Sum(item => item.Amount) })
