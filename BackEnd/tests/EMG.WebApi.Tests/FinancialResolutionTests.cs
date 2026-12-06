@@ -192,6 +192,53 @@ public sealed class FinancialResolutionTests
     }
 
     [Fact]
+    public async Task SiteMovementLinkedContractorPaymentIsCountedOnceAndLimitsReallocationCapacity()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Site payment attribution QA", Code = "PRO04-SITEMOVE" };
+        var contractor = new Contractor { Name = "Site payment contractor" };
+        db.AddRange(project, contractor);
+        await db.SaveChangesAsync();
+        var contract = new ContractorContract { ProjectId = project.Id, ContractorId = contractor.Id, ContractNumber = "SM-1", Currency = "EGP", Status = "معتمد" };
+        db.ContractorContracts.Add(contract);
+        await db.SaveChangesAsync();
+        var item = new ContractorContractItem { ContractId = contract.Id, Description = "Site work", Unit = "وحدة", ApprovedQuantity = 1, UnitRate = 30000m };
+        db.ContractorContractItems.Add(item);
+        await db.SaveChangesAsync();
+        var source = new ContractorStatement { ProjectId = project.Id, ContractorId = contractor.Id, ContractId = contract.Id, PeriodFrom = DateTime.UtcNow.Date, PeriodTo = DateTime.UtcNow.Date, Currency = "EGP", Status = "مرحّل", GrossAmount = 15000m, NetAmount = 15000m };
+        var target = new ContractorStatement { ProjectId = project.Id, ContractorId = contractor.Id, ContractId = contract.Id, PeriodFrom = DateTime.UtcNow.Date, PeriodTo = DateTime.UtcNow.Date, Currency = "EGP", Status = "مرحّل", GrossAmount = 30000m, NetAmount = 30000m };
+        db.AddRange(source, target);
+        await db.SaveChangesAsync();
+        var movement = new SiteMovement { ProjectId = project.Id, ContractorId = contractor.Id, CounterpartyType = "مقاول", Description = "Linked site work", Currency = "EGP", Quantity = 1, UnitPrice = 20000m, TotalAmount = 20000m, Status = "مرحّل" };
+        db.SiteMovements.Add(movement);
+        await db.SaveChangesAsync();
+        db.ContractorStatementLines.Add(new ContractorStatementLine { StatementId = target.Id, ContractItemId = item.Id, SourceEntityType = "site-movement", SourceEntityId = movement.Id, Quantity = 1, UnitRate = 30000m, GrossAmount = 30000m, SourceReference = "site-movement" });
+        db.ContractorPayments.AddRange(
+            new ContractorPayment { ProjectId = project.Id, ContractorId = contractor.Id, SiteMovementId = movement.Id, Amount = 20000m, Currency = "EGP", PaymentSource = "مكتب", Status = "مرحّل" },
+            new ContractorPayment { ProjectId = project.Id, ContractorId = contractor.Id, ContractorStatementId = source.Id, Amount = 15000m, Currency = "EGP", PaymentSource = "مكتب", Status = "مرحّل" });
+        await db.SaveChangesAsync();
+
+        var statements = await new EMG.Api.Modules.Contractors.Services.ContractorStatementService(db).GetStatementsAsync(null, null, true, default);
+        Assert.Equal(20000m, statements.Single(item => item.Id == target.Id).PreviousPaymentsAmount);
+        Assert.Equal(10000m, statements.Single(item => item.Id == target.Id).NetAmount);
+
+        var sourcePayment = await db.ContractorPayments.SingleAsync(item => item.ContractorStatementId == source.Id);
+        var resolution = new FinancialResolutionService(db);
+        await Assert.ThrowsAsync<TransactionValidationException>(() => resolution.CreateAsync("contractor-payment", sourcePayment.Id,
+            new FinancialResolutionRequest("reallocation", 15000m, "EGP", "تجاوز قدرة الكشف", TargetEntityType: "contractor-statement", TargetEntityId: target.Id), 7, true, true, default));
+        Assert.Empty(await db.FinancialResolutions.ToListAsync());
+
+        await resolution.CreateAsync("contractor-payment", sourcePayment.Id,
+            new FinancialResolutionRequest("reallocation", 10000m, "EGP", "تخصيص صحيح", TargetEntityType: "contractor-statement", TargetEntityId: target.Id), 7, true, true, default);
+        statements = await new EMG.Api.Modules.Contractors.Services.ContractorStatementService(db).GetStatementsAsync(null, null, true, default);
+        Assert.Equal(30000m, statements.Single(item => item.Id == target.Id).PreviousPaymentsAmount);
+        Assert.Equal(5000m, statements.Single(item => item.Id == source.Id).PreviousPaymentsAmount);
+        Assert.Equal(35000m, await db.ContractorPayments.SumAsync(item => item.Amount));
+    }
+
+    [Fact]
     public async Task ErroneousReversalCancelsRecognitionWithoutCreatingRefundCash()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

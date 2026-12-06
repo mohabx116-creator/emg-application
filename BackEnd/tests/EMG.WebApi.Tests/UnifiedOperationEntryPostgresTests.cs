@@ -91,6 +91,46 @@ public sealed class UnifiedOperationEntryPostgresTests
     }
 
     [Fact]
+    public async Task PostgreSqlSiteMovementLinkedContractorPaymentIsNotDoubleCounted()
+    {
+        var connection = Environment.GetEnvironmentVariable("EMG_UNIFIED_OPERATION_PG_CONNECTION");
+        if (string.IsNullOrWhiteSpace(connection)) return;
+        await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseNpgsql(connection).Options);
+        var project = new Project { Name = "PG site attribution", Code = $"PG-SMATTR-{Guid.NewGuid():N}"[..24], ProjectType = ProjectTypeCatalog.Structural };
+        var contractor = new Contractor { Name = $"PG site contractor {Guid.NewGuid():N}"[..20], IsActive = true };
+        var actor = new EMG.Domain.Security.AppUser { UserName = $"pg-smattr-{Guid.NewGuid():N}", Email = $"pg-smattr-{Guid.NewGuid():N}@example.test", IsActive = true };
+        db.AddRange(project, contractor, actor);
+        await db.SaveChangesAsync();
+        var contract = new ContractorContract { ProjectId = project.Id, ContractorId = contractor.Id, ContractNumber = $"PG-SM-{project.Id}", Currency = "EGP", Status = "معتمد" };
+        db.ContractorContracts.Add(contract);
+        await db.SaveChangesAsync();
+        var item = new ContractorContractItem { ContractId = contract.Id, Description = "Site work", Unit = "وحدة", ApprovedQuantity = 1, UnitRate = 30000m };
+        db.ContractorContractItems.Add(item);
+        await db.SaveChangesAsync();
+        var source = new ContractorStatement { ProjectId = project.Id, ContractorId = contractor.Id, ContractId = contract.Id, PeriodFrom = DateTime.UtcNow.Date, PeriodTo = DateTime.UtcNow.Date, Currency = "EGP", Status = "مرحّل", GrossAmount = 15000m, NetAmount = 15000m };
+        var target = new ContractorStatement { ProjectId = project.Id, ContractorId = contractor.Id, ContractId = contract.Id, PeriodFrom = DateTime.UtcNow.Date, PeriodTo = DateTime.UtcNow.Date, Currency = "EGP", Status = "مرحّل", GrossAmount = 30000m, NetAmount = 30000m };
+        db.AddRange(source, target);
+        await db.SaveChangesAsync();
+        var movement = new SiteMovement { ProjectId = project.Id, ContractorId = contractor.Id, CounterpartyType = "مقاول", Description = "Linked PG site work", Currency = "EGP", Quantity = 1, UnitPrice = 20000m, TotalAmount = 20000m, Status = "مرحّل" };
+        db.SiteMovements.Add(movement);
+        await db.SaveChangesAsync();
+        db.ContractorStatementLines.Add(new ContractorStatementLine { StatementId = target.Id, ContractItemId = item.Id, SourceEntityType = "site-movement", SourceEntityId = movement.Id, Quantity = 1, UnitRate = 30000m, GrossAmount = 30000m, SourceReference = "pg-site-movement" });
+        var linkedPayment = new ContractorPayment { ProjectId = project.Id, ContractorId = contractor.Id, SiteMovementId = movement.Id, Amount = 20000m, Currency = "EGP", PaymentSource = "مكتب", Status = "مرحّل" };
+        var sourcePayment = new ContractorPayment { ProjectId = project.Id, ContractorId = contractor.Id, ContractorStatementId = source.Id, Amount = 15000m, Currency = "EGP", PaymentSource = "مكتب", Status = "مرحّل" };
+        db.ContractorPayments.AddRange(linkedPayment, sourcePayment);
+        await db.SaveChangesAsync();
+
+        var contractorService = new ContractorStatementService(db);
+        var statements = await contractorService.GetStatementsAsync(null, null, true, default);
+        Assert.Equal(20000m, statements.Single(item => item.Id == target.Id).PreviousPaymentsAmount);
+        Assert.Equal(10000m, statements.Single(item => item.Id == target.Id).NetAmount);
+        var resolutionService = new EMG.Api.Modules.Transactions.Services.FinancialResolutionService(db);
+        await Assert.ThrowsAsync<EMG.Api.Modules.Transactions.Services.TransactionValidationException>(() => resolutionService.CreateAsync("contractor-payment", sourcePayment.Id,
+            new EMG.Api.Modules.Transactions.Dtos.FinancialResolutionRequest("reallocation", 15000m, "EGP", "PG target over-allocation", TargetEntityType: "contractor-statement", TargetEntityId: target.Id), actor.Id, true, true, default));
+        Assert.Empty(await db.FinancialResolutions.Where(item => item.ResolutionType == "reallocation" && item.TargetEntityId == target.Id).ToListAsync());
+    }
+
+    [Fact]
     public async Task PostgreSqlAuthenticatedHttpSeparatesGlobalVisibilityFromCreateAuthorization()
     {
         var connection = Environment.GetEnvironmentVariable("EMG_UNIFIED_OPERATION_PG_CONNECTION");

@@ -11,9 +11,10 @@ internal static class ContractorSourcePayments
             p.SiteMovementId != null && db.ContractorStatementLines.Any(l => l.StatementId == id &&
                 l.SourceEntityType == "site-movement" && l.SourceEntityId == p.SiteMovementId)));
 
-    internal static async Task<decimal> EffectiveAmountAsync(EmgDbContext db, int statementId, CancellationToken ct)
+    internal static async Task<decimal> EffectiveAmountAsync(EmgDbContext db, int statementId, CancellationToken ct, int? excludedPaymentId = null)
     {
         var payments = await ForStatement(db, statementId)
+            .Where(p => !excludedPaymentId.HasValue || p.Id != excludedPaymentId.Value)
             .Select(p => new { p.Id, p.Amount, p.ContractorStatementId })
             .ToListAsync(ct);
         var paymentIds = payments.Select(p => p.Id).ToArray();
@@ -27,7 +28,7 @@ internal static class ContractorSourcePayments
         var direct = payments.Sum(p => p.Amount);
         var outgoing = resolutions.Where(r => paymentIds.Contains(r.OriginalPaymentEntityId) && r.TargetEntityId != statementId).Sum(r => r.Amount);
         var incoming = resolutions.Where(r => r.TargetEntityId == statementId &&
-            payments.All(p => p.Id != r.OriginalPaymentEntityId || p.ContractorStatementId != statementId))
+            payments.All(p => p.Id != r.OriginalPaymentEntityId))
             .Sum(r => r.Amount);
         return decimal.Round(direct - outgoing + incoming, 2, MidpointRounding.AwayFromZero);
     }
