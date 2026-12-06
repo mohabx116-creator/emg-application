@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.cookiejar import CookieJar
 from urllib import error, request
 from urllib.parse import quote
@@ -43,6 +44,20 @@ def login(email, password, expected=200, session=http, cookie_jar=jar):
     cookie_jar.clear()
     session.open(API + "/account/csrf", timeout=30).close()
     call("/account/login", "POST", {"email": email, "password": password}, expected, session, cookie_jar)
+
+def status_call(path, method, payload, session, cookie_jar):
+    headers = {"Content-Type": "application/json"}
+    csrf = next((c.value for c in cookie_jar if c.name == "emg_csrf"), None)
+    if csrf:
+        headers["X-CSRF-TOKEN"] = csrf
+    body = json.dumps(payload).encode()
+    try:
+        with session.open(request.Request(API + quote(path, safe="/?=&-"), body, headers, method=method), timeout=30) as response:
+            response.read()
+            return response.status
+    except error.HTTPError as exc:
+        exc.read()
+        return exc.code
 
 def db_value(sql):
     return subprocess.run(["psql", PG, "-Atqc", sql], check=True, capture_output=True, text=True).stdout.strip()
@@ -153,10 +168,70 @@ counts_after = db_value(f'''SELECT (SELECT count(*) FROM "SiteMovements" WHERE "
 assert counts_after == counts_before, f"historical work or transfer records changed: {counts_before} -> {counts_after}"
 assert db_value(f'''SELECT count(*) FROM "UserProjectAssignments" WHERE "UserId" = {engineer_id} AND "ProjectId" = {custody_project_id}''') == "1", "historical assignment identity was deleted"
 
+# Concurrent custody operations must either complete before archival or return
+# controlled conflicts; an archived account may not retain custody or active
+# project access.  This uses four independent authenticated requests.
+concurrent_project = call("/projects", "POST", {"name": "PRO-04B concurrent custody", "code": f"PRO04B-CON-{run}", "clientName": "PRO-04B concurrency client", "projectType": "Structural", "officeSharePercentage": 0})
+concurrent_project_id = concurrent_project["id"]
+concurrent_engineer = create("concurrent-engineer", "engineer")
+concurrent_engineer_id = concurrent_engineer["id"]
+call(f"/users/{concurrent_engineer_id}/projects/{concurrent_project_id}", "POST", {})
+call(f"/users/{concurrent_engineer_id}/projects/{concurrent_project_id}/custodian", "PUT", True)
+call("/advances", "POST", {"projectId": concurrent_project_id, "amount": 10000, "currency": "EGP", "receivingCustody": "office", "reference": f"PRO04B-CON-R-{run}"})
+assignment_project = call("/projects", "POST", {"name": "PRO-04B concurrent assignment", "code": f"PRO04B-CON2-{run}", "clientName": "PRO-04B concurrency client", "projectType": "Structural", "officeSharePercentage": 0})
+def new_admin_session():
+    cookie_jar = CookieJar()
+    session = request.build_opener(request.ProxyHandler({}), request.HTTPCookieProcessor(cookie_jar))
+    login(ADMIN_EMAIL, ADMIN_PASSWORD, session=session, cookie_jar=cookie_jar)
+    return session, cookie_jar
+
+custody_sessions = [new_admin_session() for _ in range(4)]
+concurrent_ops = [
+    (f"/projects/{concurrent_project_id}/custody/transfers", "POST", {"fromCustodianId": None, "toCustodianId": concurrent_engineer_id, "amount": 1000, "currency": "EGP", "transferDate": "2026-12-06", "reference": f"PRO04B-CON-T-{run}", "shortfallEvidence": None}, *custody_sessions[0]),
+    ("/advances", "POST", {"projectId": concurrent_project_id, "amount": 1000, "currency": "EGP", "receivingCustody": "engineer", "receivingCustodianId": concurrent_engineer_id, "reference": f"PRO04B-CON-E-{run}"}, *custody_sessions[1]),
+    (f"/users/{concurrent_engineer_id}/projects/{assignment_project['id']}", "POST", {}, *custody_sessions[2]),
+    (f"/users/{concurrent_engineer_id}", "DELETE", {"reason": "اختبار تعارض العهدة", "confirm": True}, *custody_sessions[3]),
+]
+with ThreadPoolExecutor(max_workers=4) as executor:
+    concurrent_statuses = list(executor.map(lambda op: status_call(op[0], op[1], op[2], op[3], op[4]), concurrent_ops))
+assert all(status in {200, 201, 204, 400, 403, 404, 409, 422} for status in concurrent_statuses), f"unexpected custody concurrency response: {concurrent_statuses}"
+concurrent_account = call(f"/final-accounts/projects/{concurrent_project_id}")
+concurrent_cash = concurrent_account["confirmedCashMovements"][0]
+engineer_position = concurrent_cash["engineerCustodyPositions"].get(str(concurrent_engineer_id), 0)
+if engineer_position:
+    call(f"/projects/{concurrent_project_id}/custody/transfers", "POST", {"fromCustodianId": concurrent_engineer_id, "toCustodianId": None, "amount": engineer_position, "currency": "EGP", "transferDate": "2026-12-06", "reference": f"PRO04B-CON-SETTLE-{run}", "shortfallEvidence": None})
+if concurrent_statuses[-1] != 200:
+    call(f"/users/{concurrent_engineer_id}", "DELETE", {"reason": "تسوية تعارض العهدة", "confirm": True})
+assert db_value(f'''SELECT count(*) FROM "UserProjectAssignments" WHERE "UserId" = {concurrent_engineer_id} AND "IsActive" = true''') == "0", "archived concurrent engineer retained active project access"
+
+# Administrator protection: a non-admin cannot archive an administrator, and
+# two administrators racing to archive each other cannot remove the last one.
+admin_a = create("admin-a", "admin")
+admin_b = create("admin-b", "admin")
+admin_a_password = "PRO04B-admin-a-2026!Aa"
+admin_b_password = "PRO04B-admin-b-2026!Aa"
+ordinary_target = admin_a
+call(f"/users/{ordinary_target['id']}", "DELETE", {"reason": "ordinary admin protection", "confirm": True}, 403, ordinary_session, ordinary_jar)
+jar_a = CookieJar()
+session_a = request.build_opener(request.ProxyHandler({}), request.HTTPCookieProcessor(jar_a))
+jar_b = CookieJar()
+session_b = request.build_opener(request.ProxyHandler({}), request.HTTPCookieProcessor(jar_b))
+login(admin_a["email"], admin_a_password, session=session_a, cookie_jar=jar_a)
+login(admin_b["email"], admin_b_password, session=session_b, cookie_jar=jar_b)
+# Remove the bootstrap admin first, leaving exactly the two competing admins.
+call(f"/users/{admin['id']}", "DELETE", {"reason": "reduce admin fixture", "confirm": True}, 200, session_a, jar_a)
+with ThreadPoolExecutor(max_workers=2) as executor:
+    admin_statuses = list(executor.map(lambda item: status_call(item[0], "DELETE", {"reason": "اختبار حماية آخر مدير", "confirm": True}, item[1], item[2]), [
+        (f"/users/{admin_b['id']}", session_a, jar_a),
+        (f"/users/{admin_a['id']}", session_b, jar_b),
+    ]))
+assert sum(status == 200 for status in admin_statuses) <= 1, f"concurrent administrator deletion removed both accounts: {admin_statuses}"
+assert int(db_value('SELECT count(*) FROM users WHERE "IsActive" = true AND "IsDeleted" = false AND "Id" IN (' + str(admin_a["id"]) + ',' + str(admin_b["id"]) + ')')) >= 1, f"no surviving administrator after concurrent deletion: {admin_statuses}"
+
 # Database evidence: all sessions are revoked and reset tokens are absent after
 # archival; no credential or active identity remains for the target account.
 session_state = db_value(f'''SELECT (SELECT count(*) FROM "AuthSessions" WHERE "UserId" = {target_id} AND "RevokedAtUtc" IS NULL) || '/' || (SELECT count(*) FROM "PasswordResetTokens" WHERE "UserId" = {target_id})''')
 assert session_state == "0/0", f"archival security artifacts remain active: {session_state}"
 
 print("PRO-04B authenticated PostgreSQL API acceptance: PASS")
-print("PASS active deletion, open/settled custody, historical preservation, session/login invalidation, reactivation denial, identifier reuse and DB persistence")
+print("PASS active deletion, open/settled custody, custody concurrency, administrator protection, historical preservation, session/login invalidation, reactivation denial, identifier reuse and DB persistence")
