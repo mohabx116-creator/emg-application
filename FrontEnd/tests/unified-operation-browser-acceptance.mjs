@@ -411,7 +411,7 @@ try {
   await page.getByRole('button', { name: 'تطبيق الائتمان', exact: true }).click();
   resolutionDialog = page.getByRole('dialog').filter({ hasText: 'سيُطبّق الائتمان على كشف مقاول مؤهل' }).last();
   await resolutionDialog.waitFor({ state: 'visible', timeout: 10000 });
-  await resolutionDialog.getByRole('combobox', { name: 'الكشف المستهدف' }).click();
+  await resolutionDialog.locator('[role="combobox"]').first().click();
   await page.getByRole('option', { name: new RegExp(`كشف #${uiTarget.id}`) }).click();
   await resolutionDialog.getByLabel('مبلغ الائتمان').fill('25000');
   await resolutionDialog.getByLabel('سبب العملية (إجباري)').fill('UI contractor credit application');
