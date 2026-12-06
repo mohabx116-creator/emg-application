@@ -98,6 +98,10 @@ call(f"/users/{admin['id']}", "DELETE", {"reason": "self deletion test", "confir
 call(f"/users/{target_id}", "DELETE", {"reason": "PRO-04B archival acceptance", "confirm": True})
 assert not any(item["id"] == target_id for item in call("/users")), "archived user leaked into active management"
 call("/account/me", expected=401, session=target_session, cookie_jar=target_jar)
+# The authentication endpoint intentionally rate-limits repeated failures. Wait
+# for that protection window so the explicit post-archival login assertion can
+# observe the domain result (401), not an unrelated 429 throttle response.
+time.sleep(65)
 login(target_email, target_password, expected=401, session=target_session, cookie_jar=target_jar)
 
 # Archived IDs cannot be reactivated or reset through ordinary account APIs.
