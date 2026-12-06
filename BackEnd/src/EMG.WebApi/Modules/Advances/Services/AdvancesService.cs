@@ -126,13 +126,21 @@ public sealed partial class AdvancesService(EmgDbContext db) : IAdvancesService
     public async Task<AllocationSummary?> CorrectAllocationAsync(int advanceId, int allocationId, CorrectAllocationRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
         var category = request.AccountCategory?.Trim();
-        if (request.Amount <= 0m || request.Amount > MaxPersistedAmount || request.Amount != decimal.Round(request.Amount, 2) || string.IsNullOrWhiteSpace(category) || !AccountCategories.Contains(category)) return null;
+        if (request.Amount <= 0m || request.Amount > MaxPersistedAmount || request.Amount != decimal.Round(request.Amount, 2) || string.IsNullOrWhiteSpace(category) || !AccountCategories.Contains(category) || string.IsNullOrWhiteSpace(request.Notes)) return null;
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var advance = await LockAdvanceAsync(advanceId, userId, isAdmin, cancellationToken);
         var allocation = await db.AdvanceAllocations.SingleOrDefaultAsync(item => item.Id == allocationId && item.AdvancePaymentId == advanceId && item.Status == "فعّال", cancellationToken);
         if (advance is null || allocation is null) return null;
         var otherAllocated = await db.AdvanceAllocations.Where(item => item.AdvancePaymentId == advanceId && item.Status == "فعّال" && item.Id != allocationId).SumAsync(item => item.Amount, cancellationToken);
         if (request.Amount > advance.Amount - otherAllocated) return null;
+        if ((allocation.SiteMovementId ?? allocation.SupplierPaymentId) is int targetId)
+        {
+            if (db.Database.IsNpgsql())
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext('emg.advance-allocation'), {advance.ProjectId})", cancellationToken);
+            var kind = allocation.SiteMovementId.HasValue ? "movement" : "supplier";
+            var target = (await ReadTargetsAsync(advance, cancellationToken)).SingleOrDefault(item => item.Kind == kind && item.Id == targetId);
+            if (target is null || request.Amount > target.Remaining + allocation.Amount) return null;
+        }
         var before = allocation.Amount;
         allocation.Amount = request.Amount;
         allocation.AccountCategory = category;

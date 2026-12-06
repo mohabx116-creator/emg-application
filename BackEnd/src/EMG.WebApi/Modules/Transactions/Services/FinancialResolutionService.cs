@@ -137,6 +137,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         decimal applied;
         if (targetType == "supplier-supply")
         {
+            if (credit.PartyType != "supplier") throw new TransactionValidationException(["رصيد الطرف لا يطابق نوع التوريدة المستهدفة."]);
             var target = await db.SupplierSupplies.SingleOrDefaultAsync(item => item.Id == targetEntityId && item.SupplierId == credit.PartyId && item.ProjectId == credit.ProjectId && item.Status != "ملغى", ct);
             if (target is null) throw new TransactionValidationException(["التوريدة المستهدفة لا تطابق المورد والمشروع."]);
             targetAmount = target.TotalAmount;
@@ -144,8 +145,9 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         }
         else if (targetType == "contractor-statement")
         {
+            if (credit.PartyType != "contractor") throw new TransactionValidationException(["رصيد الطرف لا يطابق كشف المقاول المستهدف."]);
             var target = await db.ContractorStatements.SingleOrDefaultAsync(item => item.Id == targetEntityId && item.ContractorId == credit.PartyId && item.ProjectId == credit.ProjectId && item.Currency == credit.Currency && item.Status != "ملغى", ct);
-            if (target is null || credit.PartyType != "contractor") throw new TransactionValidationException(["كشف المقاول المستهدف لا يطابق المقاول والمشروع والعملة."]);
+            if (target is null) throw new TransactionValidationException(["كشف المقاول المستهدف لا يطابق المقاول والمشروع والعملة."]);
             targetAmount = target.NetAmount;
             paid = await db.ContractorPayments.Where(item => item.ContractorStatementId == targetEntityId && item.Status != "ملغى").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
         }

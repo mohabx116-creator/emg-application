@@ -398,7 +398,9 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
 
     private static bool IsPostedFinancialRecord(string type, object record) =>
         (type is "site-movement" or "excavation" or "concrete" or "steel" or "finishing" or
-            "supplier-supply" or "supplier-payment" or "contractor-payment" or "site-settlement" or "advance-payment") &&
+            "supplier-supply" or "supplier-invoice" or "supplier-payment" or "contractor-contract" or
+            "contractor-statement" or "contractor-payment" or "site-settlement" or "advance-payment" or
+            "custody-transfer" or "office-fee-payment") &&
         StatusOf(record) is "معتمد" or "مرحّل" or "مقبول فنياً";
 
     private async Task<bool> HasScopedGrantAsync(object record, int? projectId, int userId, string permissionCode, CancellationToken cancellationToken, decimal originalAmount)
