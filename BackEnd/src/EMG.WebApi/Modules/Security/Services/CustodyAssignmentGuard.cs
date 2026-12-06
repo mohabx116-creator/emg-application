@@ -5,6 +5,17 @@ namespace EMG.Api.Modules.Security.Services;
 
 internal static class CustodyAssignmentGuard
 {
+    internal static async Task LockUserAsync(EmgDbContext db, int userId, CancellationToken ct)
+    {
+        if (db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(hashtext('emg.user-account'), {userId})", ct);
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE users SET \"IsActive\" = \"IsActive\" WHERE \"Id\" = {userId}", ct);
+        }
+    }
+
     internal static async Task LockProjectAsync(EmgDbContext db, int projectId, CancellationToken ct)
     {
         if (db.Database.IsNpgsql())

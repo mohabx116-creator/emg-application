@@ -110,12 +110,15 @@ public sealed class UsersService(
 
     public async Task<bool> AssignProjectAsync(int userId, int projectId, CancellationToken cancellationToken)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await CustodyAssignmentGuard.LockUserAsync(db, userId, cancellationToken);
         if (!await db.Users.AnyAsync(user => user.Id == userId && user.IsActive && !user.IsDeleted, cancellationToken) ||
             !await db.Projects.AnyAsync(project => project.Id == projectId, cancellationToken)) return false;
         var assignment = await db.UserProjectAssignments.FindAsync([userId, projectId], cancellationToken);
         if (assignment is null) db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = userId, ProjectId = projectId });
         else assignment.IsActive = true;
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return true;
     }
 
@@ -176,6 +179,7 @@ public sealed class UsersService(
             return new(false, "التأكيد وسبب الحذف مطلوبان.", 0);
 
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        await CustodyAssignmentGuard.LockUserAsync(db, userId, ct);
         var target = await db.Users.Include(user => user.UserRoles).ThenInclude(link => link.Role)
             .Include(user => user.ProjectAssignments)
             .SingleOrDefaultAsync(user => user.Id == userId && !user.IsDeleted, ct);
