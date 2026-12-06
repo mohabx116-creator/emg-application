@@ -434,7 +434,11 @@ try {
     }, url);
     fs.writeFileSync(target, Buffer.from(encoded, 'base64'));
     assert.ok(fs.statSync(target).size > 1000, `empty workbook ${url}`);
-    return execFileSync('unzip', ['-p', target, 'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml', 'xl/worksheets/sheet3.xml', 'xl/worksheets/sheet4.xml', 'xl/worksheets/sheet5.xml', 'xl/worksheets/sheet6.xml', 'xl/sharedStrings.xml'], { encoding: 'utf8' });
+    const workbookEntries = execFileSync('unzip', ['-Z1', target], { encoding: 'utf8' })
+      .split(/\r?\n/)
+      .filter((entry) => /^xl\/worksheets\/sheet\d+\.xml$/.test(entry) || entry === 'xl/sharedStrings.xml');
+    assert.ok(workbookEntries.length > 0, `workbook has no readable worksheet entries ${url}`);
+    return execFileSync('unzip', ['-p', target, ...workbookEntries], { encoding: 'utf8' });
   };
   const projectXml = await downloadWorkbook(`${origin}/api/reports/projects/${contractorProject.id}.xlsx`, projectWorkbook);
   const statementXml = await downloadWorkbook(`${origin}/api/contractors/statements/${uiTarget.id}.xlsx`, statementWorkbook);
