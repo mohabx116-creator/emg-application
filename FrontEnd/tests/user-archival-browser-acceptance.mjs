@@ -140,7 +140,10 @@ try {
         return users.some((user) => user.displayName === name && user.isActive !== false);
       }, openCustody.name, { timeout: 15000 });
       await page.reload({ waitUntil: 'networkidle' });
+      const refreshedUsers = page.waitForResponse(response => response.url().includes('/api/users') && response.request().method() === 'GET');
       await page.getByRole('button', { name: 'تحديث', exact: true }).click();
+      const refreshedUsersBody = await (await refreshedUsers).json();
+      assert.ok(refreshedUsersBody.some((user) => user.displayName === openCustody.name && user.isActive !== false), 'open-custody fixture missing from refreshed user list');
       await page.getByPlaceholder('ابحث بالاسم الكامل أو البريد الإلكتروني أو الدور الوظيفي...').fill(openCustody.name);
       const openUser = page.getByText(openCustody.name, { exact: true });
       const openRow = viewport.width <= 500 ? openUser.locator('..').locator('..').locator('..') : page.getByRole('row').filter({ hasText: openCustody.name });
