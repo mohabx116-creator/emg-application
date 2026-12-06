@@ -51,8 +51,9 @@ try {
     await page.goto(`${origin}/login`, { waitUntil: 'networkidle' });
     await page.getByLabel(/البريد الإلكتروني|Email/i).fill(email);
     await page.getByRole('textbox', { name: /كلمة المرور|Password/i }).fill(activePassword);
+    const loginResponse = page.waitForResponse(response => response.url().includes('/api/account/login') && response.request().method() === 'POST');
     await page.getByRole('button', { name: /دخول|Login/i }).click();
-    await page.waitForURL(/\/emg|\/dashboard/, { timeout: 15000 });
+    assert.equal((await loginResponse).status(), 200, 'browser login failed');
     if (!passwordRotated) {
       const rotatedPassword = `${activePassword}R1!`;
       const changed = await page.evaluate(async ({ password, rotatedPassword }) => {
@@ -63,6 +64,12 @@ try {
       assert.ok(changed, 'bootstrap admin password rotation failed');
       activePassword = rotatedPassword;
       passwordRotated = true;
+      await page.goto(`${origin}/login`, { waitUntil: 'networkidle' });
+      await page.getByLabel(/البريد الإلكتروني|Email/i).fill(email);
+      await page.getByRole('textbox', { name: /كلمة المرور|Password/i }).fill(activePassword);
+      const reloginResponse = page.waitForResponse(response => response.url().includes('/api/account/login') && response.request().method() === 'POST');
+      await page.getByRole('button', { name: /دخول|Login/i }).click();
+      assert.equal((await reloginResponse).status(), 200, 'browser re-login after password rotation failed');
     }
     await page.goto(`${origin}/emg/users`, { waitUntil: 'networkidle' });
     await page.getByText('المستخدمون').first().waitFor({ state: 'visible', timeout: 15000 });
