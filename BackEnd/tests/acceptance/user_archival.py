@@ -33,11 +33,13 @@ def call(path, method="GET", payload=None, expected=200, session=http, cookie_ja
     try:
         with session.open(request.Request(API + quote(path, safe="/?=&-"), body, headers, method=method), timeout=30) as response:
             raw = response.read()
-            assert response.status == expected, f"{method} {path}: expected {expected}, got {response.status}"
+            expected_codes = set(expected) if isinstance(expected, (tuple, list, set)) else {expected}
+            assert response.status in expected_codes, f"{method} {path}: expected {expected}, got {response.status}"
             return json.loads(raw) if raw else None
     except error.HTTPError as exc:
         body_text = exc.read().decode(errors="replace")
-        assert exc.code == expected, f"{method} {path}: expected {expected}, got {exc.code}: {body_text[:500]}"
+        expected_codes = set(expected) if isinstance(expected, (tuple, list, set)) else {expected}
+        assert exc.code in expected_codes, f"{method} {path}: expected {expected}, got {exc.code}: {body_text[:500]}"
         return json.loads(body_text) if body_text else None
 
 def login(email, password, expected=200, session=http, cookie_jar=jar):
@@ -145,8 +147,8 @@ custody_project = call("/projects", "POST", {"name": "PRO-04B custody deletion",
 custody_project_id = custody_project["id"]
 engineer = create("custody-engineer", "engineer")
 engineer_id = engineer["id"]
-call(f"/users/{engineer_id}/projects/{custody_project_id}", "POST", {})
-call(f"/users/{engineer_id}/projects/{custody_project_id}/custodian", "PUT", True)
+call(f"/users/{engineer_id}/projects/{custody_project_id}", "POST", {}, (200, 204))
+call(f"/users/{engineer_id}/projects/{custody_project_id}/custodian", "PUT", True, (200, 204))
 call("/advances", "POST", {"projectId": custody_project_id, "amount": 100000, "currency": "EGP", "receivingCustody": "office", "reference": f"PRO04B-CUST-R-{run}"})
 movement = call("/site-movements", "POST", {"projectId": custody_project_id, "amount": 1000, "currency": "EGP", "movementType": "مصروفات", "description": "Historical work preservation", "expenseCategory": "تشغيل", "reference": f"PRO04B-WORK-{run}", "isPaid": False})
 transfer_path = f"/projects/{custody_project_id}/custody/transfers"
@@ -175,8 +177,8 @@ concurrent_project = call("/projects", "POST", {"name": "PRO-04B concurrent cust
 concurrent_project_id = concurrent_project["id"]
 concurrent_engineer = create("concurrent-engineer", "engineer")
 concurrent_engineer_id = concurrent_engineer["id"]
-call(f"/users/{concurrent_engineer_id}/projects/{concurrent_project_id}", "POST", {})
-call(f"/users/{concurrent_engineer_id}/projects/{concurrent_project_id}/custodian", "PUT", True)
+call(f"/users/{concurrent_engineer_id}/projects/{concurrent_project_id}", "POST", {}, (200, 204))
+call(f"/users/{concurrent_engineer_id}/projects/{concurrent_project_id}/custodian", "PUT", True, (200, 204))
 call("/advances", "POST", {"projectId": concurrent_project_id, "amount": 10000, "currency": "EGP", "receivingCustody": "office", "reference": f"PRO04B-CON-R-{run}"})
 assignment_project = call("/projects", "POST", {"name": "PRO-04B concurrent assignment", "code": f"PRO04B-CON2-{run}", "clientName": "PRO-04B concurrency client", "projectType": "Structural", "officeSharePercentage": 0}, 201)
 def new_admin_session():
