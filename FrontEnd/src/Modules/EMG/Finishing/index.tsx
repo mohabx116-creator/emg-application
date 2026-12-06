@@ -46,7 +46,7 @@ import {
 } from 'api/emg';
 import type { EmgFinishing } from 'api/emg';
 import useAuth from 'hooks/useAuth';
-import { useEmgSuppliersCache } from 'hooks/useEmgData';
+import { invalidateEmgFinancialCaches, useEmgSuppliersCache } from 'hooks/useEmgData';
 import {
   APPROVED_FINISHING_CATEGORIES,
   FinishingCategoryOption,
@@ -216,17 +216,18 @@ export default function EmgFinishing() {
     setPendingDelete(record);
   };
 
-  const confirmDeleteRecord = async () => {
+  const confirmDeleteRecord = async (reason?: string) => {
     const record = pendingDelete;
-    if (!record) return;
+    if (!record || !reason?.trim()) return;
     setPendingDelete(null);
     setMessage(null);
     try {
-      await deleteEmgTransaction('finishing', record.id);
-      setMessage({ severity: 'success', text: 'تم حذف سجل التشطيبات نهائيًا.' });
+      await deleteEmgTransaction('finishing', record.id, reason.trim());
+      setMessage({ severity: 'success', text: 'تم إلغاء سجل التشطيبات ماليًا مع الاحتفاظ بسجل التدقيق وتحديث الأرصدة.' });
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       load();
     } catch (error: any) {
-      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر حذف السجل.' });
+      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر إلغاء السجل.' });
     }
   };
 
@@ -677,8 +678,10 @@ export default function EmgFinishing() {
         open={Boolean(pendingDelete)}
         title="تأكيد إلغاء سجل التشطيبات"
         message="سيتم تنفيذ إلغاء مالي مدقق لهذا السجل وإخراجه من الأرصدة المرحّلة مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟"
+        confirmLabel="تأكيد الإلغاء"
+        requireReason
         onCancel={() => setPendingDelete(null)}
-        onConfirm={() => void confirmDeleteRecord()}
+        onConfirm={(reason) => void confirmDeleteRecord(reason)}
       />
     </>
   );

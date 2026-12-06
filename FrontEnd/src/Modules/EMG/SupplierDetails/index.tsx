@@ -1,5 +1,5 @@
 import { getLocalIsoDate } from 'utils/emgFormatting';
-import { useEmgProjectsCache } from 'hooks/useEmgData';
+import { invalidateEmgFinancialCaches, useEmgProjectsCache } from 'hooks/useEmgData';
 import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import HistoricalAccountDetails from '../HistoricalAccountDetails';
@@ -10,13 +10,12 @@ import {
   Button,
   Card,
   CardContent,
-  Checkbox,
+  Chip,
   CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  FormControlLabel,
   FormControl,
   Grid,
   InputLabel,
@@ -30,16 +29,15 @@ import {
 } from '@mui/material';
 import { IconArrowRight, IconCash, IconPlus, IconReceipt, IconTrash, IconTruckDelivery } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
-import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import AttachmentGallery from 'ui-component/emg/AttachmentGallery';
+import FinancialResolutionDialog, { type FinancialResolutionSuccess } from 'ui-component/emg/FinancialResolutionDialog';
 import {
-  correctEmgTransaction,
-  createEmgFinancialResolution,
   cancelEmgSupplierSupplyWithResolution,
-  previewEmgTransaction,
-  deleteEmgTransaction,
+  consumeEmgCredit,
+  correctEmgTransaction,
   createEmgSupplierPayment,
   createEmgSupply,
+  deleteEmgTransaction,
   EmgSupplier,
   EmgSupplierObligation,
   EmgSupplierPayment,
@@ -50,10 +48,12 @@ import {
   getEmgSupplierPayments,
   getEmgSupplierSupplies,
   getEmgWorkflowAudit,
+  previewEmgTransaction,
   uploadEmgAttachment
 } from 'api/emg';
 import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
 import useAuth from 'hooks/useAuth';
+import { hasPermission } from '../roleAccess';
 
 const money = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const fmt = (v: number) => `${money.format(v || 0)} ج.م`;
@@ -68,6 +68,18 @@ const SOURCE_SECTION_LABELS: Record<string, string> = {
 type WorkflowTarget = { type: 'supplier-supply'; id: number; supply: EmgSupply } | { type: 'supplier-payment'; id: number };
 type CorrectionFields = { supplyType: string; itemName: string; unit: string; quantity: string; unitPrice: string; invoiceNumber: string };
 type PaymentCorrectionFields = { amount: string; paymentDate: string; paymentMethod: string; reference: string; notes: string };
+type SupplierCreditEntry = { resolutionId: number; projectId: number; currency: string; remainingAmount: number };
+
+const creditStorageKey = (supplierId: number) => `emg:supplier-credits:${supplierId}`;
+function loadStoredCredits(supplierId: number): SupplierCreditEntry[] {
+  try {
+    const raw = window.sessionStorage.getItem(creditStorageKey(supplierId));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((c) => c && c.resolutionId > 0 && c.remainingAmount > 0) : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function SupplierDetails() {
   const { supplierId } = useParams();
@@ -75,6 +87,8 @@ export default function SupplierDetails() {
   const { user } = useAuth();
   const canSupply = user?.permissions?.includes('suppliers.supplies-create');
   const canPay = user?.permissions?.includes('suppliers.payments-create');
+  const canCorrect = hasPermission(user, 'transactions.correct');
+  const canCancel = hasPermission(user, 'transactions.cancel');
   const [supplier, setSupplier] = useState<EmgSupplier | null>(null);
   const [supplies, setSupplies] = useState<EmgSupply[]>([]);
   const [payments, setPayments] = useState<EmgSupplierPayment[]>([]);
@@ -89,8 +103,10 @@ export default function SupplierDetails() {
   const [workflowError, setWorkflowError] = useState('');
   const [correction, setCorrection] = useState<CorrectionFields | null>(null);
   const [paymentCorrection, setPaymentCorrection] = useState<PaymentCorrectionFields | null>(null);
-  const [resolutionTarget, setResolutionTarget] = useState<{ id: number; amount: number } | null>(null);
-  const [resolution, setResolution] = useState({ resolutionType: 'refund', amount: '', reason: '', reference: '', directOwnerRecipient: false });
+  const [resolutionTarget, setResolutionTarget] = useState<EmgSupplierPayment | null>(null);
+  const [supplierCredits, setSupplierCredits] = useState<SupplierCreditEntry[]>(() => (Number.isInteger(id) ? loadStoredCredits(id) : []));
+  const [creditConsumeTarget, setCreditConsumeTarget] = useState<SupplierCreditEntry | null>(null);
+  const [creditConsumeForm, setCreditConsumeForm] = useState({ supplyId: '', amount: '', reason: '' });
   const [supplyResolutionTarget, setSupplyResolutionTarget] = useState<EmgSupply | null>(null);
   const [supplyResolution, setSupplyResolution] = useState({ refund: '', credit: '', reason: '', previewStateVersion: '' });
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
@@ -141,9 +157,21 @@ export default function SupplierDetails() {
   }, [id]);
   useEffect(() => {
     setSupplier(null);
-    if (Number.isInteger(id)) load();
+    if (Number.isInteger(id)) {
+      setSupplierCredits(loadStoredCredits(id));
+      load();
+    }
     return () => { sequence.current += 1; };
   }, [id, load]);
+  const persistCredits = useCallback((next: SupplierCreditEntry[]) => {
+    const cleaned = next.filter((c) => c.resolutionId > 0 && c.remainingAmount > 0);
+    setSupplierCredits(cleaned);
+    try {
+      window.sessionStorage.setItem(creditStorageKey(id), JSON.stringify(cleaned));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [id]);
   useEffect(() => {
     if (!workflowTarget) return;
     let active = true;
@@ -202,6 +230,7 @@ export default function SupplierDetails() {
       setMessage({ severity, text });
       setSupply({ ...supply, itemName: '', quantity: '', unitPrice: '', invoiceNumber: '', notes: '' });
       supplyDraft.reset();
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       load();
     } catch (e: any) {
       setMessage({ severity: 'error', text: e?.message || 'تعذر تسجيل التوريدة.' });
@@ -245,6 +274,7 @@ export default function SupplierDetails() {
       setMessage({ severity, text });
       setPayment({ ...payment, amount: '', reference: '', notes: '', sourceKey: '', supplyId: '' });
       paymentDraft.reset();
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       load();
     } catch (e: any) {
       setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر تسجيل الدفعة.' });
@@ -271,7 +301,8 @@ export default function SupplierDetails() {
       if (preview.requiresResolution) throw new Error(preview.blockingDependencies.join(' '));
       await correctEmgTransaction('supplier-supply', workflowTarget.id, values, 'تصحيح بعد معاينة مالية', preview.stateVersion);
       setWorkflowTarget(null);
-      setMessage({ severity: 'success', text: 'تم حفظ التصحيح مباشرة.' });
+      setMessage({ severity: 'success', text: 'تم حفظ التصحيح وتحديث الحسابات.' });
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       load();
     } catch (e: any) {
       setWorkflowError(e?.response?.data?.message || e?.message || 'تعذر حفظ التصحيح.');
@@ -294,7 +325,7 @@ export default function SupplierDetails() {
     if (refund <= 0 && credit <= 0) return;
     setSaving(true);
     try {
-      await cancelEmgSupplierSupplyWithResolution(supplyResolutionTarget.id, {
+      const res = await cancelEmgSupplierSupplyWithResolution(supplyResolutionTarget.id, {
         reason: supplyResolution.reason,
         previewStateVersion: supplyResolution.previewStateVersion,
         resolutions: [
@@ -302,8 +333,16 @@ export default function SupplierDetails() {
           ...(credit > 0 ? [{ resolutionType: 'credit', amount: credit, currency: 'EGP', reason: supplyResolution.reason }] : [])
         ]
       });
+      const creditResId = Number(res?.creditResolutionId ?? res?.CreditResolutionId);
+      if (credit > 0 && Number.isFinite(creditResId) && creditResId > 0) {
+        persistCredits([
+          ...supplierCredits.filter((c) => c.resolutionId !== creditResId),
+          { resolutionId: creditResId, projectId: supplyResolutionTarget.projectId, currency: 'EGP', remainingAmount: credit }
+        ]);
+      }
       setSupplyResolutionTarget(null);
-      setMessage({ severity: 'success', text: 'تم إلغاء التوريدة وتسجيل الحل المالي.' });
+      setMessage({ severity: 'success', text: 'تم إلغاء التوريدة وتسجيل الحل المالي وتحديث الحسابات.' });
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       load();
     } catch (e: any) { setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر تنفيذ الحل المالي.' }); }
     finally { setSaving(false); }
@@ -312,36 +351,119 @@ export default function SupplierDetails() {
     event.preventDefault();
     if (!paymentCorrection || workflowTarget?.type !== 'supplier-payment' || workflowBusy) return;
     setWorkflowBusy(true); setWorkflowError('');
-    try { await correctEmgTransaction('supplier-payment', workflowTarget.id, { ...paymentCorrection, amount: Number(paymentCorrection.amount) }, 'تصحيح مباشر'); setWorkflowTarget(null); setMessage({ severity: 'success', text: 'تم حفظ تصحيح الدفعة مباشرة.' }); load(); }
+    try {
+      await correctEmgTransaction('supplier-payment', workflowTarget.id, { ...paymentCorrection, amount: Number(paymentCorrection.amount) }, 'تصحيح مباشر');
+      setWorkflowTarget(null);
+      setMessage({ severity: 'success', text: 'تم حفظ تصحيح الدفعة وتحديث الحسابات.' });
+      await invalidateEmgFinancialCaches().catch(() => undefined);
+      load();
+    }
     catch (e: any) { setWorkflowError(e?.response?.data?.message || e?.message || 'تعذر حفظ تصحيح الدفعة.'); }
     finally { setWorkflowBusy(false); }
   };
-  const [pendingDelete, setPendingDelete] = useState<{ type: 'supplier-supply' | 'supplier-payment'; entityId: number } | null>(null);
-  const remove = (type: 'supplier-supply' | 'supplier-payment', entityId: number) => {
-    setPendingDelete({ type, entityId });
+  const [pendingDelete, setPendingDelete] = useState<{ type: 'supplier-supply' | 'supplier-payment'; entityId: number; status?: string } | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const remove = (type: 'supplier-supply' | 'supplier-payment', entityId: number, status?: string) => {
+    setDeleteReason('');
+    setPendingDelete({ type, entityId, status });
   };
   const confirmRemove = async () => {
     const target = pendingDelete;
-    setPendingDelete(null);
-    if (!target) return;
-    try { await deleteEmgTransaction(target.type, target.entityId); setMessage({ severity: 'success', text: 'تم حذف السجل نهائيًا.' }); load(); }
-    catch (e: any) { setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر حذف السجل لوجود اعتماديات.' }); }
-  };
-  const saveResolution = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!resolutionTarget || !resolution.reason.trim() || Number(resolution.amount) <= 0) return;
+    const reason = deleteReason.trim();
+    if (!target || !reason) return;
     setSaving(true);
     try {
-      await createEmgFinancialResolution('supplier-payment', resolutionTarget.id, {
-        resolutionType: resolution.resolutionType, amount: Number(resolution.amount), currency: 'EGP', reason: resolution.reason,
-        reference: resolution.reference || undefined, directOwnerRecipient: resolution.directOwnerRecipient
-      });
-      setResolutionTarget(null); setResolution({ resolutionType: 'refund', amount: '', reason: '', reference: '', directOwnerRecipient: false });
-      setMessage({ severity: 'success', text: 'تم تسجيل التسوية المالية وإعادة احتساب العهدة.' });
+      await deleteEmgTransaction(target.type, target.entityId, reason);
+      setPendingDelete(null);
+      setDeleteReason('');
+      setMessage({ severity: 'success', text: 'تم إلغاء السجل ماليًا مع الاحتفاظ بسجل التدقيق وتحديث الأرصدة.' });
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       load();
-    } catch (e: any) { setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر تسجيل التسوية.' }); }
+    }
+    catch (e: any) { setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر إلغاء السجل لوجود اعتماديات مرتبطة.' }); }
     finally { setSaving(false); }
   };
+  const handleResolutionSuccess = async (result: FinancialResolutionSuccess) => {
+    if (result.resolutionType === 'credit' && result.resolutionId && result.projectId) {
+      persistCredits([
+        ...supplierCredits.filter((c) => c.resolutionId !== result.resolutionId),
+        { resolutionId: result.resolutionId, projectId: result.projectId, currency: result.currency, remainingAmount: result.amount }
+      ]);
+    }
+    const successText =
+      result.resolutionType === 'refund'
+        ? 'تم تسجيل استرداد المبلغ وتحديث حساب المورد والعهدة.'
+        : result.resolutionType === 'credit'
+          ? 'تم تسجيل المبلغ كرصيد متاح لدى المورد ويمكن تطبيقه على توريدة أخرى.'
+          : result.resolutionType === 'reversal'
+            ? 'تم إلغاء الدفعة المسجلة بالخطأ وإعادة احتساب الأرصدة.'
+            : 'تم إعادة تخصيص المبلغ على التوريدة المستهدفة دون إنشاء دفعة نقدية جديدة.';
+    setMessage({ severity: 'success', text: successText });
+    await invalidateEmgFinancialCaches().catch(() => undefined);
+    load();
+  };
+  const eligibleCreditSupplies = useMemo(() => {
+    if (!creditConsumeTarget) return [];
+    return supplies.filter(
+      (s) =>
+        s.status !== 'ملغى' &&
+        s.projectId === creditConsumeTarget.projectId &&
+        s.remainingAmount > 0
+    );
+  }, [creditConsumeTarget, supplies]);
+  const selectedCreditSupply = useMemo(
+    () => eligibleCreditSupplies.find((s) => String(s.id) === creditConsumeForm.supplyId) || null,
+    [eligibleCreditSupplies, creditConsumeForm.supplyId]
+  );
+  const saveCreditConsumption = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!creditConsumeTarget || !selectedCreditSupply || !creditConsumeForm.reason.trim() || saving) return;
+    const usedAmount = Math.round(Number(creditConsumeForm.amount) * 100) / 100;
+    if (!Number.isFinite(usedAmount) || usedAmount <= 0) return;
+    setSaving(true);
+    try {
+      const res = await consumeEmgCredit(
+        creditConsumeTarget.resolutionId,
+        usedAmount,
+        creditConsumeForm.reason.trim(),
+        'supplier-supply',
+        selectedCreditSupply.id
+      );
+      const nextRemaining = Number(res?.remainingUnresolved ?? res?.RemainingUnresolved ?? Math.max(0, creditConsumeTarget.remainingAmount - usedAmount));
+      persistCredits(
+        supplierCredits.map((c) =>
+          c.resolutionId === creditConsumeTarget.resolutionId ? { ...c, remainingAmount: Math.max(0, nextRemaining) } : c
+        )
+      );
+      setCreditConsumeTarget(null);
+      setCreditConsumeForm({ supplyId: '', amount: '', reason: '' });
+      setMessage({ severity: 'success', text: 'تم تطبيق الرصيد المتاح لدى المورد على التوريدة المستهدفة دون إنشاء دفعة نقدية جديدة.' });
+      await invalidateEmgFinancialCaches().catch(() => undefined);
+      load();
+    } catch (e: any) {
+      setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر تطبيق رصيد المورد.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+  const eligibleReallocationSupplies = useMemo(() => {
+    if (!resolutionTarget || !resolutionTarget.projectId) return [];
+    return supplies
+      .filter(
+        (s) =>
+          s.status !== 'ملغى' &&
+          s.projectId === resolutionTarget.projectId &&
+          s.remainingAmount > 0 &&
+          s.id !== resolutionTarget.supplyId
+      )
+      .map((s) => ({
+        id: s.id,
+        label: `${s.itemName} (${s.projectName})`,
+        remainingAmount: s.remainingAmount,
+        projectId: s.projectId,
+        currency: 'EGP'
+      }));
+  }, [resolutionTarget, supplies]);
 
   if (loading && !supplier)
     return (
@@ -400,6 +522,44 @@ export default function SupplierDetails() {
           </MainCard>
         </Grid>
       </Grid>
+      {supplierCredits.length > 0 && (
+        <MainCard sx={{ mb: 2 }} title="الرصيد المتاح لدى المورد">
+          <Stack spacing={1.25}>
+            <Alert severity="info">
+              تطبيق الرصيد المتاح يخصمه من رصيد المورد على توريدة مؤهلة في نفس المشروع ولا يُسجل كدفعة نقدية جديدة.
+            </Alert>
+            {supplierCredits.map((credit) => {
+              const projName = projects.find((p) => p.id === credit.projectId)?.name || `مشروع #${credit.projectId}`;
+              return (
+                <Card key={credit.resolutionId} variant="outlined">
+                  <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
+                    <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1.5}>
+                      <Box>
+                        <Typography fontWeight={700}>الرصيد المتاح لدى المورد: {fmt(credit.remainingAmount)}</Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {projName} · العملة: {credit.currency}
+                        </Typography>
+                      </Box>
+                      {canCorrect && (
+                        <Button
+                          size="small"
+                          variant="contained"
+                          onClick={() => {
+                            setCreditConsumeTarget(credit);
+                            setCreditConsumeForm({ supplyId: '', amount: String(credit.remainingAmount), reason: '' });
+                          }}
+                        >
+                          تطبيق الرصيد على توريدة
+                        </Button>
+                      )}
+                    </Stack>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </Stack>
+        </MainCard>
+      )}
       <MainCard>
         <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="scrollable" allowScrollButtonsMobile>
           <Tab label="التوريدات" />
@@ -572,10 +732,16 @@ export default function SupplierDetails() {
                         >
                           المرفقات
                         </Button>
-                        <Button size="small" onClick={() => { openWorkflow({ type: 'supplier-payment', id: item.id }); setPaymentCorrection({ amount: String(item.amount), paymentDate: item.paymentDate.slice(0, 10), paymentMethod: item.paymentMethod, reference: item.reference, notes: item.notes }); }}>تصحيح</Button>
-                        <Button size="small" color="warning" onClick={() => { setResolutionTarget({ id: item.id, amount: item.amount }); setResolution({ resolutionType: 'refund', amount: String(item.amount), reason: '', reference: '', directOwnerRecipient: false }); }}>تسوية</Button>
-                        <Button size="small" color="error" onClick={() => void remove('supplier-payment', item.id)} startIcon={<IconTrash size={15} />}>إلغاء</Button>
-                        <Typography variant="caption" color={item.status === 'معتمد' || item.status === 'مرحّل' ? 'success.main' : 'warning.main'}>{item.status}</Typography>
+                        {canCorrect && item.status !== 'ملغى' && (
+                          <Button size="small" onClick={() => { openWorkflow({ type: 'supplier-payment', id: item.id }); setPaymentCorrection({ amount: String(item.amount), paymentDate: item.paymentDate.slice(0, 10), paymentMethod: item.paymentMethod, reference: item.reference, notes: item.notes }); }}>تصحيح</Button>
+                        )}
+                        {canCancel && (item.status === 'مرحّل' || item.status === 'معتمد') && (
+                          <Button size="small" color="warning" onClick={() => setResolutionTarget(item)}>معالجة الدفعة</Button>
+                        )}
+                        {canCancel && item.status !== 'ملغى' && item.status !== 'مرحّل' && item.status !== 'معتمد' && (
+                          <Button size="small" color="error" onClick={() => void remove('supplier-payment', item.id, item.status)} startIcon={<IconTrash size={15} />}>إلغاء</Button>
+                        )}
+                        <Chip size="small" label={item.status} color={item.status === 'معتمد' || item.status === 'مرحّل' ? 'success' : item.status === 'ملغى' ? 'default' : 'warning'} variant="outlined" />
                       </Stack>
                     </Stack>
                   </CardContent>
@@ -866,33 +1032,141 @@ export default function SupplierDetails() {
           )}
         </DialogContent>
       </Dialog>
-      <Dialog open={Boolean(resolutionTarget)} onClose={() => !saving && setResolutionTarget(null)} fullWidth maxWidth="sm">
-        <DialogTitle>تسوية مالية مدققة لدفعة المورد</DialogTitle>
-        <Box component="form" onSubmit={saveResolution}>
-          <DialogContent dividers><Stack spacing={2}>
-            <Alert severity="info">التسوية لا تنشئ تمويلًا جديدًا ولا تعيد المال تلقائيًا إلى العهدة الدافعة.</Alert>
-            <FormControl fullWidth><InputLabel>نوع التسوية</InputLabel><Select label="نوع التسوية" value={resolution.resolutionType} onChange={event => setResolution({ ...resolution, resolutionType: event.target.value })}><MenuItem value="refund">استرداد نقدي فعلي</MenuItem><MenuItem value="credit">رصيد لدى المورد</MenuItem><MenuItem value="reversal">عكس دفعة لم تحدث</MenuItem><MenuItem value="reallocation">إعادة تخصيص</MenuItem></Select></FormControl>
-            <TextField required type="number" inputProps={{ min: 0.01, max: resolutionTarget?.amount, step: '0.01' }} label="المبلغ" value={resolution.amount} onChange={event => setResolution({ ...resolution, amount: event.target.value })} />
-            <TextField required multiline minRows={2} label="سبب التسوية" value={resolution.reason} onChange={event => setResolution({ ...resolution, reason: event.target.value })} />
-            <TextField label="مرجع الاسترداد" value={resolution.reference} onChange={event => setResolution({ ...resolution, reference: event.target.value })} />
-            {resolution.resolutionType === 'refund' && <FormControlLabel control={<Checkbox checked={resolution.directOwnerRecipient} onChange={event => setResolution({ ...resolution, directOwnerRecipient: event.target.checked })} />} label="المبلغ عاد مباشرة إلى المالك، وليس إلى عهدة المشروع" />}
-          </Stack></DialogContent>
-          <DialogActions><Button onClick={() => setResolutionTarget(null)} disabled={saving}>إلغاء</Button><Button type="submit" variant="contained" disabled={saving || !resolution.reason.trim()}>تسجيل التسوية</Button></DialogActions>
+      {resolutionTarget && (
+        <FinancialResolutionDialog
+          open={Boolean(resolutionTarget)}
+          onClose={() => setResolutionTarget(null)}
+          entityType="supplier-payment"
+          entityId={resolutionTarget.id}
+          projectId={resolutionTarget.projectId}
+          paymentAmount={resolutionTarget.amount}
+          currency="EGP"
+          partyLabel="المورد"
+          targetEntityType="supplier-supply"
+          targetEntityLabel="التوريدة"
+          eligibleTargets={eligibleReallocationSupplies}
+          onSuccess={handleResolutionSuccess}
+        />
+      )}
+      <Dialog open={Boolean(creditConsumeTarget)} onClose={() => !saving && setCreditConsumeTarget(null)} fullWidth maxWidth="sm">
+        <Box component="form" onSubmit={saveCreditConsumption}>
+          <DialogTitle>تطبيق رصيد متاح لدى المورد على توريدة</DialogTitle>
+          <DialogContent dividers>
+            <Stack spacing={2}>
+              <Alert severity="info">
+                الرصيد المتاح لدى المورد: <strong>{fmt(creditConsumeTarget?.remainingAmount ?? 0)}</strong>. تطبيق الرصيد لا يُسجل كدفعة
+                نقدية جديدة.
+              </Alert>
+              {eligibleCreditSupplies.length === 0 ? (
+                <Alert severity="warning">لا توجد توريدة مؤهلة في نفس المشروع برصيد متبقٍ لتطبيق هذا الرصيد عليها.</Alert>
+              ) : (
+                <FormControl fullWidth required>
+                  <InputLabel>التوريدة المستهدفة</InputLabel>
+                  <Select
+                    label="التوريدة المستهدفة"
+                    value={creditConsumeForm.supplyId}
+                    onChange={(e) => {
+                      const nextId = String(e.target.value);
+                      const chosen = eligibleCreditSupplies.find((s) => String(s.id) === nextId);
+                      const suggested = chosen && creditConsumeTarget ? Math.min(creditConsumeTarget.remainingAmount, chosen.remainingAmount) : creditConsumeTarget?.remainingAmount ?? 0;
+                      setCreditConsumeForm((prev) => ({ ...prev, supplyId: nextId, amount: String(Math.round(suggested * 100) / 100) }));
+                    }}
+                  >
+                    {eligibleCreditSupplies.map((s) => (
+                      <MenuItem key={s.id} value={String(s.id)}>
+                        {s.itemName} — المتبقي: {fmt(s.remainingAmount)}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              )}
+              <TextField
+                required
+                fullWidth
+                type="number"
+                label="المبلغ المستخدم"
+                value={creditConsumeForm.amount}
+                onChange={(e) => setCreditConsumeForm((prev) => ({ ...prev, amount: e.target.value }))}
+                inputProps={{
+                  min: 0.01,
+                  max: Math.min(creditConsumeTarget?.remainingAmount ?? 0, selectedCreditSupply?.remainingAmount ?? (creditConsumeTarget?.remainingAmount ?? 0)),
+                  step: '0.01'
+                }}
+              />
+              {creditConsumeTarget && Number(creditConsumeForm.amount) > 0 && (
+                <Alert severity="success">
+                  الرصيد المتبقي بعد التطبيق:{' '}
+                  <strong>{fmt(Math.max(0, creditConsumeTarget.remainingAmount - Number(creditConsumeForm.amount)))}</strong>
+                  {selectedCreditSupply
+                    ? ` · المتبقي على التوريدة: ${fmt(Math.max(0, selectedCreditSupply.remainingAmount - Number(creditConsumeForm.amount)))}`
+                    : ''}
+                </Alert>
+              )}
+              <TextField
+                required
+                fullWidth
+                multiline
+                minRows={2}
+                label="السبب"
+                value={creditConsumeForm.reason}
+                onChange={(e) => setCreditConsumeForm((prev) => ({ ...prev, reason: e.target.value }))}
+              />
+            </Stack>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setCreditConsumeTarget(null)} disabled={saving}>تراجع</Button>
+            <Button
+              type="submit"
+              variant="contained"
+              disabled={
+                saving ||
+                !selectedCreditSupply ||
+                !creditConsumeForm.reason.trim() ||
+                Number(creditConsumeForm.amount) <= 0 ||
+                Number(creditConsumeForm.amount) > Math.min(creditConsumeTarget?.remainingAmount ?? 0, selectedCreditSupply.remainingAmount)
+              }
+            >
+              تأكيد تطبيق الرصيد
+            </Button>
+          </DialogActions>
         </Box>
       </Dialog>
       <Dialog open={Boolean(supplyResolutionTarget)} onClose={() => !saving && setSupplyResolutionTarget(null)} fullWidth maxWidth="sm">
         <Box component="form" onSubmit={saveSupplyResolution}>
           <DialogTitle>إلغاء التوريدة وحل الالتزام المالي</DialogTitle>
           <DialogContent dividers><Stack spacing={2}>
-            <Alert severity="info">المعاينة مرتبطة بالتوريدة الحالية. أدخل المبالغ الفعلية فقط؛ لن ينشئ الحل تمويلًا جديدًا.</Alert>
-            <TextField label="استرداد فعلي إلى المكتب" type="number" inputProps={{ min: 0, step: '0.01' }} value={supplyResolution.refund} onChange={event => setSupplyResolution({ ...supplyResolution, refund: event.target.value })} />
-            <TextField label="رصيد لدى المورد" type="number" inputProps={{ min: 0, step: '0.01' }} value={supplyResolution.credit} onChange={event => setSupplyResolution({ ...supplyResolution, credit: event.target.value })} />
+            <Alert severity="info">أدخل ما حدث فعليًا للمبالغ المدفوعة على هذه التوريدة؛ لن يُنشئ هذا الإجراء تمويلًا جديدًا.</Alert>
+            <TextField label="مبلغ استردّه المكتب فعليًا" type="number" inputProps={{ min: 0, step: '0.01' }} value={supplyResolution.refund} onChange={event => setSupplyResolution({ ...supplyResolution, refund: event.target.value })} />
+            <TextField label="رصيد متبقٍ لدى المورد" type="number" inputProps={{ min: 0, step: '0.01' }} value={supplyResolution.credit} onChange={event => setSupplyResolution({ ...supplyResolution, credit: event.target.value })} />
             <TextField required multiline minRows={2} label="سبب الإلغاء والحل المالي" value={supplyResolution.reason} onChange={event => setSupplyResolution({ ...supplyResolution, reason: event.target.value })} />
           </Stack></DialogContent>
-          <DialogActions><Button onClick={() => setSupplyResolutionTarget(null)} disabled={saving}>إلغاء</Button><Button type="submit" variant="contained" disabled={saving || !supplyResolution.reason.trim()}>تأكيد الحل المالي</Button></DialogActions>
+          <DialogActions><Button onClick={() => setSupplyResolutionTarget(null)} disabled={saving}>تراجع</Button><Button type="submit" variant="contained" disabled={saving || !supplyResolution.reason.trim()}>تأكيد الحل المالي</Button></DialogActions>
         </Box>
       </Dialog>
-      <ConfirmDialog open={Boolean(pendingDelete)} title="تأكيد حذف السجل" message="سيتم حذف السجل نهائيًا. هل تريد المتابعة؟" onCancel={() => setPendingDelete(null)} onConfirm={() => void confirmRemove()} />
+      <Dialog open={Boolean(pendingDelete)} onClose={() => !saving && setPendingDelete(null)} fullWidth maxWidth="xs">
+        <DialogTitle>تأكيد إلغاء السجل</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2}>
+            <Alert severity="warning">سيتم إلغاء أثر هذا السجل ماليًا مع الاحتفاظ بسجل التدقيق. يرجى كتابة سبب الإلغاء.</Alert>
+            <TextField
+              autoFocus
+              required
+              fullWidth
+              multiline
+              minRows={2}
+              label="سبب الإلغاء"
+              value={deleteReason}
+              onChange={(e) => setDeleteReason(e.target.value)}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPendingDelete(null)} disabled={saving}>تراجع</Button>
+          <Button color="error" variant="contained" disabled={saving || !deleteReason.trim()} onClick={() => void confirmRemove()}>
+            تأكيد الإلغاء
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

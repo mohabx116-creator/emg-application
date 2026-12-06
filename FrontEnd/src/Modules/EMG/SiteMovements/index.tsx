@@ -521,14 +521,15 @@ export default function EmgSiteMovements() {
     setPendingDelete(movement);
   };
 
-  const confirmDeleteMovement = async () => {
+  const confirmDeleteMovement = async (reason?: string) => {
     const movement = pendingDelete;
     if (!movement) return;
+    if (!movement.invoiceId && !reason?.trim()) return;
     setPendingDelete(null);
     setMessage(null);
     try {
       if (movement.invoiceId) await deleteEmgSupplierInvoice(movement.invoiceId);
-      else await deleteEmgTransaction('site-movement', movement.id);
+      else await deleteEmgTransaction('site-movement', movement.id, reason!.trim());
       await invalidateEmgFinancialCaches();
       setMessage({
         severity: 'success',
@@ -935,8 +936,10 @@ export default function EmgSiteMovements() {
             ? `هذه الحركة مرتبطة بفاتورة مورد رقم #${pendingDelete.invoiceId}. سيؤدي هذا الإجراء إلى إلغاء الفاتورة بالكامل بكل بنودها (إن لم توجد دفعات تمنع ذلك). لتعديل بند واحد فقط، افتح التفاصيل لتسجيل تصحيح محاسبي.`
             : 'سيتم تنفيذ إلغاء/عكس مالي مدقق لهذه الحركة وإخراجها من الأرصدة المرحّلة مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟'
         }
+        confirmLabel="تأكيد الإلغاء"
+        requireReason={!pendingDelete?.invoiceId}
         onCancel={() => setPendingDelete(null)}
-        onConfirm={() => void confirmDeleteMovement()}
+        onConfirm={(reason) => void confirmDeleteMovement(reason)}
       />
     </>
   );

@@ -281,14 +281,15 @@ export default function EmgSiteMovementDetails() {
     if (!canDelete || !movement) return;
     setConfirmRemoveOpen(true);
   };
-  const confirmRemovePermanently = async () => {
-    setConfirmRemoveOpen(false);
+  const confirmRemovePermanently = async (reason?: string) => {
     if (!canDelete || !movement) return;
+    if (!movement.invoiceId && !reason?.trim()) return;
+    setConfirmRemoveOpen(false);
     setBusy(true);
     setMessage(null);
     try {
       if (movement.invoiceId) await deleteEmgSupplierInvoice(movement.invoiceId);
-      else await deleteEmgTransaction('site-movement', movement.id);
+      else await deleteEmgTransaction('site-movement', movement.id, reason!.trim());
       await invalidateEmgFinancialCaches().catch(() => undefined);
       navigate(`/emg/projects/${movement.projectId}/movements`);
     } catch (error: any) {
@@ -349,15 +350,15 @@ export default function EmgSiteMovementDetails() {
     setPendingSettlementCancel(settlement);
   };
 
-  const confirmCancelSettlement = async () => {
+  const confirmCancelSettlement = async (reason?: string) => {
     const settlement = pendingSettlementCancel;
+    if (!canDelete || !settlement || !reason?.trim()) return;
     setPendingSettlementCancel(null);
-    if (!canDelete || !settlement) return;
     setBusy(true);
     setMessage(null);
     try {
-      await deleteEmgTransaction('site-settlement', settlement.id);
-      setMessage({ severity: 'success', text: 'تم إلغاء التسوية وإعادة احتساب الرصيد.' });
+      await deleteEmgTransaction('site-settlement', settlement.id, reason.trim());
+      setMessage({ severity: 'success', text: 'تم إلغاء التسوية وإعادة احتساب الرصيد مع الاحتفاظ بسجل التدقيق.' });
       await invalidateEmgFinancialCaches().catch(() => undefined);
       await load();
     } catch (error: any) {
@@ -739,15 +740,19 @@ export default function EmgSiteMovementDetails() {
             ? `هذه الحركة مرتبطة بفاتورة مورد رقم #${movement.invoiceId}. سيؤدي هذا الإجراء إلى إلغاء الفاتورة بالكامل بكل بنودها (إن لم توجد دفعات تمنع ذلك).`
             : 'سيتم تنفيذ إلغاء/عكس مالي مدقق لهذه الحركة وإخراجها من الأرصدة المرحّلة مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟'
         }
+        confirmLabel="تأكيد الإلغاء"
+        requireReason={!movement.invoiceId}
         onCancel={() => setConfirmRemoveOpen(false)}
-        onConfirm={() => void confirmRemovePermanently()}
+        onConfirm={(reason) => void confirmRemovePermanently(reason)}
       />
       <ConfirmDialog
         open={Boolean(pendingSettlementCancel)}
         title="تأكيد إلغاء التسوية"
         message="سيؤدي إلغاء هذه التسوية إلى إعادة احتساب الرصيد المستحق للحركة وتحديث الأرصدة. هل تريد المتابعة؟"
+        confirmLabel="تأكيد الإلغاء"
+        requireReason
         onCancel={() => setPendingSettlementCancel(null)}
-        onConfirm={() => void confirmCancelSettlement()}
+        onConfirm={(reason) => void confirmCancelSettlement(reason)}
       />
     </Box>
   );

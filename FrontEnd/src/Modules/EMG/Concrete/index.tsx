@@ -1,4 +1,4 @@
-import { useEmgSuppliersCache } from 'hooks/useEmgData';
+import { invalidateEmgFinancialCaches, useEmgSuppliersCache } from 'hooks/useEmgData';
 import { useActiveProject } from 'contexts/ActiveProjectContext';
 import { getLocalIsoDate } from 'utils/emgFormatting';
 import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
@@ -146,17 +146,18 @@ export default function EmgConcrete() {
     setPendingDelete(record);
   };
 
-  const confirmDeleteRecord = async () => {
+  const confirmDeleteRecord = async (reason?: string) => {
     const record = pendingDelete;
-    if (!record) return;
+    if (!record || !reason?.trim()) return;
     setPendingDelete(null);
     setMessage(null);
     try {
-      await deleteEmgTransaction('concrete', record.id);
-      setMessage({ severity: 'success', text: 'تم حذف سجل الخرسانة نهائيًا.' });
+      await deleteEmgTransaction('concrete', record.id, reason.trim());
+      setMessage({ severity: 'success', text: 'تم إلغاء سجل الخرسانة ماليًا مع الاحتفاظ بسجل التدقيق وتحديث الأرصدة.' });
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       load();
     } catch (error: any) {
-      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر حذف السجل.' });
+      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر إلغاء السجل.' });
     }
   };
 
@@ -441,8 +442,10 @@ export default function EmgConcrete() {
         open={Boolean(pendingDelete)}
         title="تأكيد إلغاء سجل الخرسانة"
         message="سيتم تنفيذ إلغاء مالي مدقق لهذا السجل وإخراجه من الأرصدة المرحّلة مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟"
+        confirmLabel="تأكيد الإلغاء"
+        requireReason
         onCancel={() => setPendingDelete(null)}
-        onConfirm={() => void confirmDeleteRecord()}
+        onConfirm={(reason) => void confirmDeleteRecord(reason)}
       />
     </>
   );

@@ -89,6 +89,7 @@ import {
 } from 'api/emg';
 import { invalidateEmgFinancialCaches, useEmgProjectsCache } from 'hooks/useEmgData';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
+import FinancialResolutionDialog, { type FinancialResolutionSuccess } from 'ui-component/emg/FinancialResolutionDialog';
 import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 
 type DraftLineInput = {
@@ -191,6 +192,7 @@ export default function ContractorStatements() {
   const [editPaymentDate, setEditPaymentDate] = useState(getLocalIsoDate());
   const [editPaymentReference, setEditPaymentReference] = useState('');
   const [pendingCancelPayment, setPendingCancelPayment] = useState<EmgContractorPayment | null>(null);
+  const [resolutionPayment, setResolutionPayment] = useState<EmgContractorPayment | null>(null);
   const [resolutionStatement, setResolutionStatement] = useState<EmgContractorStatement | null>(null);
   const [resolutionMode, setResolutionMode] = useState<'deduction' | 'work' | 'cancel' | 'credit'>('cancel');
   const [resolutionAmount, setResolutionAmount] = useState('');
@@ -681,8 +683,46 @@ export default function ContractorStatements() {
 
   const cancelPayment = (payment: EmgContractorPayment) => {
     if (!canCancelPayment) return;
+    if (payment.status === 'مرحّل' || payment.status === 'معتمد') {
+      setResolutionPayment(payment);
+      return;
+    }
     setPendingCancelPayment(payment);
   };
+
+  const handlePaymentResolutionSuccess = async (result: FinancialResolutionSuccess) => {
+    const successText =
+      result.resolutionType === 'refund'
+        ? 'تم تسجيل استرداد المبلغ وتحديث حساب المقاول والعهدة.'
+        : result.resolutionType === 'credit'
+          ? 'تم تسجيل المبلغ كرصيد متاح لدى المقاول ويمكن تطبيقه على كشف آخر.'
+          : result.resolutionType === 'reversal'
+            ? 'تم إلغاء الدفعة المسجلة بالخطأ وإعادة احتساب الأرصدة.'
+            : 'تم إعادة تخصيص المبلغ على كشف المقاول المستهدف دون إنشاء دفعة نقدية جديدة.';
+    setMessage(successText);
+    await invalidateEmgFinancialCaches().catch(() => undefined);
+    await load();
+  };
+
+  const eligibleReallocationStatements = useMemo(() => {
+    if (!resolutionPayment || !selectedAccount) return [];
+    return selectedAccount.statements
+      .filter((stmt) => {
+        if (stmt.status === 'ملغى') return false;
+        if (stmt.id === resolutionPayment.contractorStatementId) return false;
+        if (stmt.projectId !== resolutionPayment.projectId) return false;
+        if (stmt.currency !== resolutionPayment.currency) return false;
+        const remaining = Math.max(0, Number(stmt.netAmount ?? 0));
+        return remaining > 0;
+      })
+      .map((stmt) => ({
+        id: stmt.id,
+        label: `كشف #${stmt.id} — ${stmt.projectName || projectNameById.get(stmt.projectId) || `مشروع #${stmt.projectId}`}`,
+        remainingAmount: Math.max(0, Number(stmt.netAmount ?? 0)),
+        projectId: stmt.projectId,
+        currency: stmt.currency
+      }));
+  }, [resolutionPayment, selectedAccount, projectNameById]);
 
   const confirmCancelPayment = async () => {
     const payment = pendingCancelPayment;
@@ -723,10 +763,10 @@ export default function ContractorStatements() {
   };
 
   const executeStatementResolution = async () => {
-    if (!resolutionStatement || !resolutionPreview || !resolutionReason.trim() || saving) return;
+    if ((resolutionMode !== 'credit' && !resolutionStatement) || !resolutionPreview || !resolutionReason.trim() || saving) return;
     setSaving(true);
     try {
-      if (resolutionMode === 'deduction') {
+      if (resolutionMode === 'deduction' && resolutionStatement) {
         await correctEmgTransaction('contractor-statement', resolutionStatement.id, { DeductionsAmount: Number(resolutionAmount) }, resolutionReason.trim(), resolutionPreview.stateVersion);
         setMessage('تم تصحيح خصم الكشف دون تغيير الأعمال المعترف بها.');
       } else if (resolutionMode === 'work') {
@@ -735,16 +775,16 @@ export default function ContractorStatements() {
       } else if (resolutionMode === 'credit') {
         if (!resolutionTargetId) throw new Error('اختر كشف المقاول المستهدف.');
         const source = selectedAccount?.accountSources.find(item => item.sourceType === 'contractor-credit' && item.paid > 0);
-        if (!source) throw new Error('لا يوجد رصيد مقاول متاح.');
+        if (!source) throw new Error('لا يوجد رصيد متاح لدى المقاول.');
         await consumeEmgCredit(source.sourceId, Number(resolutionAmount), resolutionReason.trim(), 'contractor-statement', Number(resolutionTargetId));
-        setMessage('تم تطبيق رصيد المقاول على الكشف المحدد.');
-      } else {
+        setMessage('تم تطبيق الرصيد المتاح لدى المقاول على الكشف المحدد دون إنشاء دفعة نقدية جديدة.');
+      } else if (resolutionStatement) {
         const paid = Math.max(0, Number(resolutionStatement.previousPaymentsAmount || 0));
         const refund = Number(resolutionRefund); const credit = Number(resolutionCredit);
-        if (!Number.isFinite(refund) || !Number.isFinite(credit) || refund < 0 || credit < 0 || Math.round((refund + credit) * 100) / 100 !== Math.round(paid * 100) / 100) throw new Error('يجب أن يساوي مجموع refund والائتمان إجمالي المدفوع.');
+        if (!Number.isFinite(refund) || !Number.isFinite(credit) || refund < 0 || credit < 0 || Math.round((refund + credit) * 100) / 100 !== Math.round(paid * 100) / 100) throw new Error('يجب أن يساوي مجموع المبلغ المسترد والرصيد المتبقي لدى المقاول إجمالي المدفوع.');
         const resolutions = [refund > 0 ? { resolutionType: 'refund', amount: refund, currency: resolutionStatement.currency, reason: resolutionReason.trim(), directOwnerRecipient: false } : null, credit > 0 ? { resolutionType: 'credit', amount: credit, currency: resolutionStatement.currency, reason: resolutionReason.trim(), directOwnerRecipient: false } : null].filter(Boolean);
         await cancelEmgContractorStatementWithResolution(resolutionStatement.id, { reason: resolutionReason.trim(), previewStateVersion: resolutionPreview.stateVersion, cancelUnderlyingWork: resolutionUnderlying, resolutions });
-        setMessage('تم إلغاء كشف المقاول وتسجيل الحل المالي مع الحفاظ على السجل.');
+        setMessage('تم إلغاء كشف المقاول وتسجيل الحل المالي مع الاحتفاظ بسجل التدقيق.');
       }
       setResolutionStatement(null); setResolutionPreview(null);
       await invalidateEmgFinancialCaches().catch(() => undefined); await load();
@@ -1113,7 +1153,7 @@ export default function ContractorStatements() {
                                   <TableCell align="center">
                                     {src.sourceType === 'contractor-credit' && src.paid > 0 && canCorrectPayment ? (
                                       <Button size="small" variant="outlined" color="warning" onClick={() => { setResolutionStatement(null); setResolutionMode('credit'); setResolutionAmount(String(src.paid)); setResolutionReason(''); setResolutionPreview({ stateVersion: 'credit' }); setResolutionTargetId(cStatements.find(stmt => stmt.status !== 'ملغى')?.id || ''); }} sx={{ borderRadius: 2, fontWeight: 700 }}>
-                                        تطبيق الائتمان
+                                        تطبيق الرصيد المتاح
                                       </Button>
                                     ) : src.outstanding > 0 && canPay ? (
                                       <Button size="small" variant="outlined" color="success" onClick={() => openPayment(src)} sx={{ borderRadius: 2, fontWeight: 700 }}>
@@ -1337,7 +1377,15 @@ export default function ContractorStatements() {
                                   <IconPaperclip size={16} />
                                 </IconButton>
                                 {payment.status !== 'ملغى' && canCorrectPayment && <IconButton size="small" aria-label="تصحيح الدفعة" onClick={() => openPaymentCorrection(payment)}><IconEdit size={16} /></IconButton>}
-                                {payment.status !== 'ملغى' && canCancelPayment && <Button size="small" color="error" onClick={() => cancelPayment(payment)}>إلغاء</Button>}
+                                {payment.status !== 'ملغى' && canCancelPayment && (
+                                  <Button
+                                    size="small"
+                                    color={payment.status === 'مرحّل' || payment.status === 'معتمد' ? 'warning' : 'error'}
+                                    onClick={() => cancelPayment(payment)}
+                                  >
+                                    {payment.status === 'مرحّل' || payment.status === 'معتمد' ? 'معالجة الدفعة' : 'إلغاء'}
+                                  </Button>
+                                )}
                               </Stack>
                             </TableCell>
                           </TableRow>
@@ -1517,7 +1565,7 @@ export default function ContractorStatements() {
         <DialogContent dividers>
           <Stack spacing={1.5} sx={{ pt: 1 }}>
             <Alert severity="info">
-              {resolutionMode === 'deduction' ? 'خصم الكشف يغيّر صافي الالتزام فقط ولا يخفض قيمة الأعمال المعترف بها.' : resolutionMode === 'work' ? 'هذا التصحيح يغيّر العمل المصدر ويزامن سطور الكشف ذريًا.' : resolutionMode === 'credit' ? 'سيُطبّق الائتمان على كشف مقاول مؤهل دون إنشاء دفعة نقدية جديدة.' : 'اختر هل الإلغاء إداري للكشف فقط أم يشمل الالتزام والعمل المصدر.'}
+              {resolutionMode === 'deduction' ? 'خصم الكشف يغيّر صافي الالتزام فقط ولا يخفض قيمة الأعمال المعترف بها.' : resolutionMode === 'work' ? 'هذا التصحيح يغيّر العمل المصدر ويزامن سطور الكشف تلقائيًا.' : resolutionMode === 'credit' ? 'سيُخصم المبلغ من الرصيد المتاح لدى المقاول ويُطبّق على الكشف المحدد دون إنشاء دفعة نقدية جديدة.' : 'اختر هل الإلغاء إداري للكشف فقط أم يشمل الالتزام والعمل المصدر.'}
             </Alert>
             {resolutionMode === 'deduction' || resolutionMode === 'work' ? <TextField fullWidth required type="number" label={resolutionMode === 'deduction' ? 'قيمة الخصم' : 'قيمة العمل المصدر'} value={resolutionAmount} onChange={(e) => { setResolutionAmount(e.target.value); setResolutionPreview(null); }} inputProps={{ min: 0, step: 0.01 }} /> : null}
             {resolutionMode === 'cancel' ? <>
@@ -1526,7 +1574,7 @@ export default function ContractorStatements() {
               <FormControl fullWidth size="small"><InputLabel>نطاق الإلغاء</InputLabel><Select value={resolutionUnderlying ? 'underlying' : 'statement'} label="نطاق الإلغاء" onChange={(e) => setResolutionUnderlying(e.target.value === 'underlying')}><MenuItem value="statement">إلغاء الكشف فقط</MenuItem><MenuItem value="underlying">إلغاء الكشف والعمل المصدر</MenuItem></Select></FormControl>
             </> : null}
             {resolutionMode === 'credit' ? <FormControl fullWidth size="small"><InputLabel>الكشف المستهدف</InputLabel><Select value={resolutionTargetId} label="الكشف المستهدف" onChange={(e) => setResolutionTargetId(Number(e.target.value))}>{(selectedAccount?.statements || []).filter(stmt => stmt.status !== 'ملغى').map(stmt => <MenuItem key={stmt.id} value={stmt.id}>كشف #{stmt.id} · {formatEmgMoney(stmt.netAmount, stmt.currency)}</MenuItem>)}</Select></FormControl> : null}
-            {resolutionMode === 'credit' ? <TextField fullWidth required type="number" label="مبلغ الائتمان" value={resolutionAmount} onChange={(e) => setResolutionAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} /> : null}
+            {resolutionMode === 'credit' ? <TextField fullWidth required type="number" label="المبلغ المستخدم من الرصيد" value={resolutionAmount} onChange={(e) => setResolutionAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} /> : null}
             <TextField fullWidth required multiline minRows={2} label="سبب العملية (إجباري)" value={resolutionReason} onChange={(e) => { setResolutionReason(e.target.value); if (resolutionMode !== 'credit') setResolutionPreview(null); }} />
             {resolutionPreview && resolutionMode !== 'credit' && <Alert severity={resolutionPreview.requiresResolution ? 'warning' : 'success'}>المعاينة: القيمة المقترحة {formatEmgMoney(resolutionPreview.proposedAmount, resolutionStatement?.currency || 'EGP')} · المدفوع {formatEmgMoney(resolutionPreview.existingPayments, resolutionStatement?.currency || 'EGP')} · المتبقي {formatEmgMoney(resolutionPreview.remainingLiability, resolutionStatement?.currency || 'EGP')}</Alert>}
           </Stack>
@@ -1537,6 +1585,23 @@ export default function ContractorStatements() {
           <Button variant="contained" onClick={() => void executeStatementResolution()} disabled={saving || !resolutionReason.trim() || !resolutionPreview}>تنفيذ</Button>
         </DialogActions>
       </Dialog>
+
+      {resolutionPayment && (
+        <FinancialResolutionDialog
+          open={Boolean(resolutionPayment)}
+          onClose={() => setResolutionPayment(null)}
+          entityType="contractor-payment"
+          entityId={resolutionPayment.id}
+          projectId={resolutionPayment.projectId}
+          paymentAmount={resolutionPayment.amount}
+          currency={resolutionPayment.currency || 'EGP'}
+          partyLabel="المقاول"
+          targetEntityType="contractor-statement"
+          targetEntityLabel="كشف المقاول"
+          eligibleTargets={eligibleReallocationStatements}
+          onSuccess={handlePaymentResolutionSuccess}
+        />
+      )}
 
       <ConfirmDialog
         open={Boolean(pendingCancelPayment)}

@@ -35,7 +35,7 @@ import MainCard from 'ui-component/cards/MainCard';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import { createEmgAdvance, deleteEmgTransaction, EmgAdvance, EmgAdvanceLedger, getEmgAdvanceLedger, uploadEmgAttachment } from 'api/emg';
 import useAuth from 'hooks/useAuth';
-import { invalidateEmgCache, useEmgProjectsCache } from 'hooks/useEmgData';
+import { invalidateEmgCache, invalidateEmgFinancialCaches, useEmgProjectsCache } from 'hooks/useEmgData';
 import { useActiveProject } from 'contexts/ActiveProjectContext';
 import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 import FinancialSummary from '../FinancialSummary';
@@ -223,17 +223,17 @@ export default function EmgAdvances() {
     setPendingDelete(advance);
   };
 
-  const confirmRemove = async () => {
+  const confirmRemove = async (reason?: string) => {
     const advance = pendingDelete;
-    if (!advance) return;
+    if (!advance || !reason?.trim()) return;
     setPendingDelete(null);
     try {
-      await deleteEmgTransaction('advance-payment', advance.id);
-      setMessage({ severity: 'success', text: 'تم حذف الدفعة نهائيًا.' });
-      await Promise.all([invalidateEmgCache('emg/advances'), invalidateEmgCache('emg/projects')]);
+      await deleteEmgTransaction('advance-payment', advance.id, reason.trim());
+      setMessage({ severity: 'success', text: 'تم إلغاء الدفعة ماليًا مع الاحتفاظ بسجل التدقيق وتحديث الأرصدة.' });
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       load();
     } catch (e: any) {
-      setMessage({ severity: 'error', text: e?.message || 'تعذر حذف الدفعة. قد توجد تخصيصات مرتبطة بها.' });
+      setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر إلغاء الدفعة. قد توجد تخصيصات مرتبطة بها.' });
     }
   };
 
@@ -1225,10 +1225,12 @@ export default function EmgAdvances() {
       </Dialog>
       <ConfirmDialog
         open={Boolean(pendingDelete)}
-        title="تأكيد حذف الدفعة"
-        message="سيتم حذف الدفعة نهائيًا وإزالة آثارها غير المرتبطة. هل تريد المتابعة؟"
+        title="تأكيد إلغاء الدفعة"
+        message="سيتم إلغاء الأثر المالي لهذه الدفعة مع الاحتفاظ بسجل التدقيق. إذا كانت هناك تخصيصات نشطة مرتبطة بها فيلزم إلغاؤها أولًا."
+        confirmLabel="تأكيد الإلغاء"
+        requireReason
         onCancel={() => setPendingDelete(null)}
-        onConfirm={() => void confirmRemove()}
+        onConfirm={(reason) => void confirmRemove(reason)}
       />
     </Box>
   );
