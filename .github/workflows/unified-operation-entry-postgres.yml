@@ -351,6 +351,9 @@ jobs:
       - name: Apply migrations
         env:
           ConnectionStrings__EmgDb: Host=127.0.0.1;Port=55438;Database=emg_user_archival_ci;Username=emg_user_archival_ci;Password=emg_user_archival_ci_password
+          EMG_MIGRATION_HOST: 127.0.0.1
+          EMG_MIGRATION_PORT: 55438
+          EMG_MIGRATION_DATABASE: emg_user_archival_ci
         run: |
           dotnet tool install --global dotnet-ef --version 10.0.4 --add-source https://api.nuget.org/v3/index.json
           export PATH="$PATH:$HOME/.dotnet/tools"
@@ -379,5 +382,5 @@ jobs:
         with:
           name: pro04b-user-archival-${{ github.sha }}
           path: /tmp/emg-pro04b-api.log
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
