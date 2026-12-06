@@ -409,7 +409,8 @@ try {
   await page.getByText(new RegExp(`كشف #${uiTarget.id}`)).waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('tab', { name: /نظرة عامة/ }).click();
   await page.getByRole('button', { name: 'تطبيق الائتمان', exact: true }).click();
-  resolutionDialog = page.getByRole('dialog').last();
+  resolutionDialog = page.getByRole('dialog').filter({ hasText: 'سيُطبّق الائتمان على كشف مقاول مؤهل' }).last();
+  await resolutionDialog.waitFor({ state: 'visible', timeout: 10000 });
   await resolutionDialog.getByRole('combobox', { name: 'الكشف المستهدف' }).click();
   await page.getByRole('option', { name: new RegExp(`كشف #${uiTarget.id}`) }).click();
   await resolutionDialog.getByLabel('مبلغ الائتمان').fill('25000');
