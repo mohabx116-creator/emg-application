@@ -287,6 +287,7 @@ export default function EmgUsers() {
       load();
     } catch (error: any) {
       setMessage({ type: 'error', text: error?.response?.data?.message || 'تعذر حذف الحساب.' });
+      load();
     }
   };
 
