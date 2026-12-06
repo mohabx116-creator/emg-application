@@ -1,5 +1,13 @@
 # PRO-07.1-B — Account API contract and acceptance
 
+## Slice C local checkpoint — incomplete
+
+Baseline `67f02edabb7ed8b7496a60ce3007b08ccebd9b85`: all four GitHub workflows independently checked successful (runs 47714903754, 47714903841, 47714903889, 47714903786).
+
+Added `PartyAccountPeriod` as a pure projection of canonical dated effects, with inclusive business dates, Africa/Cairo instant conversion, currency separation, and explicit null opening/closing balances when history is incomplete. Two focused Release tests passed, zero failed/skipped: 20000 opening + 30000 obligations - 15000 settlements = 35000 closing; credit application affects settlement without cash. These are unit tests, not PostgreSQL/HTTP acceptance.
+
+Continuation: complete contract/reporting-standard review; implement canonical source/event adapters with reliable correction/cancellation reconstruction or explicit incompleteness; then Level 3 scoped controllers, independent category pagination, RTL XLSX export, real PostgreSQL/API/cell acceptance and full backend regressions. No Level 3 HTTP route or export exists at this checkpoint. Do not treat the pure projection as evidence that legacy financial history can be reconstructed. No new production access or frontend work.
+
 ## Current acceptance — 2026-12-07
 
 This section supersedes the earlier implementation checkpoints below. Slice B implements only Levels 1 and 2. No migrations, frontend changes, production access, Level 3 or new XLSX implementation.
