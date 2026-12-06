@@ -235,6 +235,7 @@ export default function EmgUsers() {
   };
 
   const [pendingUserAction, setPendingUserAction] = useState<{ kind: 'disable' | 'delete'; item: EmgUser } | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
 
   const executeToggleActive = async (item: EmgUser) => {
     const actionLabel = item.isActive ? 'تعطيل' : 'تفعيل';
@@ -264,6 +265,7 @@ export default function EmgUsers() {
   const canDelete = (item: EmgUser) => (user?.role === 'admin' || user?.roles?.includes('admin')) &&
     item.id !== Number(user?.id) && !item.roles.includes('admin');
   const deleteUnused = (item: EmgUser) => {
+    setDeleteReason('');
     setPendingUserAction({ kind: 'delete', item });
   };
   const confirmUserAction = async () => {
@@ -274,8 +276,13 @@ export default function EmgUsers() {
       await executeToggleActive(action.item);
       return;
     }
+    if (!deleteReason.trim()) {
+      setPendingUserAction(action);
+      setMessage({ type: 'error', text: 'اكتب سبب أرشفة الحساب أولًا.' });
+      return;
+    }
     try {
-      await deleteUnusedEmgUser(action.item.id);
+      await deleteUnusedEmgUser(action.item.id, deleteReason.trim());
       setMessage({ type: 'success', text: 'تم أرشفة حساب المستخدم وإبطال بيانات الدخول مع الحفاظ على السجل المالي.' });
       load();
     } catch (error: any) {
@@ -638,17 +645,38 @@ export default function EmgUsers() {
         </DialogActions>
       </Dialog>
       <ConfirmDialog
-        open={Boolean(pendingUserAction)}
-        title={pendingUserAction?.kind === 'disable' ? 'تأكيد تعطيل الحساب' : 'تأكيد حذف الحساب'}
+        open={Boolean(pendingUserAction && pendingUserAction.kind === 'disable')}
+        title="تأكيد تعطيل الحساب"
         message={
-          pendingUserAction?.kind === 'disable'
-            ? `هل تريد تعطيل حساب «${pendingUserAction.item.displayName}»؟ لن يتمكن المستخدم من تسجيل الدخول بعد التعطيل.`
-            : `هل تريد حذف حساب «${pendingUserAction?.item.displayName || ''}» نهائيًا؟`
+          `هل تريد تعطيل حساب «${pendingUserAction?.item.displayName || ''}»؟ لن يتمكن المستخدم من تسجيل الدخول بعد التعطيل.`
         }
-        confirmLabel={pendingUserAction?.kind === 'disable' ? 'تعطيل الحساب' : 'حذف نهائي'}
+        confirmLabel="تعطيل الحساب"
         onCancel={() => setPendingUserAction(null)}
         onConfirm={() => void confirmUserAction()}
       />
+      <Dialog open={Boolean(pendingUserAction && pendingUserAction.kind === 'delete')} onClose={() => setPendingUserAction(null)} fullWidth maxWidth="sm">
+        <DialogTitle>حذف حساب المستخدم</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2} sx={{ pt: 0.5 }}>
+            <Typography>سيتم حذف بيانات الدخول والصلاحيات الخاصة بالمستخدم «{pendingUserAction?.item.displayName || ''}»، مع الاحتفاظ بالعمليات المالية التي سجلها.</Typography>
+            <TextField
+              autoFocus
+              fullWidth
+              required
+              label="سبب الأرشفة والإيقاف"
+              value={deleteReason}
+              onChange={(event) => setDeleteReason(event.target.value)}
+              helperText="اكتب سببًا واضحًا قبل تأكيد الإجراء."
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPendingUserAction(null)} color="inherit">إلغاء</Button>
+          <Button onClick={() => void confirmUserAction()} disabled={!deleteReason.trim() || saving} variant="contained" color="error">
+            حذف الحساب
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

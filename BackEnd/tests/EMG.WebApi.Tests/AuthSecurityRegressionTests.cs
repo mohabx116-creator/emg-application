@@ -282,6 +282,42 @@ public sealed class AuthSecurityRegressionTests
     }
 
     [Fact]
+    public async Task ArchivalRemovesOnlyTheDeletedUsersPersonalProfileImage()
+    {
+        await using var db = CreateSqliteDb();
+        var root = Path.Combine(Path.GetTempPath(), "emg-profile-" + Guid.NewGuid().ToString("N"));
+        var personalDirectory = Path.Combine(root, "uploads", "profiles", "2");
+        var otherDirectory = Path.Combine(root, "uploads", "profiles", "3");
+        Directory.CreateDirectory(personalDirectory);
+        Directory.CreateDirectory(otherDirectory);
+        var personal = Path.Combine(personalDirectory, "avatar.png");
+        var other = Path.Combine(otherDirectory, "avatar.png");
+        var company = Path.Combine(root, "uploads", "company.pdf");
+        File.WriteAllText(personal, "personal");
+        File.WriteAllText(other, "other");
+        File.WriteAllText(company, "company");
+        try
+        {
+            var admin = new AppUser { Id = 1, UserName = "profile-admin", Email = "profile-admin@example.test", IsActive = true };
+            var target = new AppUser { Id = 2, UserName = "profile-target", Email = "profile-target@example.test", IsActive = true, ProfileImagePath = "uploads/profiles/2/avatar.png" };
+            db.Users.AddRange(admin, target);
+            await db.SaveChangesAsync();
+            var users = new UsersService(db, new PasswordHasher<AppUser>(), new AuthSessionService(db), new TestEnvironment(root));
+
+            var result = await users.DeleteAccountAsync(target.Id, admin.Id, new DeleteUserRequest("اختبار تنظيف الصورة الشخصية", true), default);
+
+            Assert.True(result?.Success);
+            Assert.False(File.Exists(personal));
+            Assert.True(File.Exists(other));
+            Assert.True(File.Exists(company));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
     public async Task UserCreationRequiresAnExplicitTemporaryPassword()
     {
         await using var db = CreateSqliteDb();
@@ -390,5 +426,15 @@ public sealed class AuthSecurityRegressionTests
         public Task<AppUser?> ValidateAsync(string secret, CancellationToken cancellationToken) => Task.FromResult<AppUser?>(null);
         public Task RevokeAsync(string secret, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task RevokeAllAsync(int userId, CancellationToken cancellationToken) { RevokedUserId = userId; return Task.CompletedTask; }
+    }
+
+    private sealed class TestEnvironment(string root) : Microsoft.AspNetCore.Hosting.IWebHostEnvironment
+    {
+        public string ApplicationName { get; set; } = "EMG.WebApi.Tests";
+        public string EnvironmentName { get; set; } = "Testing";
+        public string WebRootPath { get; set; } = root;
+        public Microsoft.Extensions.FileProviders.IFileProvider WebRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
+        public string ContentRootPath { get; set; } = root;
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
     }
 }

@@ -188,9 +188,12 @@ public sealed class UsersService(
         // Historical custody rows retain their composite assignment identity.  The
         // assignment is made inactive below; it must still be included in the
         // preflight even when it is no longer an active project grant.
-        foreach (var projectId in target.ProjectAssignments.Select(item => item.ProjectId).Distinct())
+        foreach (var projectId in target.ProjectAssignments.Select(item => item.ProjectId).Distinct().OrderBy(item => item))
+        {
+            await CustodyAssignmentGuard.LockProjectAsync(db, projectId, ct);
             if (await CustodyAssignmentGuard.HasOpenPositionAsync(db, projectId, userId, ct))
                 return new(false, $"توجد عهدة مالية مفتوحة في المشروع {projectId}.", 0);
+        }
 
         var historyCount = await CountAccountHistoryAsync(userId, ct);
         await sessions.RevokeAllAsync(userId, ct);
@@ -225,7 +228,7 @@ public sealed class UsersService(
         // The database archival is authoritative.  Remove only the validated
         // personal image after commit so a file-system failure cannot roll back
         // or partially commit the account archival transaction.
-        DeleteProfileImageSafely(personalProfileImage, environment);
+        DeleteProfileImageSafely(personalProfileImage, target.Id, environment);
         return new(true, null, historyCount);
     }
 
@@ -250,16 +253,22 @@ public sealed class UsersService(
         return total;
     }
 
-    private static void DeleteProfileImageSafely(string? relativePath, IWebHostEnvironment? environment)
+    private static void DeleteProfileImageSafely(string? relativePath, int userId, IWebHostEnvironment? environment)
     {
         if (environment is null || string.IsNullOrWhiteSpace(relativePath)) return;
-        var uploadsRoot = Path.GetFullPath(Path.Combine(environment.ContentRootPath, "uploads"));
+        var relativeParts = relativePath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (relativeParts.Length < 4 || !relativeParts[0].Equals("uploads", StringComparison.OrdinalIgnoreCase) ||
+            !relativeParts[1].Equals("profiles", StringComparison.OrdinalIgnoreCase)) return;
+        var userFolder = relativeParts[2];
+        if (!int.TryParse(userFolder, out var folderUserId) || folderUserId != userId) return;
+        var profilesRoot = Path.GetFullPath(Path.Combine(environment.ContentRootPath, "uploads", "profiles", userFolder));
         var candidate = Path.GetFullPath(Path.Combine(environment.ContentRootPath, relativePath));
-        var allowedPrefix = uploadsRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var allowedPrefix = profilesRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (!candidate.StartsWith(allowedPrefix, StringComparison.OrdinalIgnoreCase)) return;
         try
         {
-            if (File.Exists(candidate)) File.Delete(candidate);
+            if (!File.Exists(candidate) || (File.GetAttributes(candidate) & FileAttributes.ReparsePoint) != 0) return;
+            File.Delete(candidate);
         }
         catch (IOException)
         {

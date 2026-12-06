@@ -1235,7 +1235,8 @@ export async function uploadEmgProfileImage(file: File): Promise<EmgProfile> {
 export async function getEmgUsers(): Promise<EmgUser[]> {
   return (await axios.get<EmgUser[]>('/api/users')).data;
 }
-export async function deleteUnusedEmgUser(userId: number, reason = 'حذف إداري مؤكد من شاشة إدارة المستخدمين'): Promise<void> {
+export async function deleteUnusedEmgUser(userId: number, reason: string): Promise<void> {
+  if (!reason.trim()) throw new Error('سبب الأرشفة مطلوب.');
   await axios.delete(`/api/users/${userId}`, { data: { reason, confirm: true } });
 }
 export async function createEmgUser(payload: Record<string, unknown>): Promise<EmgUser> {
