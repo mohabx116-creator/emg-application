@@ -2,6 +2,10 @@
 
 هذه الوثائق هي مرجع مرحلة التحليل والتصميم قبل التنفيذ.
 
+## Start here — ChatGPT continuation
+
+- [EMG-ChatGPT-Handoff.md](./EMG-ChatGPT-Handoff.md) — طريقة شغلنا مع ChatGPT وCodex وAntigravity، قواعد التطوير والقبول والنشر، ترتيب المراحل وآخر نقطة توقف. اقرأ هذا الملف عند استكمال المشروع من شات جديد. الحالة الموجودة أدناه تاريخية؛ راجع أحدث checkpoint في ملف الـhandoff.
+
 ## Business and data
 
 - [EMG-Business-Concept-v0.1.md](./EMG-Business-Concept-v0.1.md) — مفهوم النظام والعمليات.
