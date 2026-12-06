@@ -2,6 +2,8 @@
 
 ## Slice C local checkpoint — incomplete
 
+C2 local continuation: added the two `/api/{suppliers|contractors}/{id}/projects/{projectId}/account` routes in `PartyAccountsController.Project.cs`. Release compilation passes. They enforce canonical project visibility before reading positions, reuse Slice B current balances, and expose an initial dated source row projection with currency/category/date filters and stable pagination. Historical opening/closing are deliberately null (`incomplete_history`) because immutable reconstruction is not yet connected. This is not C2 acceptance. Missing: full specialized/historical/audit/contract-item adapters, complete event reconstruction, current cash totals/action eligibility, and real PostgreSQL/HTTP numeric acceptance. Do not publish these endpoints as a complete account contract. No C2 HTTP evidence or new sanitized response example exists yet.
+
 Baseline `67f02edabb7ed8b7496a60ce3007b08ccebd9b85`: all four GitHub workflows independently checked successful (runs 47714903754, 47714903841, 47714903889, 47714903786).
 
 Added `PartyAccountPeriod` as a pure projection of canonical dated effects, with inclusive business dates, Africa/Cairo instant conversion, currency separation, and explicit null opening/closing balances when history is incomplete. Two focused Release tests passed, zero failed/skipped: 20000 opening + 30000 obligations - 15000 settlements = 35000 closing; credit application affects settlement without cash. These are unit tests, not PostgreSQL/HTTP acceptance.

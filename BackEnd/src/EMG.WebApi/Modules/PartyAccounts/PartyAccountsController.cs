@@ -26,7 +26,7 @@ public sealed record PartyProjectPage(int PartyId, string Name, IReadOnlyList<Pa
     int Page, int PageSize, int TotalItems, IReadOnlyList<PartyCurrencySummary> Summary);
 
 [ApiController, Authorize, PermissionAuthorize("suppliers.view")]
-public sealed class PartyAccountsController(EmgDbContext db, ISuppliersService suppliers,
+public sealed partial class PartyAccountsController(EmgDbContext db, ISuppliersService suppliers,
     IContractorStatementService contractors) : ControllerBase
 {
     [HttpGet("api/suppliers/accounts")]
