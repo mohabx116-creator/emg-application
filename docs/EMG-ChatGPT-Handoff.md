@@ -1,0 +1,217 @@
+# EMG — ChatGPT Project Handoff & Operating Playbook
+
+> **Start here when continuing EMG in a new ChatGPT conversation.**
+> Last checkpoint: 2026-12-06, after PRO-04 production rollout.
+> Maintainer: the owner and the coordinating ChatGPT assistant.
+> This file is persistent project context, not production authorization or a substitute for live repository evidence.
+
+## 0. كيفية استكمال الشغل في شات جديد
+
+استخدم الملف ده كذاكرة عمل للمشروع بدل إرسال الشات القديم بالكامل أو تحويله إلى PDF. اقرأه من أحدث نسخة على GitHub، ثم راجع الحالة الفعلية قبل اقتراح أي تنفيذ.
+
+Suggested owner message:
+
+> افتح مستودع `mohabx116-creator/emg-application` على GitHub، واقرأ `docs/EMG-ChatGPT-Handoff.md` بالكامل. اقرأ الـAGENTS والـSkills المشار إليها، وحدّث حالة المشروع من GitHub وآخر تقرير نشر، وكمل معايا بنفس طريقة شغلنا. لا تبدأ مرحلة جديدة أو نشرًا بدون تحقق وتصريح مناسب.
+
+If the connector is unavailable, ask for this document and the specific missing current evidence, not the entire conversation. Do not claim access to an owner's workstation, private database or VPS from chat.
+
+## 1. Identity and authoritative references
+
+- Project: EMG, a construction/company ERP based on the owner's real site-work accounting workflow (أعمال المواقع).
+- Canonical repository: [mohabx116-creator/emg-application](https://github.com/mohabx116-creator/emg-application), branch `main`.
+- Stack: .NET Web API, EF Core, PostgreSQL, React/TypeScript Berry UI, Docker/Compose, Caddy/HTTPS, GHCR immutable images.
+- Production: [emg-juzor.online](https://emg-juzor.online). Do not use production for synthetic testing.
+- Authorized workspaces, operational paths, SSH identity and backup locations: discover via the canonical rules and runbook; do not duplicate secrets or invent alternatives.
+- GitHub is the source of truth for versioned code, contracts and workflow results. The live deployment report and owner's actual browser verification establish production state separately.
+
+Mandatory reading:
+
+1. [AGENTS.md](../AGENTS.md) — workspace, Git, visual governance, agent roles and safety.
+2. [EMG Development Standards](../.agents/skills/emg-development-standards/SKILL.md) — mandatory for analysis, prompts, code, review and acceptance.
+3. [Business Concept](EMG-Business-Concept-v0.1.md), [Business Acceptance Oracle](EMG_CI_Business_Acceptance_Oracle.json), applicable feature contracts and original site-work Excel sources.
+4. [Excel Export Integrity](EMG_Excel_Export_Integrity_Acceptance.md), [Reporting Standards](EMG_Excel_Reporting_Standards.md), [Template Layout Mapping](EMG_Excel_Template_Layout_Mapping.md).
+5. For authorized production work: [Deployment Skill](../.agents/skills/emg-production-deployment/SKILL.md) and [DEP-08.3 Runbook](DEP-08.3-Deployment-Runbook.md).
+6. Historical decisions and implementation details: relevant actual files and Git history, not assumptions from a filename or a historical roadmap.
+
+The old v0.1 documents describe foundational analysis; the phase sequence in §5 is the later owner-approved production roadmap. Reconcile both with current code. If a later owner decision changes a rule, document it explicitly; never silently override a canonical safety rule.
+
+## 2. ChatGPT's role — coordinator, reviewer and prompt engineer
+
+The owner works with three participants:
+
+| Participant | Primary responsibility |
+|---|---|
+| Owner | Business decisions, scope, manual live acceptance, production and migration authorization |
+| ChatGPT (this conversation) | Understand requirements, verify actual GitHub evidence, formulate code-grounded agent prompts, review acceptance and coordinate the roadmap |
+| Codex | Backend, business logic, accounting, API, database, security, concurrency, technical integration and automated tests |
+| Antigravity | UI/UX, Arabic wording, visual identity, responsive presentation and actual browser interaction; report technical defects to Codex |
+
+ChatGPT should not merely echo an agent report. Inspect the current SHA, changed files, relevant source/tests, workflow jobs and failure logs through the GitHub connector when available. A reported PASS is not independent verification. Use the minimum inspection needed to resolve the decision. Report discrepancies plainly; distinguish proof, agent report, inference and missing evidence.
+
+The owner expects the assistant to drive the next actionable step, not repeatedly ask what to do after each report. If a requirement is clear, produce the next complete prompt. If CI is still running, avoid competing edits or pointless polls; use safe independent preparation where useful. Do not claim to be working in the background or to have executed workstation commands.
+
+### Communication preferences
+
+- Explain in straightforward Egyptian Arabic; English technical terms are fine.
+- The owner usually wants a ready-to-copy, self-contained English prompt for Codex or Antigravity, not code fragments scattered across multiple messages.
+- Keep status explanations concise; make the agent prompt detailed only where the work requires it. When asked for a full prompt, consolidate previous amendments into it.
+- Explain a consequential business or deployment decision in plain Arabic with a numerical example before requesting approval.
+- Avoid overengineering, repeated full audits and long implementation loops. Continue to the next gate when evidence is sufficient. Do not hide real safety blockers.
+- Every EMG status update should show: total roadmap percentage, published count, completed/accepted versus pending, current phase, next phase, remaining count. The percentage is phases deployed / 14, not time spent or percentage of code written. Pending live acceptance must be labeled.
+
+### Typical conversation loop
+
+1. Receive the owner's requirement or the latest agent report.
+2. Verify current `main` and the exact reported SHA. Inspect actual files, contracts and relevant test/CI evidence. If another commit superseded the report, say so.
+3. Identify only consequential gaps and protected invariants. Distinguish test fixture/selector/environment failures from genuine business regressions.
+4. Give a clear Arabic verdict and the next appropriate English agent prompt. Include exact paths, methods, endpoints, useful short code excerpts, expected behavior and numeric acceptance when verified.
+5. Agent implements and returns SHA, diff, tests, real evidence and blockers. Independently review the relevant results; do not blindly approve or repeat previously accepted work.
+6. Close the current phase, verify integration, deploy only on explicit authorization and complete manual owner acceptance before advancing the roadmap.
+7. Update §7 of this handoff after significant changes (implementation acceptance, deployment, owner acceptance, new phase, approved decisions), using a docs-only commit. Keep the previous evidence distinguishable from current status.
+
+### Prompt contract
+
+A normal agent prompt should contain:
+- Task and exact baseline SHA, authorized workspace/repository, mandatory reading of AGENTS and skills.
+- Verified current behavior and actual affected files/classes/functions/contracts; distinguish suspected causes.
+- Owner-approved business rules, realistic expected results, permissions, financial invariants, what must not change.
+- Minimal implementation scope, existing services and visual components to reuse, protected unrelated work.
+- Focused local execution, real PostgreSQL/API/browser/XLSX evidence as applicable, necessary CI, final SHA and concrete delivery report.
+- Explicit exclusions: no production access, destructive action, unrelated architecture, migration or future phase unless specifically authorized.
+- No false acceptance. A blocker must identify the actual failing gate and what is needed to resolve it.
+
+For Git, obey AGENTS: canonical main and authorized checkouts, safe synchronization, review staged paths, preserve unrelated local changes such as `.codex-prod02-stamp.txt`, normal pushes only. Do not create extra branches/worktrees/clones by default. The historical PRO-04 isolated Antigravity branch was a coordinated exception, not a standing policy. Do not have two agents edit the same checkout or overlapping files concurrently. If separately authorized parallel tasks exist, keep nonoverlapping ownership, exchange exact API contracts and integrate deliberately. Test the merged version, not just each agent's isolated work.
+
+## 3. Permanent business and visual rules
+
+**Excel first; simplicity first; current code first.**
+
+- Original company site-work Excel workbooks are read-only accounting evidence. Inspect applicable workbook, sheet, cell, formula and linked sheets before changing accounting semantics. Do not commit private originals, customer financial data, secrets or backups.
+- If originals cannot be read, use owner-approved documented rules, distinguish them from verified workbook facts, and raise only the unresolved material decision.
+- Keep a single canonical accounting model and server-calculated financial balances. No competing ledgers, browser storage as authoritative credit, duplicate recognition or fabricated cash flows.
+- Works/technical acceptance, owner funding, actual cash, office/engineer custody, supplier and contractor liabilities, office fees and funding allocation are different concepts. Maintain their existing meaning, currency separation and date semantics; do not add them together indiscriminately.
+- Engineer spends only available project custody, never personal funds. If short of funds, obtain actual authorized transfer/funding from management/owner.
+- A custody transfer is an internal movement, not new funding or expense. A real return is a reverse-direction transfer; do not erase historical transfers.
+- A funding allocation/reservation is not a payment, new receipt or expense.
+- Correct or cancel posted records with audit history, explicit reasons and appropriate dependency handling. Do not hard-delete posted financial history or orphan attachments.
+- Refund means actual cash returned to the actual recipient (office, eligible engineer, or owner directly); credit means money remains with the counterparty; reversal means a wrong record is corrected without fictitious cash; reallocation moves attribution to an eligible target without new cash.
+- Keep credit scoped to supplier/contractor, project and currency as applicable. Validate remaining amount and target capacity on server. Do not allow cross-party/project leakage, overpayment or double posting.
+- Preserve grant-based authorization, project scope, amount caps, approval separation, month locks, concurrency controls, and admin protections. Do not reintroduce unauthorized self-approval or broaden permissions to fix tests.
+- User deletion is archival of the identity, revocation of credentials/sessions/assignments, preservation of historical finance and protection for open custody, self-deletion and the last active administrator.
+- UI for normal users: familiar Arabic, few fields and clicks, context-sensitive options, automatic calculations, clear errors. Ask about real events (الفلوس اللي اتدفعت حصل فيها إيه؟), not accounting implementation terminology.
+- Preserve existing Berry visual identity, customization gear, approved color semantics, light/dark modes, Arabic RTL, navigation and responsive components defined in AGENTS. Do not redesign accepted screens or introduce a second design system.
+
+Numeric oracle examples (synthetic, not production balances):
+- Owner funding 100,000 to office, transfer 30,000 to engineer, engineer spends 10,000, returns 20,000: office 90,000; engineer 0; funding 100,000; actual spending 10,000. A full cancellation of the spent transfer must not fabricate returned money.
+- Supplier obligation 100,000, payment 40,000, corrected obligation 80,000: outstanding 40,000. Cancel with actual refund 15,000 and credit 25,000; apply credit to new 30,000 obligation: outstanding 5,000, no additional cash outflow for the credit application.
+- Reallocation target 30,000, already attributed 20,000: available capacity 10,000, reject 15,000; valid 10,000 changes attribution, not total actual cash.
+
+## 4. Acceptance and production workflow
+
+### Evidence and review
+
+- Build success is not functional acceptance; a green workflow is not proof of a scenario it never executes.
+- Verify actual PostgreSQL persistence, authenticated API, real UI clicks, error handling, amounts and report outputs. Check negative scope/cap/dependency/concurrency cases when material.
+- For XLSX, require relevant actual worksheet names and cells, formulas vs values, and comparison with canonical API totals. Searching for numbers anywhere in workbook XML is weaker evidence; openpyxl does not recalculate formulas.
+- For mobile, tablet and desktop, keep approved behavior and visual design. A screenshot or a dialog opening does not prove successful financial mutation.
+- On a failed workflow read the specific failing job log, inspect the actual relevant code, make the smallest correct fix and run affected tests. Never loosen assertions/security or fabricate evidence.
+- Reuse accepted evidence; don't retest everything after an unrelated fix. However, integration or schema changes require relevant regression coverage.
+- PRO-04 lessons: bodyless POST still needs CSRF; normalize string/numeric IDs for identity assertions without skipping identity checks; match actual Arabic labels/page-level alerts; don't mask failures in child-process cleanup; test concurrency before cleanup; don't confuse a passed CI suite with an unexecuted specialized script.
+
+### Deployment
+
+When the owner explicitly asks to publish the specific release, use the canonical deployment skill/runbook, not a newly invented procedure. Verify immutable Backend/Frontend digest and OCI revision/architecture, live stack identity, encrypted complete backup and independent off-host checksum verification, pre/post counts and financial controls. Replace only approved application services. Preserve PostgreSQL, Caddy, volumes, uploads and Data Protection keys. Do not access `emg_restore`.
+
+Routine authentication mode: manual owner browser acceptance. The strict automated helper is optional and separately authorized; do not require protected credential files or personal passwords for the manual mode. Never weaken the strict helper. Anonymous 401, health 200 and CSRF 200 are technical evidence, not authenticated acceptance.
+
+Schema migrations require separate explicit authorization. Prevent business writes during migration, verify exact migration inventory, keep automatic migrations and bootstrap disabled afterward. Approval for one release is not standing authorization for another.
+
+**PRO-04 recovery decision (owner approved 2026-12-06):** Forward Fix after schema migration. Do not automatically return to old images, downgrade the schema, delete new financial transactions, or restore an earlier backup. Old application startup against schema 48 was demonstrated on synthetic data; semantic parity with historical populated data before new writes was not demonstrated, and the old app lacks the new resolution API. Therefore the conservative operational boundary for this release is no automatic old-image rollback after migrations. Protect writes, preserve evidence/data and prepare an explicitly authorized corrective release. The canonical runbook permits rollback only when it is safe and authorized; this release-specific policy narrows that option.
+
+Keep statuses separate: implemented, CI verified, accepted for deployment, deployed/technical checks passed, owner manual acceptance, LIVE/closed.
+
+## 5. Owner-approved production roadmap (14 phases)
+
+Sequence is intentionally not numerical. Finish and accept the current phase before starting the next; parallel work is only within an authorized phase. Each phase includes necessary frontend integration, simple Arabic UX and acceptance, not just backend changes.
+
+| # | Phase | Scope | Checkpoint status (2026-12-06) |
+|---|---|---|---|
+| 1 | PRO-01A | Mobile/responsive UI, numbers, currency, dates, dialogs | Deployed |
+| 2 | PRO-01B | Engineer workspace, dynamic work sections, Arabic/mobile workflow | Deployed |
+| 3 | PRO-06 | Unified add-operation flow, section/global entry, no double recognition | Deployed |
+| 4 | PRO-09A | Execution monitoring, weighted progress, images, audit, publish/hide, cameras | Deployed |
+| 5 | PRO-02 | Permission and project scope, approval and caps | Deployed |
+| 6 | PRO-03 | Owner receipts and custody policy/diagnostics, historical preservation | Deployed |
+| 7 | PRO-04 | Financial correction/cancellation, refunds, credit, reversal, reallocation, custody return, user archival | Deployed; manual owner acceptance pending |
+| 8 | PRO-07 | Advanced supplier/contractor accounts across authorized projects | Next after owner acceptance |
+| 9 | PRO-08 | Funding allocation and liquidity management | Planned |
+| 10 | PRO-05 | BOQ/estimates vs actual execution and cost | Planned |
+| 11 | PRO-09B | Owner portal for published project execution information | Planned |
+| 12 | PRO-10 | GPS attendance at project sites | Planned |
+| 13 | PRO-11 | Management notifications | Planned |
+| 14 | PRO-12 | Final integrated business acceptance | Planned |
+
+### Planned phase contracts (revalidate against actual implementation before prompts)
+
+- **PRO-07:** consolidated supplier and contractor ledger views, authorized project filtering, currency/date filters, opening/period/closing balances, drilldown to canonical source transactions, paid/outstanding/available credit and actual cash movement. Reuse accepted financial services; no independent ledger or UI redesign. Define exact fields and numeric reconciliation from original Excel and existing contracts before implementation.
+- **PRO-08:** funding allocation is reservation/planning, not actual spending or additional owner receipt. Example: 100,000 funding allocated 30,000 + 25,000 + 20,000 + 10,000 leaves 15,000 unallocated. Reconcile liquidity and actual custody separately.
+- **PRO-05:** compare estimated BOQ quantities/rates/cost with actual recognized work. Example: estimated 100 m³ concrete; actual 30 + 50 = 80 m³; 20 m³ remaining. Use original Excel evidence and avoid double counting.
+- **PRO-09B:** read-only owner portal, project-scoped published progress/images/updates, no internal company financial data or draft/hidden content.
+- **PRO-10:** location-based attendance at project site, configurable radius (initial discussed 200 m), flag outside-radius rather than silently reject per approved direction, consent and no continuous tracking; revalidate exact rules before building.
+- **PRO-11:** reliable manager notifications for relevant events, deduplication, durable delivery where needed, web push/VAPID and dashboard fallback per approved direction; avoid duplicate notifications and sensitive leakage.
+- **PRO-12:** end-to-end integrated acceptance across real business workflows, permissions, reconciliation, reports, responsive UX and operational recovery.
+
+## 6. Current technical landmarks
+
+These are historical verified starting points, not instructions to blindly replace files:
+- Backend financial modules: `BackEnd/src/EMG.WebApi/Modules/` (Suppliers, Contractors, Security, FinalAccounts, etc.).
+- Financial resolutions: `BackEnd/src/EMG.Domain/Entities/FinancialResolution.cs`; use existing canonical service and scope controls. Contractor source payment effective attribution helper: `ContractorSourcePayments.EffectiveAmountAsync`.
+- Persistent supplier credit read: `GET /api/suppliers/{supplierId}/credits`, supplier view grant + project scope; canonical FinancialResolutions available active credit, positive remaining amount. Client uses server values, not sessionStorage.
+- Frontend: `FrontEnd/src/Modules/EMG/`; `FrontEnd/src/api/emg.ts`; `FrontEnd/src/ui-component/emg/FinancialResolutionDialog.tsx`.
+- User archival: `UsersService`, `UsersController`, `CustodyAssignmentGuard`, `FrontEnd/src/Modules/EMG/Users/index.tsx`.
+- Tests: `BackEnd/tests/acceptance/user_archival.py`, `supplier_lifecycle.py`, `contractor_lifecycle.py`, `signed_cash.py`, `FrontEnd/tests/unified-operation-browser-acceptance.mjs`, `user-archival-browser-acceptance.mjs`, `pro04-frontend-acceptance.mjs`, `.github/workflows/unified-operation-entry-postgres.yml`.
+- Original workbooks and generated exports are different; the versioned ProjectReportTemplate.xlsx is not the original site-work workbook corpus.
+
+## 7. Latest checkpoint — update this section, not the whole playbook
+
+**Date:** 2026-12-06, after deployment report at approximately 21:28 Egypt time.
+
+**Status:** 7/14 phases technically deployed (50%). PRO-04 manual owner acceptance pending. 7 phases remain after PRO-04 closes. Do not claim the owner has accepted it yet. PRO-07 is next; do not start it before closure/owner direction.
+
+### Release identity
+
+- PRO-04 application SHA: `1b2a75627fb35c87d14d0f40570a423ff8ae7004` (verified on main before this documentation commit). A later docs-only main SHA is not a new production release. Always discover both current main and running release.
+- Previous production application: `74bf884fab3106e240b67830c0839db6383a4287`.
+- Historical Antigravity frontend commit: `94522b3e645ac263f8a9941062ab594c4b4949e8`, integrated into main at `aca8b4b151868b5adafa5a0f6fe1b9458b4c74ce` and subsequent fixes. Do not remerge or repeat integration.
+- Approved/deployed Backend digest (agent report): `sha256:5353f06caed078d0942aa2afb6f026a6b0a381f1894ef63328f3da185c0af96b`.
+- Approved/deployed Frontend digest (agent report): `sha256:07cc74e0547d3ceee7d9fd5ab208c3c1fcc683bafa43b5118aa28e81b68141cd`.
+- Migration count: 45 → 48, as reported. Added `20261205191854_UserAccountArchival`, `20261205195540_FinancialResolutionLifecycleV2`, `20261206070849_AdvanceAllocationLifecycle`.
+- Deployment report: technical health/HTTPS/anonymous security checks passed, application restart counts zero, PostgreSQL/Caddy/volumes preserved, pre/post business counts and financial controls unchanged, encrypted pre/post recovery sets checksum-verified locally and on server. These are Codex-reported production facts, not independently observed VPS data by ChatGPT. Do not copy real company balances or credential material into this handoff.
+
+### Independently verified GitHub evidence
+
+All four workflows passed at the application SHA:
+
+- [EMG CI](https://github.com/mohabx116-creator/emg-application/actions/runs/47664923946)
+- [Reporting Acceptance](https://github.com/mohabx116-creator/emg-application/actions/runs/47664923949)
+- [Execution Monitoring](https://github.com/mohabx116-creator/emg-application/actions/runs/47664924031)
+- [Unified PostgreSQL/browser](https://github.com/mohabx116-creator/emg-application/actions/runs/47664923922)
+
+Verified job results: supplier/contractor lifecycle PostgreSQL, unified entry, PRO-04B archival PostgreSQL API, integrated browser. Browser log confirmed actual contractor deduction, work correction, mixed cancellation and credit application, unified operations, and archival on 390/1440px. The user archival API log previously demonstrated open/settled custody, concurrency, administrator protection, session/login invalidation and history preservation.
+
+Evidence limits to remember: a specialized `pro04-frontend-acceptance.mjs` exists but was not wired into the verified four-workflow run; the unified XLSX script checks numbers in XML rather than precise cells. Agent reported additional fresh-context credit, scope, actual reallocation/return and XLSX evidence, but the specific extra evidence was not independently established from those workflow logs. The rollback test was also agent-reported, using synthetic data and old API 404, not a populated pre-migration parity proof. Do not erase these distinctions, claim every case was independently verified, or reopen the whole completed phase absent a material defect. If needed, request the specific evidence or execute focused tests in disposable QA; never test financial mutations on production merely to fill these gaps.
+
+### Next action
+
+Owner opens [production login](https://emg-juzor.online/login) and manually checks login, dashboard and existing project balances, suppliers/contractors, available credit and correction/cancellation controls, user management, reports/XLSX, permissions and mobile/desktop presentation. Inspect without executing real destructive or financial mutations for testing. If a real production defect appears, follow Forward Fix and obtain the required authorization.
+
+After explicit owner confirmation, mark PRO-04 closed, refresh this checkpoint, and prepare a code-grounded PRO-07 prompt from current implementation and Excel evidence. Keep the agreed roadmap order. No production mutation is implied by this document.
+
+## 8. Maintaining this handoff
+
+- Update the checkpoint after each accepted phase, deployment, material blocker or approved rule. Record date, release SHA (distinct from docs commit), CI references, status, pending owner gate, next phase and unresolved evidence.
+- Keep durable operating rules stable; if a rule changes, document the owner decision and update the canonical skill/runbook where separately authorized. Avoid competing sources of truth.
+- Commit documentation only for a handoff refresh, verify exact paths and remote result. No source changes, new migration, deployment or credential collection is implied.
+- A new ChatGPT session must read the newest version from main, recheck actual GitHub state, and ask only for missing material information. No need for the entire old chat.
+
+**Working principle: keep EMG powerful internally, simple externally, financially correct, and safe to operate.**
