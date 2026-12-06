@@ -141,7 +141,7 @@ assert row.startswith("1/1/"), f"database archival state or credential removal w
 
 # Open custody must block archival; after a real reverse-direction transfer,
 # the settled historical engineer can be archived without changing records.
-custody_project = call("/projects", "POST", {"name": "PRO-04B custody deletion", "code": f"PRO04B-CUST-{run}", "clientName": "PRO-04B custody client", "projectType": "Structural", "officeSharePercentage": 0})
+custody_project = call("/projects", "POST", {"name": "PRO-04B custody deletion", "code": f"PRO04B-CUST-{run}", "clientName": "PRO-04B custody client", "projectType": "Structural", "officeSharePercentage": 0}, 201)
 custody_project_id = custody_project["id"]
 engineer = create("custody-engineer", "engineer")
 engineer_id = engineer["id"]
@@ -171,14 +171,14 @@ assert db_value(f'''SELECT count(*) FROM "UserProjectAssignments" WHERE "UserId"
 # Concurrent custody operations must either complete before archival or return
 # controlled conflicts; an archived account may not retain custody or active
 # project access.  This uses four independent authenticated requests.
-concurrent_project = call("/projects", "POST", {"name": "PRO-04B concurrent custody", "code": f"PRO04B-CON-{run}", "clientName": "PRO-04B concurrency client", "projectType": "Structural", "officeSharePercentage": 0})
+concurrent_project = call("/projects", "POST", {"name": "PRO-04B concurrent custody", "code": f"PRO04B-CON-{run}", "clientName": "PRO-04B concurrency client", "projectType": "Structural", "officeSharePercentage": 0}, 201)
 concurrent_project_id = concurrent_project["id"]
 concurrent_engineer = create("concurrent-engineer", "engineer")
 concurrent_engineer_id = concurrent_engineer["id"]
 call(f"/users/{concurrent_engineer_id}/projects/{concurrent_project_id}", "POST", {})
 call(f"/users/{concurrent_engineer_id}/projects/{concurrent_project_id}/custodian", "PUT", True)
 call("/advances", "POST", {"projectId": concurrent_project_id, "amount": 10000, "currency": "EGP", "receivingCustody": "office", "reference": f"PRO04B-CON-R-{run}"})
-assignment_project = call("/projects", "POST", {"name": "PRO-04B concurrent assignment", "code": f"PRO04B-CON2-{run}", "clientName": "PRO-04B concurrency client", "projectType": "Structural", "officeSharePercentage": 0})
+assignment_project = call("/projects", "POST", {"name": "PRO-04B concurrent assignment", "code": f"PRO04B-CON2-{run}", "clientName": "PRO-04B concurrency client", "projectType": "Structural", "officeSharePercentage": 0}, 201)
 def new_admin_session():
     cookie_jar = CookieJar()
     session = request.build_opener(request.ProxyHandler({}), request.HTTPCookieProcessor(cookie_jar))
