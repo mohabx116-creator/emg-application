@@ -686,6 +686,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(item => item.AccountCategory).HasMaxLength(120).IsRequired().HasDefaultValue("غير محدد");
             entity.Property(item => item.Amount).HasPrecision(18, 2);
             entity.Property(item => item.Notes).HasMaxLength(1000);
+            entity.Property(item => item.Status).HasMaxLength(40).IsRequired().HasDefaultValue("فعّال");
             entity.HasOne(item => item.AdvancePayment).WithMany(payment => payment.Allocations).HasForeignKey(item => item.AdvancePaymentId);
             entity.HasOne(item => item.SiteMovement).WithMany().HasForeignKey(item => item.SiteMovementId).OnDelete(DeleteBehavior.SetNull);
             entity.HasOne(item => item.SupplierPayment).WithMany().HasForeignKey(item => item.SupplierPaymentId).OnDelete(DeleteBehavior.SetNull);

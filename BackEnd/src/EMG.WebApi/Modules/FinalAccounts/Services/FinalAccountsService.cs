@@ -84,7 +84,7 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         foreach (var item in finishingRows)
             AddOutgoing(item.RecoveredCategory ?? CanonicalCategory("التشطيبات", item.AccountCategory, item.Notes), item.TotalAmount);
         foreach (var work in unlinked.Where(w => w.Currency == "EGP")) AddOutgoing(work.Category, work.Amount);
-        var incomingByCategory = await db.AdvanceAllocations.Where(item => item.AdvancePayment.ProjectId == projectId && item.AdvancePayment.Currency == "EGP" && (item.AdvancePayment.Status == "معتمد" || item.AdvancePayment.Status == "مرحّل")).GroupBy(item => item.AccountCategory).Select(group => new { Category = group.Key, Amount = group.Sum(item => item.Amount) }).ToDictionaryAsync(item => item.Category, item => item.Amount, StringComparer.Ordinal, cancellationToken);
+        var incomingByCategory = await db.AdvanceAllocations.Where(item => item.Status == "فعّال" && item.AdvancePayment.ProjectId == projectId && item.AdvancePayment.Currency == "EGP" && (item.AdvancePayment.Status == "معتمد" || item.AdvancePayment.Status == "مرحّل")).GroupBy(item => item.AccountCategory).Select(group => new { Category = group.Key, Amount = group.Sum(item => item.Amount) }).ToDictionaryAsync(item => item.Category, item => item.Amount, StringComparer.Ordinal, cancellationToken);
         var funding = await db.HistoricalFundingLines.AsNoTracking().Where(f => f.Batch.ProjectId == projectId && f.Currency == "EGP").ToListAsync(cancellationToken);
         var basis = new HistoricalFundingBasis(funding);
         var ownershipConflict = funding.Any(f => f.Basis == "conflicting_ownership");
@@ -178,7 +178,7 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             .ToListAsync(cancellationToken);
         var site = await db.SiteMovements.Where(p => p.ProjectId == projectId && p.Currency != "EGP" && (p.Status == "معتمد" || p.Status == "مرحّل"))
             .Select(p => new { p.Currency, p.MovementType, p.TotalAmount }).ToListAsync(cancellationToken);
-        var allocations = await db.AdvanceAllocations.Where(a => foreignReceipts.Any(p => p.Id == a.AdvancePaymentId))
+        var allocations = await db.AdvanceAllocations.Where(a => a.Status == "فعّال" && foreignReceipts.Any(p => p.Id == a.AdvancePaymentId))
             .Select(a => new { a.AdvancePayment.Currency, Category = a.AccountCategory, a.Amount })
             .Concat(db.HistoricalFundingLines.Where(f => f.Batch.ProjectId == projectId && f.Currency != "EGP" && f.Basis == "project_allocation")
                 .Select(f => new { f.Currency, f.Category, f.Amount })).ToListAsync(cancellationToken);

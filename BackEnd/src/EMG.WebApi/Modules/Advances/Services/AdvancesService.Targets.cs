@@ -26,7 +26,7 @@ public sealed partial class AdvancesService
             .Select(p => new { p.Id, p.InvoiceId, p.Amount, p.PaymentSource, Name = p.Supplier.Name }).ToListAsync(ct);
         var invoiceLinks = await db.SupplierInvoices.Where(i => i.ProjectId == advance.ProjectId && i.Currency == advance.Currency && i.SiteMovementId != null)
             .Select(i => new { i.Id, Movement = i.SiteMovementId!.Value }).ToDictionaryAsync(i => i.Movement, i => i.Id, ct);
-        var allocated = await db.AdvanceAllocations.Where(a => a.AdvancePayment.ProjectId == advance.ProjectId &&
+        var allocated = await db.AdvanceAllocations.Where(a => a.Status == "فعّال" && a.AdvancePayment.ProjectId == advance.ProjectId &&
                 (a.SiteMovementId != null || a.SupplierPaymentId != null))
             .GroupBy(a => new { a.SiteMovementId, a.SupplierPaymentId, a.AdvancePayment.Currency })
             .Select(g => new { g.Key, Amount = g.Sum(a => a.Amount) }).ToListAsync(ct);

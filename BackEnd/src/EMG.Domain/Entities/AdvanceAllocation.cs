@@ -13,4 +13,5 @@ public sealed class AdvanceAllocation
     public decimal Amount { get; set; }
     public DateTime AllocationDate { get; set; } = DateTime.UtcNow.Date;
     public string? Notes { get; set; }
+    public string Status { get; set; } = "فعّال";
 }

@@ -55,7 +55,7 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
         var advanceRows = await db.AdvancePayments.AsNoTracking().Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل")).OrderBy(item => item.Id)
             .Select(item => new { item.Id, item.PaymentDate, item.ClientName, item.PayerName, item.Amount, item.Currency, item.Notes, item.Status, Reference = item.Reference ?? string.Empty }).ToListAsync(cancellationToken);
         var advanceIds = advanceRows.Select(item => item.Id).ToArray();
-        var advanceAllocations = await db.AdvanceAllocations.AsNoTracking().Where(item => advanceIds.Contains(item.AdvancePaymentId))
+        var advanceAllocations = await db.AdvanceAllocations.AsNoTracking().Where(item => item.Status == "فعّال" && advanceIds.Contains(item.AdvancePaymentId))
             .Select(item => new { item.AdvancePaymentId, item.AccountCategory, item.Amount }).ToListAsync(cancellationToken);
         var allocationsByAdvance = advanceAllocations.GroupBy(item => item.AdvancePaymentId).ToDictionary(group => group.Key, group => (IReadOnlyDictionary<string, decimal>)group.GroupBy(item => item.AccountCategory).ToDictionary(items => items.Key, items => items.Sum(item => item.Amount)));
         var advances = advanceRows.Select(item => { var byCategory = allocationsByAdvance.GetValueOrDefault(item.Id) ?? new Dictionary<string, decimal>(); var allocated = byCategory.Values.Sum(); return new ProjectAdvanceRow(item.Id, item.PaymentDate, item.ClientName, item.PayerName, item.Amount, allocated, item.Amount - allocated, item.Status, item.Reference, byCategory, item.Currency, item.Notes ?? string.Empty); }).ToList();

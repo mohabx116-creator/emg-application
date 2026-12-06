@@ -70,7 +70,7 @@ public sealed partial class AdvancesService(EmgDbContext db) : IAdvancesService
     {
         var advance = await GetAccessibleAdvanceAsync(advanceId, userId, isAdmin, cancellationToken);
         if (advance is null) return [];
-        return await db.AdvanceAllocations.AsNoTracking().Where(item => item.AdvancePaymentId == advanceId)
+        return await db.AdvanceAllocations.AsNoTracking().Where(item => item.AdvancePaymentId == advanceId && item.Status == "فعّال")
             .OrderByDescending(item => item.AllocationDate).Select(item => new AllocationSummary(
                 item.Id, item.AdvancePaymentId, item.SiteMovementId, item.SupplierPaymentId, item.AccountCategory, item.Amount, item.AllocationDate, item.Notes ?? string.Empty)).ToListAsync(cancellationToken);
     }
@@ -90,7 +90,7 @@ public sealed partial class AdvancesService(EmgDbContext db) : IAdvancesService
             if (advance is null || advance.Status is not ("معتمد" or "مرحّل")) return null;
             if (request.Currency is not null && !string.Equals(request.Currency.Trim(), advance.Currency, StringComparison.OrdinalIgnoreCase)) return null;
 
-            var alreadyAllocatedToAdvance = await db.AdvanceAllocations.Where(item => item.AdvancePaymentId == advanceId).SumAsync(item => item.Amount, cancellationToken);
+            var alreadyAllocatedToAdvance = await db.AdvanceAllocations.Where(item => item.AdvancePaymentId == advanceId && item.Status == "فعّال").SumAsync(item => item.Amount, cancellationToken);
             if (request.Amount > advance.Amount - alreadyAllocatedToAdvance) return null;
 
             if ((request.SiteMovementId ?? request.SupplierPaymentId) is int targetId)
@@ -121,6 +121,40 @@ public sealed partial class AdvancesService(EmgDbContext db) : IAdvancesService
             await transaction.RollbackAsync(cancellationToken);
             throw;
         }
+    }
+
+    public async Task<AllocationSummary?> CorrectAllocationAsync(int advanceId, int allocationId, CorrectAllocationRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken)
+    {
+        var category = request.AccountCategory?.Trim();
+        if (request.Amount <= 0m || request.Amount > MaxPersistedAmount || request.Amount != decimal.Round(request.Amount, 2) || string.IsNullOrWhiteSpace(category) || !AccountCategories.Contains(category)) return null;
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var advance = await LockAdvanceAsync(advanceId, userId, isAdmin, cancellationToken);
+        var allocation = await db.AdvanceAllocations.SingleOrDefaultAsync(item => item.Id == allocationId && item.AdvancePaymentId == advanceId && item.Status == "فعّال", cancellationToken);
+        if (advance is null || allocation is null) return null;
+        var otherAllocated = await db.AdvanceAllocations.Where(item => item.AdvancePaymentId == advanceId && item.Status == "فعّال" && item.Id != allocationId).SumAsync(item => item.Amount, cancellationToken);
+        if (request.Amount > advance.Amount - otherAllocated) return null;
+        var before = allocation.Amount;
+        allocation.Amount = request.Amount;
+        allocation.AccountCategory = category;
+        allocation.Notes = request.Notes?.Trim();
+        db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog { UserId = userId, Action = "advance-allocation.corrected", EntityType = "advance-allocation", EntityId = allocation.Id, Details = System.Text.Json.JsonSerializer.Serialize(new { BeforeAmount = before, AfterAmount = request.Amount, Reason = request.Notes }) });
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new AllocationSummary(allocation.Id, allocation.AdvancePaymentId, allocation.SiteMovementId, allocation.SupplierPaymentId, allocation.AccountCategory, allocation.Amount, allocation.AllocationDate, allocation.Notes ?? string.Empty);
+    }
+
+    public async Task<bool> CancelAllocationAsync(int advanceId, int allocationId, string reason, int? userId, bool isAdmin, CancellationToken cancellationToken)
+    {
+        if (userId is null || string.IsNullOrWhiteSpace(reason)) return false;
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var advance = await LockAdvanceAsync(advanceId, userId, isAdmin, cancellationToken);
+        var allocation = await db.AdvanceAllocations.SingleOrDefaultAsync(item => item.Id == allocationId && item.AdvancePaymentId == advanceId && item.Status == "فعّال", cancellationToken);
+        if (advance is null || allocation is null) return false;
+        allocation.Status = "ملغى";
+        db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog { UserId = userId, Action = "advance-allocation.cancelled", EntityType = "advance-allocation", EntityId = allocation.Id, Details = System.Text.Json.JsonSerializer.Serialize(new { Amount = allocation.Amount, allocation.AccountCategory, Reason = reason.Trim() }) });
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
     }
 
     private async Task<AdvancePayment?> LockAdvanceAsync(int advanceId, int? userId, bool isAdmin, CancellationToken cancellationToken)

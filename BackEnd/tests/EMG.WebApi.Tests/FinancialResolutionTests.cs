@@ -1,4 +1,6 @@
 using System.Text.Json;
+using EMG.Api.Modules.Advances.Dtos;
+using EMG.Api.Modules.Advances.Services;
 using EMG.Api.Modules.Transactions.Dtos;
 using EMG.Api.Modules.Transactions.Services;
 using EMG.Domain.Entities;
@@ -226,6 +228,81 @@ public sealed class FinancialResolutionTests
         var service = new TransactionCorrectionService(db);
         await Assert.ThrowsAsync<TransactionValidationException>(() => service.DeleteAsync("custody-transfer", transfer.Id, 7, true, true, default, reason: "محاولة إلغاء تحويل بعد إنفاق جزء منه"));
         Assert.Equal("مرحّل", await db.CustodyTransfers.Where(item => item.Id == transfer.Id).Select(item => item.Status).SingleAsync());
+    }
+
+    [Fact]
+    public async Task OfficeReceiptCorrectionUsesAvailableCustodyAndPreservesSpending()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Office receipt correction QA", Code = "PRO04-RECEIPT-OFFICE" };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync();
+        var receipt = new AdvancePayment { ProjectId = project.Id, Amount = 200000m, Currency = "EGP", ReceivingCustody = "office", ReceivingCustodyBasis = "policy_default", Status = "مرحّل" };
+        db.AdvancePayments.Add(receipt);
+        db.SiteMovementSettlements.Add(new SiteMovementSettlement { ProjectId = project.Id, Amount = 40000m, Currency = "EGP", PaymentSource = "مكتب", Status = "مرحّل" });
+        await db.SaveChangesAsync();
+
+        var service = new TransactionCorrectionService(db);
+        var proposed = new Dictionary<string, JsonElement> { ["Amount"] = JsonSerializer.SerializeToElement(180000m) };
+        var preview = await service.PreviewAsync("advance-payment", receipt.Id, proposed, 7, true, true, default);
+        Assert.NotNull(preview);
+        Assert.Equal(-20000m, preview!.OfficeCustodyImpact);
+        await service.CorrectAsync("advance-payment", receipt.Id,
+            new TransactionCorrectionRequest(proposed, "تصحيح إيصال متضخم", preview.StateVersion), 7, true, true, default);
+
+        Assert.Equal(180000m, await db.AdvancePayments.Where(item => item.Id == receipt.Id).Select(item => item.Amount).SingleAsync());
+        Assert.Equal(140000m, await EMG.Api.Modules.Advances.Services.CustodyTransferReader.PositionAsync(db, project.Id, "EGP", null, default));
+        await Assert.ThrowsAsync<TransactionValidationException>(() => service.DeleteAsync("advance-payment", receipt.Id, 7, true, true, default, reason: "محاولة إلغاء إيصال بعد الإنفاق"));
+    }
+
+    [Fact]
+    public async Task EngineerReceiptPreviewAttributesCorrectionToEngineerOnly()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Engineer receipt preview QA", Code = "PRO04-RECEIPT-ENGINEER" };
+        var engineer = new AppUser { Id = 19, UserName = "receipt-engineer", Email = "receipt-engineer@example.test", DisplayName = "Receipt engineer", IsActive = true };
+        db.AddRange(project, engineer);
+        await db.SaveChangesAsync();
+        db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = engineer.Id, ProjectId = project.Id, IsActive = true, IsCustodian = true });
+        var receipt = new AdvancePayment { ProjectId = project.Id, Amount = 300000m, Currency = "EGP", ReceivingCustody = "engineer", ReceivingCustodianId = engineer.Id, ReceivingCustodyBasis = "explicit", Status = "مرحّل" };
+        db.AdvancePayments.Add(receipt);
+        await db.SaveChangesAsync();
+
+        var values = new Dictionary<string, JsonElement> { ["Amount"] = JsonSerializer.SerializeToElement(200000m) };
+        var preview = await new TransactionCorrectionService(db).PreviewAsync("advance-payment", receipt.Id, values, 7, true, true, default);
+
+        Assert.NotNull(preview);
+        Assert.Equal(0m, preview!.OfficeCustodyImpact);
+        Assert.Equal(-100000m, preview.EngineerCustodyImpact);
+        Assert.Equal(-100000m, preview.OwnerFundingImpact);
+    }
+
+    [Fact]
+    public async Task AllocationCorrectionAndCancellationReleaseCapacityWithoutCashMovement()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Allocation lifecycle QA", Code = "PRO04-ALLOCATION" };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync();
+        var advance = new AdvancePayment { ProjectId = project.Id, Amount = 100000m, Currency = "EGP", ReceivingCustody = "office", ReceivingCustodyBasis = "policy_default", Status = "مرحّل" };
+        db.AdvancePayments.Add(advance);
+        await db.SaveChangesAsync();
+        var service = new AdvancesService(db);
+        var allocation = await service.AllocateAsync(advance.Id, new AllocateAdvanceRequest(null, null, 40000m, null, "أولى", "الموقع", "EGP"), 7, true, default);
+        Assert.NotNull(allocation);
+        var corrected = await service.CorrectAllocationAsync(advance.Id, allocation!.Id, new CorrectAllocationRequest(25000m, "الموقع", "تصحيح الحجز"), 7, true, default);
+        Assert.Equal(25000m, corrected!.Amount);
+        Assert.Equal(100000m, await db.AdvancePayments.Where(item => item.Id == advance.Id).Select(item => item.Amount).SingleAsync());
+        Assert.True(await service.CancelAllocationAsync(advance.Id, allocation.Id, "تحرير التخصيص", 7, true, default));
+        Assert.Empty(await service.GetAllocationsAsync(advance.Id, 7, true, default));
+        Assert.Equal("ملغى", await db.AdvanceAllocations.Where(item => item.Id == allocation.Id).Select(item => item.Status).SingleAsync());
+        Assert.Contains(await db.SecurityAuditLogs.ToListAsync(), item => item.EntityType == "advance-allocation" && item.Action == "advance-allocation.cancelled");
     }
 
     private static EmgDbContext NewDb(SqliteConnection connection)

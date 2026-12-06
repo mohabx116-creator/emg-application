@@ -86,7 +86,7 @@ public sealed partial class AdvancesService
             .OrderByDescending(r => r.Advance?.PaymentDate ?? r.Historical?.Date ?? r.Direct?.Date)
             .ToList();
         var allocations = await db.AdvanceAllocations.AsNoTracking()
-            .Where(a => ids.Contains(a.AdvancePayment.ProjectId) &&
+            .Where(a => a.Status == "فعّال" && ids.Contains(a.AdvancePayment.ProjectId) &&
                 (a.AdvancePayment.Status == "مرحّل" || a.AdvancePayment.Status == "معتمد"))
             .OrderBy(a => a.Id)
             .Select(a => new ProjectAllocationEntry(a.AdvancePayment.ProjectId, a.AdvancePayment.Currency,

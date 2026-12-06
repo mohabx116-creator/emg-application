@@ -136,7 +136,7 @@ public sealed class SupplierInvoiceService(EmgDbContext db, IWebHostEnvironment 
             throw new InvalidOperationException("تعديل عدد بنود الفاتورة غير مدعوم بعد تسجيلها؛ أنشئ فاتورة جديدة عند الحاجة.");
         if (invoice.SiteMovement is { } movement)
         {
-            var allocated = await db.AdvanceAllocations.Where(a => a.SiteMovementId == movement.Id)
+            var allocated = await db.AdvanceAllocations.Where(a => a.Status == "فعّال" && a.SiteMovementId == movement.Id)
                 .SumAsync(a => a.Amount, cancellationToken);
             if (total < allocated || total != movement.TotalAmount && await db.ContractorStatementLines.AnyAsync(
                     l => l.SourceEntityType == "site-movement" && l.SourceEntityId == movement.Id, cancellationToken))
@@ -200,7 +200,7 @@ public sealed class SupplierInvoiceService(EmgDbContext db, IWebHostEnvironment 
         // recorded movement supplied by ID survives detaching the invoice.
         if (invoice.SiteMovement is { } movement && movement.Reference == invoice.InvoiceNumber)
         {
-            if (await db.AdvanceAllocations.AnyAsync(a => a.SiteMovementId == movement.Id, cancellationToken) ||
+            if (await db.AdvanceAllocations.AnyAsync(a => a.Status == "فعّال" && a.SiteMovementId == movement.Id, cancellationToken) ||
                 await db.ContractorStatementLines.AnyAsync(l => l.SourceEntityType == "site-movement" && l.SourceEntityId == movement.Id, cancellationToken) ||
                 await db.Attachments.AnyAsync(a => a.EntityType == "site-movement" && a.EntityId == movement.Id, cancellationToken))
                 throw new InvalidOperationException("حركة الموقع مرتبطة بتوزيع أو مستخلص أو مستند يمنع حذفها.");

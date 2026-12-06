@@ -129,7 +129,7 @@ public sealed class SiteMovementsService(EmgDbContext db, ISiteMovementSettlemen
         var amount = request.Amount ?? (request.Quantity ?? 0) * (request.UnitPrice ?? 0);
         if (amount < 0) return null;
         var currency = request.Currency is null ? movement.Currency : NormalizeCurrency(request.Currency);
-        var allocated = await db.AdvanceAllocations.Where(a => a.SiteMovementId == id).SumAsync(a => (decimal?)a.Amount, cancellationToken);
+        var allocated = await db.AdvanceAllocations.Where(a => a.SiteMovementId == id && a.Status == "فعّال").SumAsync(a => (decimal?)a.Amount, cancellationToken);
         var settled = await db.SiteMovementSettlementAllocations
             .Where(a => a.SiteMovementId == id && (a.Settlement.Status == "معتمد" || a.Settlement.Status == "مرحّل"))
             .SumAsync(a => (decimal?)a.Amount, cancellationToken) ?? 0m;

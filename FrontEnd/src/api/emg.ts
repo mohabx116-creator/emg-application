@@ -1185,6 +1185,12 @@ export async function getEmgAdvanceAllocations(id: number): Promise<EmgAdvanceAl
 export async function allocateEmgAdvance(id: number, payload: Record<string, unknown>): Promise<EmgAdvanceAllocation> {
   return (await axios.post<EmgAdvanceAllocation>(`/api/advances/${id}/allocations`, payload)).data;
 }
+export async function correctEmgAdvanceAllocation(advanceId: number, allocationId: number, payload: Record<string, unknown>): Promise<EmgAdvanceAllocation> {
+  return (await axios.put<EmgAdvanceAllocation>(`/api/advances/${advanceId}/allocations/${allocationId}`, payload)).data;
+}
+export async function cancelEmgAdvanceAllocation(advanceId: number, allocationId: number, reason: string): Promise<void> {
+  await axios.delete(`/api/advances/${advanceId}/allocations/${allocationId}`, { data: { reason } });
+}
 export async function getTodayAttendance(): Promise<EmgAttendance | null> {
   const response = await axios.get<EmgAttendance | null>('/api/attendance/today', {
     validateStatus: (status) => status === 200 || status === 204

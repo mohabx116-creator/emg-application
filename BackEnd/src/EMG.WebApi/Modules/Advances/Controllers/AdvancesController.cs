@@ -70,6 +70,23 @@ public sealed class AdvancesController(IAdvancesService advancesService, EmgDbCo
         return result is null ? BadRequest(new { message = "بيانات التخصيص غير صحيحة أو لا ترتبط بنفس المشروع." }) : Ok(result);
     }
 
+    [HttpPut("{advanceId:int}/allocations/{allocationId:int}")]
+    [PermissionAuthorize("advances.allocate")]
+    public async Task<ActionResult<AllocationSummary>> CorrectAllocation(int advanceId, int allocationId, CorrectAllocationRequest request, CancellationToken cancellationToken)
+    {
+        var result = await advancesService.CorrectAllocationAsync(advanceId, allocationId, request, CurrentUserId(), await HasGlobalProjectAccess("advances.allocate", cancellationToken), cancellationToken);
+        return result is null ? BadRequest(new { message = "لا يمكن تصحيح التخصيص أو تتجاوز القيمة القدرة المتاحة." }) : Ok(result);
+    }
+
+    [HttpDelete("{advanceId:int}/allocations/{allocationId:int}")]
+    [PermissionAuthorize("advances.allocate")]
+    public async Task<IActionResult> CancelAllocation(int advanceId, int allocationId, CancelAllocationRequest request, CancellationToken cancellationToken)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Reason)) return BadRequest(new { message = "سبب إلغاء التخصيص مطلوب." });
+        var result = await advancesService.CancelAllocationAsync(advanceId, allocationId, request.Reason, CurrentUserId(), await HasGlobalProjectAccess("advances.allocate", cancellationToken), cancellationToken);
+        return result ? Ok(new { status = "ملغى" }) : BadRequest(new { message = "التخصيص غير موجود أو غير قابل للإلغاء." });
+    }
+
     private Task<bool> HasGlobalProjectAccess(string permission, CancellationToken ct) =>
         int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
             ? db.HasGlobalProjectAccessAsync(id, permission, ct)

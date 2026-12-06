@@ -54,6 +54,13 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<int?>("SiteMovementId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("فعّال");
+
                     b.Property<int?>("SupplierPaymentId")
                         .HasColumnType("integer");
 

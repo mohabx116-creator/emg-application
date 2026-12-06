@@ -115,6 +115,8 @@ public sealed class AdvanceAllocationTargetsTests
         public Task<IReadOnlyList<AllocationSummary>> GetAllocationsAsync(int advanceId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AllocationSummary>>([]);
         public Task<IReadOnlyList<AllocationTarget>?> GetAllocationTargetsAsync(int advanceId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AllocationTarget>?>([]);
         public Task<AllocationSummary?> AllocateAsync(int advanceId, AllocateAdvanceRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<AllocationSummary?>(null);
+        public Task<AllocationSummary?> CorrectAllocationAsync(int advanceId, int allocationId, CorrectAllocationRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<AllocationSummary?>(null);
+        public Task<bool> CancelAllocationAsync(int advanceId, int allocationId, string reason, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult(false);
     }
 
     [Fact]

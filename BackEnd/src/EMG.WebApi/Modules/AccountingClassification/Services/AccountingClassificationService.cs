@@ -77,7 +77,7 @@ public sealed class AccountingClassificationService(EmgDbContext db) : IAccounti
         var advances = await db.AdvancePayments.AsNoTracking().Where(item => item.ProjectId == projectId).Select(item => new RawLine("advance-payment", item.Id, item.Amount, item.Status, item.Notes, null, item.Notes, item.PaymentDate, item.PayerName, item.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(advances.Select(item => Resolve(item, AccountingClassificationCode.OwnerFunding, "إيصال/تمويل من المالك أو الدافع")));
         var advanceIds = advances.Select(item => item.EntityId).ToArray();
-        var allocations = await db.AdvanceAllocations.AsNoTracking().Where(item => advanceIds.Contains(item.AdvancePaymentId)).Select(item => new RawLine("advance-allocation", item.Id, item.Amount, item.AdvancePayment.Status, item.Notes, item.AccountCategory, item.Notes, item.AllocationDate, item.AccountCategory, item.AdvancePayment.Currency)).ToListAsync(cancellationToken);
+        var allocations = await db.AdvanceAllocations.AsNoTracking().Where(item => item.Status == "فعّال" && advanceIds.Contains(item.AdvancePaymentId)).Select(item => new RawLine("advance-allocation", item.Id, item.Amount, item.AdvancePayment.Status, item.Notes, item.AccountCategory, item.Notes, item.AllocationDate, item.AccountCategory, item.AdvancePayment.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(allocations.Select(item => item.StoredCategory == "المكتب"
             ? Resolve(item, AccountingClassificationCode.OfficePayment, "توزيع دفعة تحت الحساب على المكتب")
             : Resolve(item, AccountingClassificationCode.FundingAllocation, "توزيع دفعة تحت الحساب؛ ليس إيصالًا جديدًا")));

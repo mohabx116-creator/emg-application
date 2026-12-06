@@ -37,6 +37,10 @@ def verify(api, container, database, browser):
             content = result.read()
             return json.loads(content) if content else None
 
+    def get(path):
+        with session.open(api + path, timeout=20) as response:
+            return json.load(response, parse_float=Decimal)
+
     password = os.environ["Security__BootstrapAdmin__Password"]
     email = os.environ["Security__BootstrapAdmin__Email"]
     post("/account/login", email=email, password=password)
@@ -149,6 +153,39 @@ def verify(api, container, database, browser):
         print("works, funding, client balance, position, engineer receipts, supplier due, accrued fee:", actual)
 
     office_check(0, 100000, 100000, 0)
+
+    # PRO-04 receipt/allocation lifecycle: exercise the real PostgreSQL API
+    # without reclassifying historical rows or creating a second ledger.
+    receipt_lifecycle_project = post("/projects", name="Receipt lifecycle QA", code="RECEIPT-LC", officeSharePercentage=5)["id"]
+    receipt_lifecycle_advance = post("/advances", projectId=receipt_lifecycle_project, amount=200000,
+                                     currency="EGP", receivingCustody="office", reference="PRO04-RCPT")
+    lifecycle_movement = post("/site-movements", projectId=receipt_lifecycle_project, amount=40000,
+                              currency="EGP", movementType="مصروفات", description="Receipt lifecycle spending",
+                              expenseCategory="تشغيل", reference="PRO04-SPEND", isPaid=False)["id"]
+    post(f"/site-movements/{lifecycle_movement}/settlements", amount=40000, currency="EGP",
+         paymentSource="مكتب", reference="PRO04-SPEND-PAY")
+    preview = post(f"/transactions/advance-payment/{receipt_lifecycle_advance['id']}/impact-preview",
+                   values={"Amount": 180000}, reason="PRO-04 receipt correction preview")
+    assert Decimal(str(preview["originalAmount"])) == Decimal("200000")
+    assert Decimal(str(preview["proposedAmount"])) == Decimal("180000")
+    post(f"/transactions/advance-payment/{receipt_lifecycle_advance['id']}", method="PUT",
+         values={"Amount": 180000}, reason="PRO-04 receipt correction", previewStateVersion=preview["stateVersion"])
+    lifecycle_summary = get(f"/final-accounts/projects/{receipt_lifecycle_project}")
+    assert Decimal(str(lifecycle_summary["recognizedOwnerFunding"])) == Decimal("180000")
+    assert Decimal(str(lifecycle_summary["officeCashBalance"])) == Decimal("140000")
+
+    allocation_receipt = post("/advances", projectId=receipt_lifecycle_project, amount=100000,
+                              currency="EGP", receivingCustody="office", reference="PRO04-ALLOC")
+    allocation = post(f"/advances/{allocation_receipt['id']}/allocations", amount=40000,
+                      accountCategory="المكتب", currency="EGP")
+    allocation_path = f"/advances/{allocation_receipt['id']}/allocations/{allocation['id']}"
+    post(allocation_path, method="PUT", amount=25000, accountCategory="المكتب", notes="PRO-04 allocation correction")
+    post(allocation_path, method="DELETE", reason="PRO-04 allocation cancellation")
+    allocation_details = get(f"/advances/{allocation_receipt['id']}")
+    assert not any(item.get("id") == allocation["id"] and item.get("status") == "فعّال"
+                   for item in allocation_details.get("allocations", []))
+    print("PRO-04 receipt/allocation PostgreSQL lifecycle: PASS")
+
     supplier = post("/suppliers", name="QA supplier")["id"]
     supply = post(f"/suppliers/{supplier}/supplies", projectId=project, itemName="QA materials",
                   supplyType="خامات", unit="m", quantity=1, unitPrice=40000, invoiceNumber="SUP-1")["id"]
@@ -203,10 +240,6 @@ def verify(api, container, database, browser):
     post(f"/users/{engineer}/projects/{project}")
     with session.open(request.Request(api + f"/users/{engineer}/projects/{project}/custodian", b"true",
                       {"Content-Type": "application/json", "X-CSRF-TOKEN": csrf}, method="PUT")): pass
-
-    def get(path):
-        with session.open(api + path, timeout=20) as response:
-            return json.load(response, parse_float=Decimal)
 
     def balances(works, funding, office, held):
         account = get(f"/final-accounts/projects/{project}")
