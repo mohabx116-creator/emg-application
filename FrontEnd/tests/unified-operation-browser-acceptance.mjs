@@ -387,7 +387,8 @@ try {
   await resolutionDialog.getByRole('button', { name: 'معاينة مالية', exact: true }).click();
   await resolutionDialog.getByRole('button', { name: 'تنفيذ', exact: true }).click();
   await page.getByRole('button', { name: 'إلغاء بحل مالي', exact: true }).click();
-  resolutionDialog = page.getByRole('dialog').last();
+  resolutionDialog = page.getByRole('dialog').filter({ hasText: 'اختر هل الإلغاء إداري للكشف فقط' }).last();
+  await resolutionDialog.waitFor({ state: 'visible', timeout: 10000 });
   await resolutionDialog.getByLabel('المبلغ المعاد فعليًا إلى المكتب').fill('15000');
   await resolutionDialog.getByLabel('رصيد المقاول المحتفظ به').fill('25000');
   await resolutionDialog.getByLabel('نطاق الإلغاء').click();
