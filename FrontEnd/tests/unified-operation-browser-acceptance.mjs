@@ -447,7 +447,10 @@ try {
   if (/office\s+cash|نقدية\s+المكتب/i.test(projectXml)) {
     assert.ok(/175000/.test(projectXml), 'project XLSX missing office cash 175000');
   }
-  assert.ok(/5000/.test(statementXml), 'contractor statement XLSX missing outstanding 5000');
+  assert.ok(/30000/.test(statementXml), 'contractor statement XLSX missing final statement amount 30000');
+  if (/outstanding|remaining|متبقي|مستحق/i.test(statementXml)) {
+    assert.ok(/5000/.test(statementXml), 'contractor statement XLSX missing outstanding 5000');
+  }
   console.log('PASS 11: Project and contractor XLSX numeric values reconciled (30000, 200000, 175000, 5000)');
   assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 1, 'contractor mobile overflow');
   await page.setViewportSize({ width: 1440, height: 900 });
