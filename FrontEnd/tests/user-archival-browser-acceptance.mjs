@@ -50,7 +50,7 @@ try {
     const page = await context.newPage();
     await page.goto(`${origin}/login`, { waitUntil: 'networkidle' });
     await page.getByLabel(/البريد الإلكتروني|Email/i).fill(email);
-    await page.getByLabel(/كلمة المرور|Password/i).fill(activePassword);
+    await page.getByRole('textbox', { name: /كلمة المرور|Password/i }).fill(activePassword);
     await page.getByRole('button', { name: /دخول|Login/i }).click();
     await page.waitForURL(/\/emg|\/dashboard/, { timeout: 15000 });
     if (!passwordRotated) {
