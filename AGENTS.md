@@ -36,6 +36,15 @@ Both paths are authorized checkouts of `git@github.com:mohabx116-creator/emg-app
   - **Codex** owns technical implementation, business logic, API contracts, authentication, permissions, financial integrity, validation, cache management, and application reliability.
   - For shared findings, Antigravity implements presentation-layer improvements only without altering business logic or API contracts, and hands off technical fixes to Codex with exact reproduction steps, file references, and regression requirements.
 
+## Permanent Development, Accounting and Usability Standards — Codex & Antigravity
+
+- Before starting any EMG analysis, implementation, bug fix, UI change, review or acceptance task, read and follow `.agents/skills/emg-development-standards/SKILL.md` from the current canonical revision. This is mandatory for both agents, not an optional suggestion.
+- The company's original site-work Excel workbooks are the primary accounting and business-rule reference. Preserve owner-approved explicit extensions; do not invent or silently change accounting rules. If evidence is unavailable or inconsistent, identify the gap and seek an owner decision for the affected rule while continuing independent safe work.
+- Simplicity is mandatory: the system must be usable by people without accounting or programming knowledge. Use familiar Arabic business terms, minimal steps, automatic calculations and existing approved responsive components. Keep technical accounting complexity behind the interface.
+- Ground task prompts and implementation in the actual current repository, with exact paths, classes, methods, relevant code excerpts, business evidence, scope, invariants and measurable acceptance where applicable.
+- Preserve accepted behavior and financial history. Prefer minimal changes, canonical shared services and real numeric reconciliation over speculative refactoring, redundant acceptance loops or build-only claims.
+- Maintain the existing agent responsibility separation and production deployment protocol below. This development skill does not authorize production access or release deployment.
+
 ## Permanent Production Deployment Protocol — Codex & Antigravity
 
 - Treat explicit production-deployment requests, including `ننشر`, `انشر`, `يلا ننشر`, `ارفع على اللايف`, `Deploy`, `Deploy to production`, `publish to production`, and equivalent wording, as requests to use the shared EMG production deployment workflow.
