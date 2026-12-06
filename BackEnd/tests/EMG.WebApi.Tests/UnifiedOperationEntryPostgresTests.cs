@@ -64,7 +64,8 @@ public sealed class UnifiedOperationEntryPostgresTests
         await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseNpgsql(connection).Options);
         var project = new Project { Name = "PG contractor reallocation", Code = $"PG-CREALLOC-{Guid.NewGuid():N}"[..24], ProjectType = ProjectTypeCatalog.Structural };
         var contractor = new Contractor { Name = $"PG contractor {Guid.NewGuid():N}"[..20], IsActive = true };
-        db.AddRange(project, contractor);
+        var actor = new EMG.Domain.Security.AppUser { UserName = $"pg-crealloc-{Guid.NewGuid():N}", Email = $"pg-crealloc-{Guid.NewGuid():N}@example.test", IsActive = true };
+        db.AddRange(project, contractor, actor);
         await db.SaveChangesAsync();
         var contract = new ContractorContract { ProjectId = project.Id, ContractorId = contractor.Id, ContractNumber = $"PG-CR-{project.Id}", Currency = "EGP", Status = "معتمد" };
         db.ContractorContracts.Add(contract);
@@ -78,7 +79,7 @@ public sealed class UnifiedOperationEntryPostgresTests
         await db.SaveChangesAsync();
 
         await new EMG.Api.Modules.Transactions.Services.FinancialResolutionService(db).CreateAsync("contractor-payment", payment.Id,
-            new EMG.Api.Modules.Transactions.Dtos.FinancialResolutionRequest("reallocation", 30000m, "EGP", "نقل جزئي PG", TargetEntityType: "contractor-statement", TargetEntityId: target.Id), 1, true, true, default);
+            new EMG.Api.Modules.Transactions.Dtos.FinancialResolutionRequest("reallocation", 30000m, "EGP", "نقل جزئي PG", TargetEntityType: "contractor-statement", TargetEntityId: target.Id), actor.Id, true, true, default);
 
         var statements = await new ContractorStatementService(db).GetStatementsAsync(null, null, true, default);
         Assert.Equal(70000m, statements.Single(item => item.Id == first.Id).PreviousPaymentsAmount);
@@ -86,7 +87,7 @@ public sealed class UnifiedOperationEntryPostgresTests
         Assert.Equal(100000m, await db.ContractorPayments.Where(item => item.Id == payment.Id).SumAsync(item => item.Amount));
         await Assert.ThrowsAsync<EMG.Api.Modules.Transactions.Services.TransactionValidationException>(() =>
             new EMG.Api.Modules.Transactions.Services.FinancialResolutionService(db).CreateAsync("contractor-payment", payment.Id,
-                new EMG.Api.Modules.Transactions.Dtos.FinancialResolutionRequest("reallocation", 1m, "EGP", "تجاوز الهدف PG", TargetEntityType: "contractor-statement", TargetEntityId: target.Id), 1, true, true, default));
+                new EMG.Api.Modules.Transactions.Dtos.FinancialResolutionRequest("reallocation", 1m, "EGP", "تجاوز الهدف PG", TargetEntityType: "contractor-statement", TargetEntityId: target.Id), actor.Id, true, true, default));
     }
 
     [Fact]
