@@ -51,7 +51,18 @@ try {
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     const context = await browser.newContext({ viewport, serviceWorkers: 'block' });
     const page = await context.newPage();
-    await page.goto(`${origin}/login`, { waitUntil: 'networkidle' });
+    const gotoApp = async (url) => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await page.goto(url, { waitUntil: 'domcontentloaded' });
+          return;
+        } catch (error) {
+          if (!String(error).includes('ERR_ABORTED') || attempt === 2) throw error;
+          await delay(250);
+        }
+      }
+    };
+    await gotoApp(`${origin}/login`);
     await page.getByLabel(/البريد الإلكتروني|Email/i).fill(email);
     await page.getByRole('textbox', { name: /كلمة المرور|Password/i }).fill(activePassword);
     const loginResponse = page.waitForResponse(response => response.url().includes('/api/account/login') && response.request().method() === 'POST');
@@ -68,7 +79,7 @@ try {
       assert.ok(changed, 'bootstrap admin password rotation failed');
       activePassword = rotatedPassword;
       passwordRotated = true;
-      await page.goto(`${origin}/login`, { waitUntil: 'networkidle' });
+      await gotoApp(`${origin}/login`);
       await page.getByLabel(/البريد الإلكتروني|Email/i).fill(email);
       await page.getByRole('textbox', { name: /كلمة المرور|Password/i }).fill(activePassword);
       const reloginResponse = page.waitForResponse(response => response.url().includes('/api/account/login') && response.request().method() === 'POST');
@@ -76,7 +87,7 @@ try {
       const reloginStatus = (await reloginResponse).status();
       assert.ok([200, 201, 204].includes(reloginStatus), `browser re-login after password rotation failed with HTTP ${reloginStatus}`);
     }
-    await page.goto(`${origin}/emg/users`, { waitUntil: 'networkidle' });
+    await gotoApp(`${origin}/emg/users`);
     await page.getByText('المستخدمون').first().waitFor({ state: 'visible', timeout: 15000 });
     const displayName = `PRO-04B browser target ${viewport.width}`;
     const created = await page.evaluate(async ({ displayName, width }) => {
