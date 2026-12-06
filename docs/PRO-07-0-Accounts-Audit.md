@@ -111,7 +111,7 @@ These are proposed read contracts for implementation; they do not authorize impl
 
 ### Level 1 — parties
 
-Preserve `GET /api/suppliers` and `GET /api/contractors`, extending them with optional query parameters:
+Preserve `GET /api/suppliers` and `GET /api/contractors` with their existing response shapes unchanged. Introduce dedicated `GET /api/suppliers/accounts` and `GET /api/contractors/accounts` endpoints with optional query parameters:
 
 `search`, `projectId`, `currency`, `page`, `pageSize`, `sort`, `direction`.
 
@@ -203,7 +203,7 @@ For one party and one currency:
 | D | 20,000 | 20,000 | 0 |
 | **Total** | **100,000** | **45,000** | **55,000** |
 
-The Level 2 total must equal the sum of project rows. Reallocating 3,000 from A to B must produce A paid 7,000 and B paid 13,000, while total cash paid remains 45,000. A cross-project or cross-currency request must be rejected.
+The Level 2 total must equal the sum of project rows. Registering an additional authorized custody-funded payment of 5,000 in A produces A paid 15,000 and A outstanding 15,000; B, C and D remain unchanged. Consolidated paid becomes 50,000 and outstanding becomes 50,000. Only A's selected custody decreases by 5,000. Cross-project reallocation, cross-currency requests, automatic offsets and global unallocated payments are prohibited.
 
 ### Workbook-derived checks
 
@@ -239,7 +239,7 @@ Use disposable PostgreSQL, real authenticated HTTP, actual browser interaction, 
 - The existing template contract leaves dynamic multi-project detail-sheet organization unresolved; accountant approval is required before choosing a multi-sheet or paginated export layout.
 - “Owed to company” versus “owed by company” needs an explicit Arabic business label and sign convention in the final UI, especially for credits and direct-owner settlements.
 - Historical imported records may lack complete party/project/currency/source evidence. They must remain visible as historical/uncertain where evidence is insufficient, not be reclassified from balances alone.
-- Before implementation, confirm whether supplier invoice-line obligations are shown as independent rows or rolled into the invoice row; either choice must prevent double counting.
+- Invoice headers and component lines may appear hierarchically for drilldown. Financial totals must use canonical recognized obligations exactly once; never add an invoice header total to its component supply obligations.
 
 ## 11. Recommended implementation sequence
 
