@@ -390,6 +390,8 @@ try {
   resolutionDialog = page.getByRole('dialog').last();
   await resolutionDialog.getByLabel('المبلغ المعاد فعليًا إلى المكتب').fill('15000');
   await resolutionDialog.getByLabel('رصيد المقاول المحتفظ به').fill('25000');
+  await resolutionDialog.getByLabel('نطاق الإلغاء').click();
+  await page.getByRole('option', { name: 'إلغاء الكشف والعمل المصدر', exact: true }).click();
   await resolutionDialog.getByLabel('سبب العملية (إجباري)').fill('UI mixed contractor cancellation');
   await resolutionDialog.getByRole('button', { name: 'معاينة مالية', exact: true }).click();
   await resolutionDialog.getByRole('button', { name: 'تنفيذ', exact: true }).click();
