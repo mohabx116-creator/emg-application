@@ -999,8 +999,7 @@ export async function deleteEmgTransaction(entityType: string, entityId: number,
   await axios.delete(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}`, { data: { reason } });
 }
 export async function cancelEmgTransaction(entityType: string, entityId: number, reason: string): Promise<void> {
-  void reason;
-  await deleteEmgTransaction(entityType, entityId);
+  await deleteEmgTransaction(entityType, entityId, reason);
 }
 export async function getEmgAttachments(entityType: string, entityId: number): Promise<EmgAttachment[]> {
   return (await axios.get<EmgAttachment[]>(`/api/attachments/${entityType}/${entityId}`)).data;

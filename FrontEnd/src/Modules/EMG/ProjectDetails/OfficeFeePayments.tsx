@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import MainCard from 'ui-component/cards/MainCard';
 import axios from 'utils/axios';
 import useAuth from 'hooks/useAuth';
@@ -18,6 +18,8 @@ export default function OfficeFeePayments({ projectId, arabic, onChange }: { pro
   const [form, setForm] = useState(empty);
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<Fee | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
   const [revision, refresh] = useState(0);
   useEffect(() => {
     if (!open) return;
@@ -26,10 +28,10 @@ export default function OfficeFeePayments({ projectId, arabic, onChange }: { pro
     return () => abort.abort();
   }, [open, path, revision]);
   const reset = () => { setEditing(null); setForm(empty()); };
-  async function mutate(operation: () => Promise<unknown>) {
+  async function mutate(operation: () => Promise<unknown>): Promise<boolean> {
     setBusy(true); setError(false);
-    try { await operation(); reset(); refresh(v => v + 1); onChange(); }
-    catch { setError(true); } finally { setBusy(false); }
+    try { await operation(); reset(); refresh(v => v + 1); onChange(); return true; }
+    catch { setError(true); return false; } finally { setBusy(false); }
   }
   return <MainCard sx={{ my: 2 }}>
     <Button aria-expanded={open} onClick={() => setOpen(!open)}>{label('سداد أتعاب المكتب', 'Office fee payments')}</Button>
@@ -55,10 +57,26 @@ export default function OfficeFeePayments({ projectId, arabic, onChange }: { pro
         {row.status !== 'ملغى' && hasPermission(user, 'transactions.correct') && <Button disabled={busy} onClick={() => {
           setEditing(row.id); setForm({ amount: String(row.amount), currency: row.currency, paymentDate: row.paymentDate.slice(0,10), fundingSource: row.fundingSource, reference: row.reference, notes: row.notes ?? '' });
         }}>{label('تصحيح', 'Correct')}</Button>}
-        {row.status !== 'ملغى' && hasPermission(user, 'transactions.cancel') && <Button disabled={busy} color="error" onClick={() => {
-          if (window.confirm(label('إلغاء هذه الدفعة؟', 'Cancel this payment?'))) void mutate(() => axios.delete(path + '/' + row.id));
-        }}>{label('إلغاء السداد', 'Cancel payment')}</Button>}
+        {row.status !== 'ملغى' && hasPermission(user, 'transactions.cancel') && <Button disabled={busy} color="error" onClick={() => { setCancelTarget(row); setCancelReason(''); }}>
+          {label('إلغاء السداد', 'Cancel payment')}
+        </Button>}
       </Stack>)}
     </Stack>}
+    <Dialog open={cancelTarget !== null} onClose={() => !busy && setCancelTarget(null)} fullWidth maxWidth="sm">
+      <DialogTitle>{label('إلغاء سداد رسوم المكتب', 'Cancel office fee payment')}</DialogTitle>
+      <DialogContent>
+        <Typography sx={{ mb: 2 }}>{label('سيتم الاحتفاظ بالسجل وإلغاء أثره المالي. اذكر السبب.', 'The record will be retained and its financial effect cancelled. Provide a reason.')}</Typography>
+        <TextField autoFocus required fullWidth multiline minRows={2} label={label('سبب الإلغاء', 'Cancellation reason')} value={cancelReason} onChange={event => setCancelReason(event.target.value)} />
+      </DialogContent>
+      <DialogActions>
+        <Button disabled={busy} onClick={() => setCancelTarget(null)}>{label('تراجع', 'Back')}</Button>
+        <Button disabled={busy || cancelReason.trim().length === 0} color="error" variant="contained" onClick={() => {
+          if (!cancelTarget) return;
+          const target = cancelTarget;
+          const reason = cancelReason.trim();
+          void mutate(() => axios.delete(path + '/' + target.id, { data: { reason } })).then(ok => { if (ok) setCancelTarget(null); });
+        }}>{label('تأكيد الإلغاء', 'Confirm cancellation')}</Button>
+      </DialogActions>
+    </Dialog>
   </MainCard>;
 }

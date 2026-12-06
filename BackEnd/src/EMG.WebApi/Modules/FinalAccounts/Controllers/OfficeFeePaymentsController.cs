@@ -12,6 +12,7 @@ public sealed record CreateOfficeFeePayment(decimal Amount, string Currency, Dat
     string FundingSource, string Reference, string? Notes);
 public sealed record CorrectOfficeFeePayment(decimal Amount, DateTime PaymentDate, string FundingSource,
     string Reference, string? Notes);
+public sealed record CancelOfficeFeePayment(string Reason);
 
 [ApiController, Authorize, Route("api/final-accounts/projects/{projectId:int}/office-fee-payments")]
 public sealed class OfficeFeePaymentsController(EmgDbContext db) : ControllerBase
@@ -32,7 +33,7 @@ public sealed class OfficeFeePaymentsController(EmgDbContext db) : ControllerBas
         if (!await CanAccessProject(projectId, ct)) return Forbid();
         var currency = request.Currency.Trim().ToUpperInvariant();
         var source = request.FundingSource.Trim();
-        if (request.Amount <= 0 || request.Amount != decimal.Round(request.Amount, 2) ||
+        if (request.Amount <= 0 || request.Amount > 9999999999999999.99m || request.Amount != decimal.Round(request.Amount, 2) ||
             currency is not ("EGP" or "USD" or "EUR") || source is not ("مكتب" or "مالك مباشر") ||
             request.PaymentDate == default || string.IsNullOrWhiteSpace(request.Reference) || request.Reference.Trim().Length > 150)
             return BadRequest(new { message = "بيانات سداد رسوم المكتب غير صحيحة." });
@@ -57,7 +58,7 @@ public sealed class OfficeFeePaymentsController(EmgDbContext db) : ControllerBas
     public async Task<IActionResult> Correct(int projectId, int paymentId, CorrectOfficeFeePayment request, CancellationToken ct)
     {
         if (!await CanAccessProject(projectId, ct)) return Forbid();
-        if (request.Amount <= 0 || request.Amount != decimal.Round(request.Amount, 2) ||
+        if (request.Amount <= 0 || request.Amount > 9999999999999999.99m || request.Amount != decimal.Round(request.Amount, 2) ||
             request.FundingSource.Trim() is not ("مكتب" or "مالك مباشر") || request.PaymentDate == default ||
             string.IsNullOrWhiteSpace(request.Reference) || request.Reference.Trim().Length > 150) return BadRequest();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -70,7 +71,7 @@ public sealed class OfficeFeePaymentsController(EmgDbContext db) : ControllerBas
             return Conflict(new { message = "مرجع سداد رسوم المكتب مستخدم بالفعل." });
         payment.Amount = request.Amount; payment.PaymentDate = DateTime.SpecifyKind(request.PaymentDate.Date, DateTimeKind.Utc);
         payment.FundingSource = request.FundingSource.Trim(); payment.Reference = reference; payment.Notes = request.Notes?.Trim();
-        await AuditAsync("transaction.corrected", payment.Id, ct);
+        await AuditAsync("transaction.corrected", payment.Id, null, ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return Ok(payment);
@@ -78,15 +79,17 @@ public sealed class OfficeFeePaymentsController(EmgDbContext db) : ControllerBas
 
     [HttpDelete("{paymentId:int}")]
     [PermissionAuthorize("transactions.cancel")]
-    public async Task<IActionResult> Cancel(int projectId, int paymentId, CancellationToken ct)
+    public async Task<IActionResult> Cancel(int projectId, int paymentId, CancelOfficeFeePayment request, CancellationToken ct)
     {
         if (!await CanAccessProject(projectId, ct)) return Forbid();
+        if (request is null || string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 1000)
+            return BadRequest(new { message = "سبب إلغاء سداد رسوم المكتب مطلوب." });
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockAsync(projectId, ct);
         var payment = await db.OfficeFeePayments.SingleOrDefaultAsync(p => p.Id == paymentId && p.ProjectId == projectId, ct);
         if (payment is null) return NotFound();
         if (!await Granted(projectId, "transactions.cancel", payment.Currency, payment.Amount, payment.CreatedByUserId, ct)) return Forbid();
-        if (payment.Status != "ملغى") { payment.Status = "ملغى"; await AuditAsync("transaction.cancelled", payment.Id, ct); await db.SaveChangesAsync(ct); }
+        if (payment.Status != "ملغى") { payment.Status = "ملغى"; await AuditAsync("transaction.cancelled", payment.Id, request.Reason.Trim(), ct); await db.SaveChangesAsync(ct); }
         await tx.CommitAsync(ct);
         return Ok(payment);
     }
@@ -105,11 +108,11 @@ public sealed class OfficeFeePaymentsController(EmgDbContext db) : ControllerBas
                 (g.Scope == "project" || g.Scope == "assigned" || g.Scope == "all" || g.Scope == "own" && actor == owner), ct);
     }
 
-    private async Task AuditAsync(string action, int entityId, CancellationToken ct)
+    private async Task AuditAsync(string action, int entityId, string? reason, CancellationToken ct)
     {
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return;
         db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog { UserId = actor, Action = action,
-            EntityType = "office-fee-payment", EntityId = entityId, Details = "تم تحديث سداد رسوم المكتب مع الاحتفاظ بسجل التدقيق." });
+            EntityType = "office-fee-payment", EntityId = entityId, Details = System.Text.Json.JsonSerializer.Serialize(new { Message = "تم تحديث سداد رسوم المكتب مع الاحتفاظ بسجل التدقيق.", Reason = reason }) });
         await Task.CompletedTask;
     }
 

@@ -75,6 +75,32 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             var movementVersion = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(movementState)));
             return new TransactionImpactPreview(type, entityId, movement.TotalAmount, proposedMovement, movementPaid, proposedMovement - movementPaid, 0m, movement.TotalAmount, proposedMovement, 0m, 0m, 0m, proposedMovement - movementPaid, proposedMovement < movementPaid, proposedMovement < movementPaid ? [$"القيمة المقترحة أقل من المدفوع بمقدار {movementPaid - proposedMovement:0.00}؛ يلزم حل مالي صريح."] : [], movementVersion);
         }
+        if (record is not null && record.GetType().GetProperty("Status") is not null &&
+            StatusOf(record) is not ("ملغى" or "مسودة") &&
+            (type is "excavation" or "concrete" or "steel" or "finishing" or "advance-payment" or "custody-transfer" or "office-fee-payment") &&
+            await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken))
+        {
+            var genericOriginal = FinancialAmount(record);
+            var genericProposed = ReadDecimal(proposedValues, "Amount") ?? ReadDecimal(proposedValues, "TotalAmount") ?? genericOriginal;
+            if (genericProposed <= 0m || genericProposed > 9999999999999999.99m || genericProposed != decimal.Round(genericProposed, 2, MidpointRounding.AwayFromZero))
+                throw new TransactionValidationException(["القيمة المالية المقترحة غير صحيحة أو تتجاوز حد قاعدة البيانات."]);
+            var projectId = record.GetType().GetProperty("ProjectId")?.GetValue(record) as int?;
+            var currency = (record.GetType().GetProperty("Currency")?.GetValue(record) as string ?? "EGP").Trim().ToUpperInvariant();
+            var genericAllocations = type == "advance-payment" ? await db.AdvanceAllocations.Where(x => x.AdvancePaymentId == entityId).SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m : 0m;
+            var genericBlockers = new List<string>();
+            if (type == "advance-payment" && genericProposed < genericAllocations)
+                genericBlockers.Add($"لا يمكن خفض الإيصال عن التخصيصات الحالية البالغة {genericAllocations:0.00}.");
+            if (type == "custody-transfer" && genericProposed < 0m)
+                genericBlockers.Add("لا يمكن خفض تحويل العهدة إلى قيمة سالبة.");
+            var genericState = JsonSerializer.Serialize(new { type, id = entityId, original = genericOriginal, proposed = genericProposed, allocations = genericAllocations, status = StatusOf(record), currency });
+            var genericVersion = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(genericState)));
+            var isWork = type is "excavation" or "concrete" or "steel" or "finishing";
+            return new TransactionImpactPreview(type, entityId, genericOriginal, genericProposed, 0m, 0m, genericAllocations,
+                isWork ? genericOriginal : 0m, isWork ? genericProposed : 0m,
+                type == "advance-payment" ? genericProposed - genericOriginal : 0m,
+                type == "advance-payment" ? genericProposed - genericOriginal : 0m, 0m,
+                isWork ? genericProposed : 0m, genericBlockers.Count > 0, genericBlockers, genericVersion);
+        }
         if (record is not SupplierSupply supply || IsCancelled(record) ||
             !await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken)) return null;
 
@@ -134,6 +160,9 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             throw new TransactionValidationException(["لا يمكن تغيير القياس أو القيمة بعد ربط الحركة بكشف مقاول."]);
         if (record is SiteMovement && request.Values.Keys.Any(k => k is "IsPaid" or "MovementType") && await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken))
             throw new TransactionValidationException(["صحح التسوية المرتبطة قبل تغيير نوع الحركة أو حالة السداد."]);
+        if (type == "custody-transfer" && record is CustodyTransfer transfer &&
+            request.Values.TryGetValue("Amount", out var transferAmount) && transferAmount.TryGetDecimal(out var proposedTransferAmount))
+            await ValidateCustodyTransferAmountChangeAsync(transfer, proposedTransferAmount, cancellationToken);
         var before = Capture(record, EditableProperties[type]);
         var originalAmount = FinancialAmount(record);
         Apply(record, request.Values, EditableProperties[type]);
@@ -219,6 +248,12 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         await LockSourceProjectAsync(type, entityId, cancellationToken);
         var record = await FindAsync(type, entityId, cancellationToken);
         if (record is null || IsCancelled(record) || !await CanAccessAsync(type, record, userId.Value, globalAccess, hasDeletePermission, permissionCode, cancellationToken) || await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken)) return null;
+        if (type == "custody-transfer" && record is CustodyTransfer transfer)
+        {
+            var recipientPosition = await Advances.Services.CustodyTransferReader.PositionAsync(db, transfer.ProjectId, transfer.Currency, transfer.ToCustodianId, cancellationToken);
+            if (recipientPosition < transfer.Amount)
+                throw new TransactionValidationException(["لا يمكن إلغاء تحويل العهدة بعد إنفاق المبلغ؛ سجل عودة فعلية للمبلغ المتاح أولًا."]);
+        }
         IReadOnlyList<int> affectedMovementIds = type == "site-settlement"
             ? await db.SiteMovementSettlementAllocations.Where(item => item.SettlementId == entityId).Select(item => item.SiteMovementId).ToListAsync(cancellationToken)
             : [];
@@ -378,6 +413,25 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             await db.SiteMovementSettlementAllocations.AnyAsync(a => a.SiteMovementId == id && a.Settlement.Status != "ملغى", cancellationToken))) return true;
         if (type == "site-movement" && await db.AdvanceAllocations.AnyAsync(x => x.SiteMovementId == id, cancellationToken)) return true;
         return await db.ContractorStatementLines.AnyAsync(x => x.SourceEntityType == type && x.SourceEntityId == id, cancellationToken);
+    }
+
+    private async Task ValidateCustodyTransferAmountChangeAsync(CustodyTransfer transfer, decimal proposedAmount, CancellationToken ct)
+    {
+        if (proposedAmount <= 0m || proposedAmount > 9999999999999999.99m || proposedAmount != decimal.Round(proposedAmount, 2))
+            throw new TransactionValidationException(["قيمة تحويل العهدة يجب أن تكون موجبة وبمنزلتين عشريتين."]);
+        var delta = proposedAmount - transfer.Amount;
+        if (delta > 0m)
+        {
+            var senderPosition = await Advances.Services.CustodyTransferReader.PositionAsync(db, transfer.ProjectId, transfer.Currency, transfer.FromCustodianId, ct);
+            if (senderPosition < delta)
+                throw new TransactionValidationException(["الرصيد المتاح للمرسل لا يغطي الزيادة المقترحة في التحويل."]);
+        }
+        else if (delta < 0m)
+        {
+            var recipientPosition = await Advances.Services.CustodyTransferReader.PositionAsync(db, transfer.ProjectId, transfer.Currency, transfer.ToCustodianId, ct);
+            if (recipientPosition < -delta)
+                throw new TransactionValidationException(["لا يمكن خفض التحويل بعد إنفاق الجزء المطلوب إرجاعه من العهدة المستلمة."]);
+        }
     }
 
     private async Task<string?> ValidateFinancialDependenciesAsync(string type, object record, int id, CancellationToken cancellationToken)

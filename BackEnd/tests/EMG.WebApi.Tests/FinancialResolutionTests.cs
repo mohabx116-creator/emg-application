@@ -179,6 +179,55 @@ public sealed class FinancialResolutionTests
         Assert.Equal(15000m, (await EMG.Api.Modules.Advances.Services.CustodyTransferReader.PositionAsync(db, project.Id, "EGP", null, default)) - before);
     }
 
+    [Fact]
+    public async Task AdvancePreviewReportsAllocationDependencyWithoutCreatingCash()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Receipt preview QA", Code = "PRO04-RECEIPT-PREVIEW" };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync();
+        var advance = new AdvancePayment { ProjectId = project.Id, Amount = 200000m, Currency = "EGP", ReceivingCustody = "office", ReceivingCustodyBasis = "policy_default", Status = "مرحّل" };
+        db.AdvancePayments.Add(advance);
+        await db.SaveChangesAsync();
+        db.AdvanceAllocations.Add(new AdvanceAllocation { AdvancePaymentId = advance.Id, AccountCategory = "الموقع", Amount = 40000m });
+        await db.SaveChangesAsync();
+
+        var preview = await new TransactionCorrectionService(db).PreviewAsync("advance-payment", advance.Id,
+            new Dictionary<string, JsonElement> { ["Amount"] = JsonSerializer.SerializeToElement(30000m) }, 7, true, true, default);
+
+        Assert.NotNull(preview);
+        Assert.Equal(200000m, preview!.OriginalAmount);
+        Assert.Equal(30000m, preview.ProposedAmount);
+        Assert.Equal(40000m, preview.ExistingAllocations);
+        Assert.True(preview.RequiresResolution);
+        Assert.Contains(preview.BlockingDependencies, item => item.Contains("40000.00", StringComparison.Ordinal));
+        Assert.Equal(200000m, await db.AdvancePayments.Select(item => item.Amount).SingleAsync());
+    }
+
+    [Fact]
+    public async Task CustodyTransferCancellationIsBlockedAfterRecipientSpending()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Custody correction QA", Code = "PRO04-CUSTODY-CANCEL" };
+        var engineer = new AppUser { Id = 8, UserName = "custody-engineer", Email = "custody-engineer@example.test", DisplayName = "Custody engineer", IsActive = true };
+        var supplier = new Supplier { Name = "Custody supplier" };
+        db.AddRange(project, engineer, supplier);
+        await db.SaveChangesAsync();
+        db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = engineer.Id, ProjectId = project.Id, IsActive = true, IsCustodian = true });
+        var transfer = new CustodyTransfer { ProjectId = project.Id, FromCustodianId = null, ToCustodianId = engineer.Id, Amount = 30000m, Currency = "EGP", TransferDate = DateTime.UtcNow.Date, Reference = "CUSTODY-30", CreatedByUserId = 7, Status = "مرحّل" };
+        db.CustodyTransfers.Add(transfer);
+        db.SupplierPayments.Add(new SupplierPayment { ProjectId = project.Id, SupplierId = supplier.Id, Amount = 10000m, PaymentSource = "مهندس", PayingCustodianId = engineer.Id, Status = "مرحّل" });
+        await db.SaveChangesAsync();
+
+        var service = new TransactionCorrectionService(db);
+        await Assert.ThrowsAsync<TransactionValidationException>(() => service.DeleteAsync("custody-transfer", transfer.Id, 7, true, true, default, reason: "محاولة إلغاء تحويل بعد إنفاق جزء منه"));
+        Assert.Equal("مرحّل", await db.CustodyTransfers.Where(item => item.Id == transfer.Id).Select(item => item.Status).SingleAsync());
+    }
+
     private static EmgDbContext NewDb(SqliteConnection connection)
     {
         var options = new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options;
