@@ -147,6 +147,10 @@ try {
       await page.getByPlaceholder('ابحث بالاسم الكامل أو البريد الإلكتروني أو الدور الوظيفي...').fill(openCustody.name);
       const openUser = page.getByText(openCustody.name, { exact: true });
       const openRow = viewport.width <= 500 ? openUser.locator('..').locator('..').locator('..') : page.getByRole('row').filter({ hasText: openCustody.name });
+      if (await openUser.count() === 0) {
+        await page.screenshot({ path: path.join(artifact, 'users-open-custody-debug.png'), fullPage: true });
+        fs.writeFileSync(path.join(artifact, 'users-open-custody-debug.html'), await page.content());
+      }
       await openRow.getByRole('button', { name: viewport.width <= 500 ? 'حذف' : 'أرشفة وحذف الحساب', exact: viewport.width <= 500 }).click();
       const blocked = page.getByRole('dialog');
       const blockedDelete = blocked.getByRole('button', { name: 'حذف الحساب', exact: true });
