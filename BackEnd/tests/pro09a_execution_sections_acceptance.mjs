@@ -30,10 +30,17 @@ const startServer = async (env) => {
 };
 
 const stopServer = async () => {
-    if (!server || server.exitCode !== null) return;
-    const stopped = once(server, 'exit');
-    server.kill();
-    await stopped;
+    const child = server;
+    server = undefined;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    try {
+        if (!child.killed) child.kill('SIGTERM');
+    } catch {
+        return;
+    }
+    if (child.exitCode === null && child.signalCode === null) {
+        await Promise.race([once(child, 'exit'), delay(5000)]);
+    }
 };
 
 try {

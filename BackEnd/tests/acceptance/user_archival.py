@@ -241,8 +241,8 @@ admin_a_password = admin_a_rotated_password
 admin_b_password = admin_b_rotated_password
 login(admin_a["email"], admin_a_password, session=session_a, cookie_jar=jar_a)
 login(admin_b["email"], admin_b_password, session=session_b, cookie_jar=jar_b)
-assert call("/account/me", session=session_a, cookie_jar=jar_a)["user"]["id"] == admin_a["id"]
-assert call("/account/me", session=session_b, cookie_jar=jar_b)["user"]["id"] == admin_b["id"]
+assert int(call("/account/me", session=session_a, cookie_jar=jar_a)["user"]["id"]) == int(admin_a["id"])
+assert int(call("/account/me", session=session_b, cookie_jar=jar_b)["user"]["id"]) == int(admin_b["id"])
 # Remove the bootstrap admin first, leaving exactly the two competing admins.
 call(f"/users/{admin['id']}", "DELETE", {"reason": "reduce admin fixture", "confirm": True}, session=session_a, cookie_jar=jar_a)
 with ThreadPoolExecutor(max_workers=2) as executor:
