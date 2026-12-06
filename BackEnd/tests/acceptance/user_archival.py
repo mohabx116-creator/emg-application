@@ -45,6 +45,10 @@ def login(email, password, expected=200):
     call("/account/login", "POST", {"email": email, "password": password}, expected)
 
 login(ADMIN_EMAIL, ADMIN_PASSWORD)
+rotated_admin_password = ADMIN_PASSWORD + "R1!"
+call("/account/change-password", "POST", {"currentPassword": ADMIN_PASSWORD, "newPassword": rotated_admin_password})
+ADMIN_PASSWORD = rotated_admin_password
+login(ADMIN_EMAIL, ADMIN_PASSWORD)
 call("/account/me")
 
 def create(suffix, role="user"):

@@ -43,14 +43,27 @@ await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${proxy.address().port}`;
 const browser = await chromium.launch({ headless: true });
 try {
+  let activePassword = password;
+  let passwordRotated = false;
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     const context = await browser.newContext({ viewport, serviceWorkers: 'block' });
     const page = await context.newPage();
     await page.goto(`${origin}/login`, { waitUntil: 'networkidle' });
     await page.getByLabel(/البريد الإلكتروني|Email/i).fill(email);
-    await page.getByLabel(/كلمة المرور|Password/i).fill(password);
+    await page.getByLabel(/كلمة المرور|Password/i).fill(activePassword);
     await page.getByRole('button', { name: /دخول|Login/i }).click();
     await page.waitForURL(/\/emg|\/dashboard/, { timeout: 15000 });
+    if (!passwordRotated) {
+      const rotatedPassword = `${activePassword}R1!`;
+      const changed = await page.evaluate(async ({ password, rotatedPassword }) => {
+        const csrf = decodeURIComponent(document.cookie.split('; ').find(item => item.startsWith('emg_csrf='))?.split('=').slice(1).join('=') ?? '');
+        const response = await fetch('/api/account/change-password', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf }, body: JSON.stringify({ currentPassword: password, newPassword: rotatedPassword }) });
+        return response.ok;
+      }, { password: activePassword, rotatedPassword });
+      assert.ok(changed, 'bootstrap admin password rotation failed');
+      activePassword = rotatedPassword;
+      passwordRotated = true;
+    }
     await page.goto(`${origin}/emg/users`, { waitUntil: 'networkidle' });
     await page.getByText('المستخدمون').first().waitFor({ state: 'visible', timeout: 15000 });
     const displayName = `PRO-04B browser target ${viewport.width}`;
