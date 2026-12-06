@@ -122,6 +122,12 @@ try {
         await request(`/api/projects/${project.id}/custody/transfers`, 'POST', { fromCustodianId: null, toCustodianId: engineer.id, amount: 20000, currency: 'EGP', transferDate: '2026-12-06', reference: `PRO04B-BROWSER-TRANSFER-${Date.now()}`, shortfallEvidence: null });
         return { id: engineer.id, name: engineer.displayName };
       });
+      await page.waitForFunction(async (name) => {
+        const response = await fetch('/api/users');
+        if (!response.ok) return false;
+        const users = await response.json();
+        return users.some((user) => user.displayName === name && user.isActive !== false);
+      }, openCustody.name, { timeout: 15000 });
       await page.reload({ waitUntil: 'networkidle' });
       const openUser = page.getByText(openCustody.name, { exact: true });
       const openRow = viewport.width <= 500 ? openUser.locator('..').locator('..').locator('..') : page.getByRole('row').filter({ hasText: openCustody.name });
