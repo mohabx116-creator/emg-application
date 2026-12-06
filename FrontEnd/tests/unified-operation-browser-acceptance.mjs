@@ -434,7 +434,7 @@ try {
     }, url);
     fs.writeFileSync(target, Buffer.from(encoded, 'base64'));
     assert.ok(fs.statSync(target).size > 1000, `empty workbook ${url}`);
-    return execFileSync('unzip', ['-p', target, 'xl/worksheets/sheet1.xml'], { encoding: 'utf8' });
+    return execFileSync('unzip', ['-p', target, 'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml', 'xl/worksheets/sheet3.xml', 'xl/worksheets/sheet4.xml', 'xl/worksheets/sheet5.xml', 'xl/worksheets/sheet6.xml', 'xl/sharedStrings.xml'], { encoding: 'utf8' });
   };
   const projectXml = await downloadWorkbook(`${origin}/api/reports/projects/${contractorProject.id}.xlsx`, projectWorkbook);
   const statementXml = await downloadWorkbook(`${origin}/api/contractors/statements/${uiTarget.id}.xlsx`, statementWorkbook);
