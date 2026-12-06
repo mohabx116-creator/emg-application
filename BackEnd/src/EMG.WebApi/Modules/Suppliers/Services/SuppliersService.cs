@@ -97,6 +97,18 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<SupplierCreditSummary>> GetCreditsAsync(int supplierId, int? userId, bool globalAccess, CancellationToken cancellationToken)
+    {
+        var projectIds = await GetVisibleProjectIdsAsync(userId, globalAccess, cancellationToken);
+        return await db.FinancialResolutions.AsNoTracking()
+            .Where(item => item.PartyType == "supplier" && item.PartyId == supplierId &&
+                item.ResolutionType == "credit" && item.Status == "فعّال" && item.RemainingAmount > 0 &&
+                (globalAccess || projectIds.Contains(item.ProjectId)))
+            .OrderBy(item => item.ProjectId).ThenBy(item => item.Id)
+            .Select(item => new SupplierCreditSummary(item.Id, item.ProjectId, item.Currency, item.RemainingAmount))
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<SupplierSummary> CreateAsync(CreateSupplierRequest request, CancellationToken cancellationToken)
     {
         var normalizedName = Normalize(request.Name);

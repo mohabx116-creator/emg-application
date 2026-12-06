@@ -133,7 +133,7 @@ try {
       const blockedResponse = page.waitForResponse(response => response.url().includes(`/api/users/${openCustody.id}`) && response.request().method() === 'DELETE');
       await blockedDelete.click();
       assert.equal((await blockedResponse).status(), 409, 'open custody deletion must return HTTP 409');
-      await blocked.getByText(/عهدة|custody/i).waitFor({ state: 'visible', timeout: 10000 });
+      await page.getByRole('alert').filter({ hasText: /عهدة|custody/i }).waitFor({ state: 'visible', timeout: 10000 });
       await openUser.waitFor({ state: 'visible', timeout: 10000 });
       await page.screenshot({ path: path.join(artifact, 'users-open-custody-rejected-1440.png'), fullPage: true });
       await blocked.getByRole('button', { name: /إغلاق|Close|إلغاء|Cancel/i }).first().click().catch(() => {});

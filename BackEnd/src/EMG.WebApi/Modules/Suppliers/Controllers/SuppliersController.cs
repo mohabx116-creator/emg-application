@@ -142,6 +142,11 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
     public async Task<ActionResult<IReadOnlyList<PaymentSummary>>> GetPayments(int supplierId, CancellationToken cancellationToken) =>
         Ok(await suppliersService.GetPaymentsAsync(supplierId, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", cancellationToken), cancellationToken));
 
+    [HttpGet("{supplierId:int}/credits")]
+    [PermissionAuthorize("suppliers.view")]
+    public async Task<ActionResult<IReadOnlyList<SupplierCreditSummary>>> GetCredits(int supplierId, CancellationToken cancellationToken) =>
+        Ok(await suppliersService.GetCreditsAsync(supplierId, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", cancellationToken), cancellationToken));
+
     [HttpPost("{supplierId:int}/payments")]
     [PermissionAuthorize("suppliers.payments-create")]
     public async Task<ActionResult<PaymentSummary>> AddPayment(int supplierId, CreateSupplierPaymentRequest request, CancellationToken cancellationToken)

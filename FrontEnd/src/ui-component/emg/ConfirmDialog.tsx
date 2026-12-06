@@ -1,9 +1,11 @@
+import { useEffect, useState } from 'react';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
+import TextField from '@mui/material/TextField';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
 
@@ -15,7 +17,9 @@ export type ConfirmDialogProps = {
   cancelLabel?: string;
   confirmColor?: 'error' | 'warning' | 'primary';
   loading?: boolean;
-  onConfirm: () => void;
+  requireReason?: boolean;
+  reasonLabel?: string;
+  onConfirm: (reason?: string) => void;
   onCancel: () => void;
 };
 
@@ -27,11 +31,21 @@ export default function ConfirmDialog({
   cancelLabel = 'إلغاء',
   confirmColor = 'error',
   loading = false,
+  requireReason = false,
+  reasonLabel = 'سبب الإلغاء',
   onConfirm,
   onCancel
 }: ConfirmDialogProps) {
   const theme = useTheme();
   const downSM = useMediaQuery(theme.breakpoints.down('sm'));
+  const [reason, setReason] = useState('');
+
+  useEffect(() => {
+    if (open) setReason('');
+  }, [open]);
+
+  const trimmedReason = reason.trim();
+  const disableConfirm = loading || (requireReason && trimmedReason.length === 0);
 
   return (
     <Dialog
@@ -51,12 +65,31 @@ export default function ConfirmDialog({
         <DialogContentText id="emg-confirm-dialog-description" sx={{ color: 'text.primary' }}>
           {message}
         </DialogContentText>
+        {requireReason && (
+          <TextField
+            autoFocus
+            required
+            fullWidth
+            multiline
+            minRows={2}
+            label={reasonLabel}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            sx={{ mt: 2 }}
+          />
+        )}
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2, gap: 1 }}>
         <Button onClick={onCancel} disabled={loading} color="inherit">
           {cancelLabel}
         </Button>
-        <Button onClick={onConfirm} disabled={loading} variant="contained" color={confirmColor} autoFocus>
+        <Button
+          onClick={() => onConfirm(requireReason ? trimmedReason : undefined)}
+          disabled={disableConfirm}
+          variant="contained"
+          color={confirmColor}
+          autoFocus={!requireReason}
+        >
           {loading ? 'جاري التنفيذ...' : confirmLabel}
         </Button>
       </DialogActions>

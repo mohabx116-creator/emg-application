@@ -12,5 +12,6 @@ public interface ISuppliersService
     Task<IReadOnlyList<SupplierObligationSummary>> GetObligationsAsync(int supplierId, int? userId, bool globalAccess, CancellationToken cancellationToken);
     Task<SupplySummary?> AddSupplyAsync(int supplierId, CreateSupplyRequest request, int? userId, bool globalAccess, CancellationToken cancellationToken);
     Task<IReadOnlyList<PaymentSummary>> GetPaymentsAsync(int supplierId, int? userId, bool globalAccess, CancellationToken cancellationToken);
+    Task<IReadOnlyList<SupplierCreditSummary>> GetCreditsAsync(int supplierId, int? userId, bool globalAccess, CancellationToken cancellationToken);
     Task<PaymentSummary?> AddPaymentAsync(int supplierId, CreateSupplierPaymentRequest request, int? userId, bool globalAccess, CancellationToken cancellationToken);
 }

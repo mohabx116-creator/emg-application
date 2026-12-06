@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import MainCard from 'ui-component/cards/MainCard';
 import axios from 'utils/axios';
+import { invalidateEmgFinancialCaches } from 'hooks/useEmgData';
 import useAuth from 'hooks/useAuth';
 import { hasPermission } from '../roleAccess';
 
@@ -16,7 +17,7 @@ export default function OfficeFeePayments({ projectId, arabic, onChange }: { pro
   const [rows, setRows] = useState<Fee[]>([]);
   const [editing, setEditing] = useState<number | null>(null);
   const [form, setForm] = useState(empty);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<Fee | null>(null);
   const [cancelReason, setCancelReason] = useState('');
@@ -24,19 +25,19 @@ export default function OfficeFeePayments({ projectId, arabic, onChange }: { pro
   useEffect(() => {
     if (!open) return;
     const abort = new AbortController();
-    axios.get<Fee[]>(path, { signal: abort.signal }).then(r => setRows(r.data)).catch(() => { if (!abort.signal.aborted) setError(true); });
+    axios.get<Fee[]>(path, { signal: abort.signal }).then(r => setRows(r.data)).catch((err: any) => { if (!abort.signal.aborted) setError(err?.response?.data?.message || label('تعذر تحميل سدادات أتعاب المكتب.', 'Failed to load office fee payments.')); });
     return () => abort.abort();
   }, [open, path, revision]);
   const reset = () => { setEditing(null); setForm(empty()); };
   async function mutate(operation: () => Promise<unknown>): Promise<boolean> {
-    setBusy(true); setError(false);
-    try { await operation(); reset(); refresh(v => v + 1); onChange(); return true; }
-    catch { setError(true); return false; } finally { setBusy(false); }
+    setBusy(true); setError('');
+    try { await operation(); reset(); refresh(v => v + 1); await invalidateEmgFinancialCaches().catch(() => undefined); onChange(); return true; }
+    catch (err: any) { setError(err?.response?.data?.message || err?.message || label('تعذرت العملية. تحقق من المرجع والصلاحية.', 'Request failed. Check the reference and permission.')); return false; } finally { setBusy(false); }
   }
   return <MainCard sx={{ my: 2 }}>
     <Button aria-expanded={open} onClick={() => setOpen(!open)}>{label('سداد أتعاب المكتب', 'Office fee payments')}</Button>
     {open && <Stack spacing={2}>
-      {error && <Alert severity="error">{label('تعذرت العملية. تحقق من المرجع والصلاحية.', 'Request failed. Check the reference and permission.')}</Alert>}
+      {error && <Alert severity="error">{error}</Alert>}
       {(editing !== null || hasPermission(user, 'final-accounts.office-fees.pay')) && <Stack component="form" spacing={1} onSubmit={event => {
         event.preventDefault();
         const payload = { ...form, amount: Number(form.amount) };

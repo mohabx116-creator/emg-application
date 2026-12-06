@@ -620,6 +620,12 @@ export type EmgSupplierObligation = {
   obligationDate: string;
   status: string;
 };
+export type EmgSupplierCredit = {
+  resolutionId: number;
+  projectId: number;
+  currency: string;
+  remainingAmount: number;
+};
 export type EmgAdvance = {
   currency: string;
   id: number;
@@ -1096,6 +1102,9 @@ export async function getEmgSupplierObligations(id: number): Promise<EmgSupplier
 }
 export async function getEmgSupplierPayments(id: number): Promise<EmgSupplierPayment[]> {
   return (await axios.get<EmgSupplierPayment[]>(`/api/suppliers/${id}/payments`)).data;
+}
+export async function getEmgSupplierCredits(id: number): Promise<EmgSupplierCredit[]> {
+  return (await axios.get<EmgSupplierCredit[]>(`/api/suppliers/${id}/credits`)).data;
 }
 export async function createEmgSupply(id: number, payload: Record<string, unknown>): Promise<EmgSupply> {
   return (await axios.post<EmgSupply>(`/api/suppliers/${id}/supplies`, payload)).data;
