@@ -126,7 +126,7 @@ assert row.startswith("1/1/"), f"database archival state or credential removal w
 
 # Open custody must block archival; after a real reverse-direction transfer,
 # the settled historical engineer can be archived without changing records.
-custody_project = call("/projects", "POST", {"name": "PRO-04B custody deletion", "code": f"PRO04B-CUST-{run}", "clientName": "PRO-04B custody client", "officeSharePercentage": 0})
+    custody_project = call("/projects", "POST", {"name": "PRO-04B custody deletion", "code": f"PRO04B-CUST-{run}", "clientName": "PRO-04B custody client", "projectType": "Structural", "officeSharePercentage": 0})
 custody_project_id = custody_project["id"]
 engineer = create("custody-engineer", "engineer")
 engineer_id = engineer["id"]
