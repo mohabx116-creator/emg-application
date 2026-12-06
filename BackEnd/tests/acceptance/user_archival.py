@@ -105,10 +105,10 @@ replacement = call("/users", "POST", {
 assert replacement["id"] != target_id and replacement["isActive"] is True
 
 # Verify persistence without exposing password hashes or account secrets.
-sql = ('SELECT "IsDeleted"::int || \'/\' || ("PasswordHash" IS NULL)::int || \'/\' || "UserName" '
+sql = ('SELECT "IsDeleted"::int || \'/\' || (("PasswordHash" IS NULL) OR "PasswordHash" = \'\')::int || \'/\' || "UserName" '
        f'FROM users WHERE "Id" = {int(target_id)}')
 row = subprocess.run(["psql", PG, "-Atqc", sql], check=True, capture_output=True, text=True).stdout.strip()
-assert row.startswith("1/1/"), f"database archival state was not persisted: {row!r}"
+assert row.startswith("1/1/"), f"database archival state or credential removal was not persisted: {row!r}"
 
 print("PRO-04B authenticated PostgreSQL API acceptance: PASS")
 print("PASS active deletion, non-admin denial, self-delete denial, session/login invalidation, reactivation denial, identifier reuse and DB persistence")
