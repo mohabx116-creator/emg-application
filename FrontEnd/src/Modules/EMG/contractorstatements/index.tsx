@@ -1527,7 +1527,7 @@ export default function ContractorStatements() {
             </> : null}
             {resolutionMode === 'credit' ? <FormControl fullWidth size="small"><InputLabel>الكشف المستهدف</InputLabel><Select value={resolutionTargetId} label="الكشف المستهدف" onChange={(e) => setResolutionTargetId(Number(e.target.value))}>{(selectedAccount?.statements || []).filter(stmt => stmt.status !== 'ملغى').map(stmt => <MenuItem key={stmt.id} value={stmt.id}>كشف #{stmt.id} · {formatEmgMoney(stmt.netAmount, stmt.currency)}</MenuItem>)}</Select></FormControl> : null}
             {resolutionMode === 'credit' ? <TextField fullWidth required type="number" label="مبلغ الائتمان" value={resolutionAmount} onChange={(e) => setResolutionAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} /> : null}
-            <TextField fullWidth required multiline minRows={2} label="سبب العملية (إجباري)" value={resolutionReason} onChange={(e) => { setResolutionReason(e.target.value); setResolutionPreview(null); }} />
+            <TextField fullWidth required multiline minRows={2} label="سبب العملية (إجباري)" value={resolutionReason} onChange={(e) => { setResolutionReason(e.target.value); if (resolutionMode !== 'credit') setResolutionPreview(null); }} />
             {resolutionPreview && resolutionMode !== 'credit' && <Alert severity={resolutionPreview.requiresResolution ? 'warning' : 'success'}>المعاينة: القيمة المقترحة {formatEmgMoney(resolutionPreview.proposedAmount, resolutionStatement?.currency || 'EGP')} · المدفوع {formatEmgMoney(resolutionPreview.existingPayments, resolutionStatement?.currency || 'EGP')} · المتبقي {formatEmgMoney(resolutionPreview.remainingLiability, resolutionStatement?.currency || 'EGP')}</Alert>}
           </Stack>
         </DialogContent>
