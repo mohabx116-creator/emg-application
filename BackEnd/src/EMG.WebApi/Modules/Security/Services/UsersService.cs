@@ -267,13 +267,27 @@ public sealed class UsersService(
         if (!candidate.StartsWith(allowedPrefix, StringComparison.OrdinalIgnoreCase)) return;
         try
         {
-            if (!File.Exists(candidate) || (File.GetAttributes(candidate) & FileAttributes.ReparsePoint) != 0) return;
+            if (!File.Exists(candidate) || HasReparsePointInPath(candidate, profilesRoot)) return;
             File.Delete(candidate);
         }
         catch (IOException)
         {
             // The database archival is authoritative; an operational cleanup job can
             // retry an orphaned personal image without touching company attachments.
+        }
+    }
+
+    private static bool HasReparsePointInPath(string candidate, string allowedRoot)
+    {
+        var current = new DirectoryInfo(Path.GetDirectoryName(candidate)!);
+        var root = Path.GetFullPath(allowedRoot).TrimEnd(Path.DirectorySeparatorChar);
+        while (true)
+        {
+            if ((current.Attributes & FileAttributes.ReparsePoint) != 0) return true;
+            if (string.Equals(current.FullName.TrimEnd(Path.DirectorySeparatorChar), root, StringComparison.OrdinalIgnoreCase)) return false;
+            var parent = current.Parent;
+            if (parent is null || parent.FullName.Length >= current.FullName.Length) return true;
+            current = parent;
         }
     }
 

@@ -330,6 +330,39 @@ public sealed class AuthSecurityRegressionTests
     }
 
     [Fact]
+    public async Task ProfileImageCleanupDoesNotFollowAnAncestorSymlink()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        await using var db = CreateSqliteDb();
+        var root = Path.Combine(Path.GetTempPath(), "emg-profile-link-" + Guid.NewGuid().ToString("N"));
+        var companyDirectory = Path.Combine(root, "uploads", "company");
+        var profilesDirectory = Path.Combine(root, "uploads", "profiles");
+        var personalDirectory = Path.Combine(profilesDirectory, "2");
+        Directory.CreateDirectory(companyDirectory);
+        Directory.CreateDirectory(profilesDirectory);
+        var companyFile = Path.Combine(companyDirectory, "company.pdf");
+        File.WriteAllText(companyFile, "company");
+        try
+        {
+            Directory.CreateSymbolicLink(personalDirectory, companyDirectory);
+            var admin = new AppUser { Id = 1, UserName = "link-admin", Email = "link-admin@example.test", IsActive = true };
+            var target = new AppUser { Id = 2, UserName = "link-target", Email = "link-target@example.test", IsActive = true, ProfileImagePath = "uploads/profiles/2/company.pdf" };
+            db.Users.AddRange(admin, target);
+            await db.SaveChangesAsync();
+            var users = new UsersService(db, new PasswordHasher<AppUser>(), new AuthSessionService(db), new TestEnvironment(root));
+
+            var result = await users.DeleteAccountAsync(target.Id, admin.Id, new DeleteUserRequest("اختبار حماية مسار الصورة", true), default);
+
+            Assert.True(result?.Success);
+            Assert.True(File.Exists(companyFile));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
     public async Task AdministrativePasswordResetRevokesAllSessionsAndRequiresRotation()
     {
         await using var db = CreateSqliteDb();
