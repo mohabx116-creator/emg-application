@@ -29,7 +29,7 @@ mkdir -p "$MOCK_BIN" "$ARTIFACTS" "$STATE_DIR" "$RUNTIME_DIR"
 for required in database.enc uploads.enc keys.enc config.enc; do printf 'fixture\n' >"$ARTIFACTS/$required"; done
 printf 'COMPLETE\n' >"$ARTIFACTS/COMPLETE"
 ( cd "$ARTIFACTS" && sha256sum database.enc uploads.enc keys.enc config.enc > SHA256SUMS )
-touch "$TEST_ROOT/docker-compose.prod.yml" "$TEST_ROOT/.env"
+touch "$TEST_ROOT/docker-compose.prod.yml" "$TEST_ROOT/compose.override.yml" "$TEST_ROOT/.env"
 
 cat >"$MOCK_BIN/docker" <<'MOCK_DOCKER'
 #!/usr/bin/env bash
@@ -128,7 +128,7 @@ MOCK_AUTH
 chmod 700 "$MOCK_BIN/authenticated-acceptance.sh"
 export PATH="$MOCK_BIN:$PATH"
 export FAKE_REAL_PYTHON="$REAL_PYTHON" FAKE_RUNTIME_DIR="$RUNTIME_DIR" FAKE_CANDIDATE_BACKEND="$CANDIDATE_BACKEND" COMPOSE_PROJECT_NAME=emg-test
-export COMPOSE_FILE="$TEST_ROOT/docker-compose.prod.yml" ENV_FILE="$TEST_ROOT/.env"
+export COMPOSE_FILE="$TEST_ROOT/docker-compose.prod.yml" COMPOSE_OVERRIDE_FILE="$TEST_ROOT/compose.override.yml" ENV_FILE="$TEST_ROOT/.env"
 export STATE_DIR BACKUP_MARKER="$ARTIFACTS/COMPLETE" BACKUP_MANIFEST="$ARTIFACTS/SHA256SUMS"
 export BACKUP_REQUIRED_FILES="$ARTIFACTS/database.enc,$ARTIFACTS/uploads.enc,$ARTIFACTS/keys.enc,$ARTIFACTS/config.enc"
 export EXPECTED_SOURCE_SHA EXPECTED_POSTGRES_VOLUME=emg_postgres_data EXPECTED_UPLOADS_VOLUME=emg_uploads EXPECTED_KEYS_VOLUME=data_protection_keys
@@ -147,6 +147,7 @@ printf '%s' "$OLD_FRONTEND" >"$RUNTIME_DIR/frontend"
 "$DEPLOY_SCRIPT" >/dev/null
 grep -q '^pending=false$' "$STATE_DIR/release-state.env"
 grep -q "^current_backend=$CANDIDATE_BACKEND$" "$STATE_DIR/release-state.env"
+grep -q -- "$TEST_ROOT/compose.override.yml" "$RUNTIME_DIR/up-args"
 echo 'successful deployment: PASS'
 
 "$DEPLOY_SCRIPT" >/dev/null

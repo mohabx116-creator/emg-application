@@ -286,3 +286,12 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - Production is running only the corrected API and Frontend images. PostgreSQL, Caddy and persistent volumes remain in service; automatic migrations and admin bootstrap remain disabled.
 - Automated post-deployment checks passed: HTTPS 200, API health 200, CSRF 200 at `/api/account/csrf`, anonymous `/api/account/me` 401, sitemap 200 and robots 200. Manual owner browser acceptance remains pending.
 - Pre-deployment backup: `/opt/emg/backups/manual/emg-20261207T234551+0200`, independently checksum-verified on the main workstation. Post-deployment backup: `/opt/emg/backups/manual/emg-20261208T003206+0200`; server-side COMPLETE/SHA256SUMS are present and the workstation transfer is being verified separately.
+
+## 2026-12-08 — PRO-07.4 post-deployment closure
+
+- Final status heading: **PRO-07.4 — DEPLOYED / MANUAL OWNER ACCEPTANCE PENDING**. This is not a PRO-04 report and does not claim authenticated owner acceptance.
+- The complete post-deployment backup is present on the main workstation at `E:\mohabx_116\EMG-backups\manual\emg-20261208T003206+0200`; all four encrypted artifacts match the server `SHA256SUMS` independently.
+- The helper abort was caused by using a generated Compose config whose release-directory identity differed from the established `emg-dep03b` project. The future-safe fix is the `COMPOSE_OVERRIDE_FILE` path in `BackEnd/deployment/deploy-approved-images.sh`, tested by the disposable deployment safety smoke. API/Frontend replacement remains `--no-deps`; PostgreSQL and Caddy are not eligible for recreation.
+- The migration invocation changed the PostgreSQL container ID but reused `emg-dep03b_emg_postgres_data`; the container was healthy afterward and control counts remained 41 projects, 16 users, 4 supplier payments and 1 contractor payment. This procedural deviation is retained as evidence; future migrations require an isolated migration invocation that does not recreate managed services.
+- Verified SSH/SCP uses port `2222` with `HostKeyAlias=2.24.154.82`; port 22 remains unavailable.
+- CI results for documentation SHA `15b776eda8d963ad0c84a24ed1ac0daf849089c9`: EMG CI, Reporting Acceptance and Execution Monitoring Acceptance passed; Unified Operation Entry PostgreSQL Acceptance was still running at closure. No duplicate workflow was launched.

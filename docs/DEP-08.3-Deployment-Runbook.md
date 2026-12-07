@@ -15,6 +15,7 @@ Discover and verify these values on every deployment; do not assume that a diffe
 | Hostname | `srv2193601` |
 | IP | `2.24.154.82` |
 | SSH user | `root` for the established one-time/root-based workflow |
+| SSH port | `2222` (permanent verified port; port 22 is unavailable) |
 | Domain | `https://emg-juzor.online` |
 | Compose project | `emg-dep03b` |
 | Database | `emg` |
@@ -40,7 +41,7 @@ GitHub `main` is the source of truth. Do not create another checkout, worktree, 
 Use the established native Windows PowerShell SSH/SCP mechanism and workstation-specific identity (`%USERPROFILE%\.ssh\emg_hostinger` on Main PC; `%USERPROFILE%\.ssh\emg_hostinger_laptop` on Laptop) with strict host-key verification (`-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$env:USERPROFILE\.ssh\known_hosts" -o IdentitiesOnly=yes -o BatchMode=yes`) and an explicit per-attempt timeout (`-o ConnectTimeout=15` plus an overall process timeout):
 
 ```powershell
-ssh -i "$env:USERPROFILE\.ssh\emg_hostinger" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$env:USERPROFILE\.ssh\known_hosts" -o ConnectTimeout=15 root@2.24.154.82 "whoami && hostname"
+ssh -p 2222 -o HostKeyAlias=2.24.154.82 -i "$env:USERPROFILE\.ssh\emg_hostinger" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$env:USERPROFILE\.ssh\known_hosts" -o ConnectTimeout=15 root@2.24.154.82 "whoami && hostname"
 ```
 
 When SSH fails before preflight completes:
@@ -49,7 +50,7 @@ When SSH fails before preflight completes:
 - **Reuse historical evidence and avoid redundant diagnostics:** check previous successful deployment records on the same workstation before repeating eliminated local checks. Do not run parallel/duplicate retry loops, rebuild published images, or speculate on unverified network/ISP causes.
 - **Bounded retry policy:** because transient KEX timeouts on this host have historically resolved without configuration changes (e.g., 2026-12-05), run one single bounded retry loop (e.g., every 60 seconds for up to 15 minutes with strict host-key verification and per-attempt timeouts). Stop the retry loop immediately if SSH succeeds.
 - **Authorized escalation:** if SSH remains unavailable after the bounded retry window and no authorized Hostinger management CLI/API or secondary authorized workstation is available locally, do not alter SSH config, ports, firewall rules, or VPN/tunnel settings, and do not restart SSH or reboot production without explicit authorization.
-- **Owner intervention conditions:** stop with `DEPLOYMENT BLOCKED — NO PRODUCTION MUTATION` and request one concrete owner action: verify SSH connectivity from an interactive workstation session or inspect `srv2193601` read-only via the authorized Hostinger hPanel browser console (`systemctl status ssh`, `journalctl -u ssh -n 50`, system resources, and active connection limits) before authorizing any server-side change or retrying deployment.
+- **Owner intervention conditions:** stop with `DEPLOYMENT BLOCKED — NO PRODUCTION MUTATION` and request one concrete owner action: verify SSH connectivity from an interactive workstation session or inspect `srv2193601` read-only via the authorized Hostinger hPanel browser console (`systemctl status ssh`, `journalctl -u ssh -n 50`, system resources, and active connection limits). Once port `2222` is verified, use it for all SSH/SCP operations; do not change SSH configuration or firewall rules.
 
 ## Deployment modes
 
@@ -63,7 +64,7 @@ This is the normal path for an accepted code-only release:
 4. Create a fresh encrypted pre-deployment backup using the established backup process. It must contain the PostgreSQL dump, uploads, Data Protection keys, recovery configuration and deployment metadata as applicable.
 5. Verify `COMPLETE` and `SHA256SUMS` on the VPS, independently transfer the complete encrypted set to the active workstation backup root, and verify every checksum locally. Preserve earlier backups.
 6. Verify PostgreSQL password-authenticated readiness, disk/memory capacity, migration compatibility, `DATABASE_APPLY_MIGRATIONS=false`, and `SECURITY_BOOTSTRAP_ADMIN_ENABLED=false`.
-7. Preserve the current persistent image override and rollback references. Update only the approved API and Frontend image references in the established override, retaining a timestamped rollback copy and the previous immutable digests.
+7. Preserve the current persistent image override and rollback references. Update only the approved API and Frontend image references in the established override, retaining a timestamped rollback copy and the previous immutable digests. Pass the base Compose file and persistent override as separate `-f` arguments (or use the helper's `COMPOSE_OVERRIDE_FILE`); never feed a generated config with a different top-level project/network/volume identity to the helper.
 8. Recreate only API and Frontend through the verified Compose configuration with `--no-deps --no-build --pull never`. Never recreate PostgreSQL, Caddy, or persistent volumes.
 9. Verify exact running image digests and OCI revisions, health, HTTPS, CSRF, anonymous account/project protection, database identity, migration history, business counts, permissions, financial controls, uploads, Data Protection keys, SEO routes, and rollback state.
 10. Create an encrypted post-deployment backup and independently verify its off-host copy.
@@ -115,6 +116,14 @@ Verify, without synthetic production transactions:
 If health or integrity fails after application replacement, keep PostgreSQL and business writes protected as appropriate and use the established application-only rollback procedure or restore the timestamped persistent override backup. Roll back only the Backend and Frontend immutable image references after verifying the previous images are available. Re-run health and security checks, and record manual owner acceptance separately.
 
 Never automatically downgrade migrations, restore PostgreSQL, delete volumes, run `docker compose down -v`, or modify historical financial data. If application-only rollback cannot be verified, stop and preserve evidence for owner/infrastructure review.
+
+## PRO-07.4 deployment recovery note
+
+For release `9bf3ecb786abafc1c9a3f07995f6ce55f0a5e4fd`, the original backend digest did not contain migration `20261207085215_SupplierMaterialReservations`. The corrected official GHCR backend digest was `sha256:1fc7d08a492418a0ff4e238d5df0ba52ea1e6f3d0646a3ad3f91f4f07b2d9259`; the validated frontend digest was `sha256:2653ca97277233d52f091016983a33eb5bf6b9404120b89999d40576b7f2dd2c`.
+
+The deployment helper's first attempt aborted because a generated Compose file retained the release-directory identity (`dep03b-20261124-01`) while the requested project was `emg-dep03b`, causing network/volume identity mismatches. The helper now accepts `COMPOSE_OVERRIDE_FILE` and always uses the canonical project plus separate base/override files. Its application-only `--no-deps` path cannot recreate PostgreSQL or Caddy; this is covered by the disposable deployment safety smoke test.
+
+During the migration invocation, Compose recreated the PostgreSQL container while reusing the original `emg-dep03b_emg_postgres_data` volume. The container identity changed, but the database remained available/healthy after the command, the volume name was preserved, and counts remained 41 projects, 16 users, 4 supplier payments and 1 contractor payment. Future migration execution must use a controlled migration container/network invocation that does not recreate the managed PostgreSQL or Caddy services.
 
 ## Final statuses
 

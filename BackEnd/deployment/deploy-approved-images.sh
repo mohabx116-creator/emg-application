@@ -7,6 +7,7 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 readonly COMPOSE_FILE="${COMPOSE_FILE:-$SCRIPT_DIR/docker-compose.prod.yml}"
+readonly COMPOSE_OVERRIDE_FILE="${COMPOSE_OVERRIDE_FILE:-}"
 readonly ENV_FILE="${ENV_FILE:-$SCRIPT_DIR/.env}"
 readonly COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME must identify the existing production stack}"
 readonly STATE_DIR="${STATE_DIR:-/opt/emg/deploy-state}"
@@ -30,6 +31,11 @@ readonly AUTH_ACCEPTANCE_SCRIPT="${AUTH_ACCEPTANCE_SCRIPT:-$SCRIPT_DIR/authentic
 readonly HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-120}"
 readonly BACKUP_MAX_AGE_SECONDS="${BACKUP_MAX_AGE_SECONDS:-86400}"
 readonly MIN_AVAILABLE_MEMORY_MB="${MIN_AVAILABLE_MEMORY_MB:-512}"
+
+compose=(docker compose -p "$COMPOSE_PROJECT_NAME" --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
+if [[ -n "$COMPOSE_OVERRIDE_FILE" ]]; then
+  compose+=(-f "$COMPOSE_OVERRIDE_FILE")
+fi
 
 die() { echo "DEPLOYMENT BLOCKED: $*" >&2; exit 1; }
 read_state_value() {
@@ -56,7 +62,7 @@ atomic_state() {
 }
 service_container() {
   local service="$1" id project name
-  id="$(docker compose -p "$COMPOSE_PROJECT_NAME" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q "$service" | tr -d '\r')"
+  id="$("${compose[@]}" ps -q "$service" | tr -d '\r')"
   [[ -n "$id" && "$id" != *$'\n'* ]] || die "Expected exactly one running $service service in project $COMPOSE_PROJECT_NAME."
   project="$(docker inspect "$id" --format '{{index .Config.Labels "com.docker.compose.project"}}')"
   name="$(docker inspect "$id" --format '{{index .Config.Labels "com.docker.compose.service"}}')"
@@ -148,6 +154,7 @@ exec 9>"$LOCK_FILE"
 flock -n 9 || die 'Another EMG deployment is already running.'
 [[ "$COMPOSE_PROJECT_NAME" =~ ^[a-z0-9][a-z0-9_-]+$ ]] || die 'Invalid Compose project identity.'
 [[ -f "$COMPOSE_FILE" && -f "$ENV_FILE" ]] || die 'Compose or environment file is missing.'
+[[ -z "$COMPOSE_OVERRIDE_FILE" || -f "$COMPOSE_OVERRIDE_FILE" ]] || die 'Compose override file is missing.'
 [[ -s "$BACKUP_MARKER" && -s "$BACKUP_MANIFEST" ]] || die 'Verified backup evidence is incomplete.'
 [[ "$(dirname -- "$BACKUP_MARKER")" == "$(dirname -- "$BACKUP_MANIFEST")" ]] || die 'Backup marker and manifest are from different sets.'
 [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || die 'Invalid source commit SHA.'
@@ -172,7 +179,6 @@ if ! [[ "$free_kb" =~ ^[0-9]+$ ]] || ! (( free_kb >= 1048576 )); then die 'Less 
 available_memory_mb="$(awk '/MemAvailable:/ {printf "%d", $2 / 1024}' /proc/meminfo 2>/dev/null || printf '0')"
 if ! [[ "$available_memory_mb" =~ ^[0-9]+$ ]] || ! (( available_memory_mb >= MIN_AVAILABLE_MEMORY_MB )); then die 'Insufficient available memory.'; fi
 
-compose=(docker compose -p "$COMPOSE_PROJECT_NAME" --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
 "${compose[@]}" config >/dev/null || die 'Effective Compose configuration is invalid.'
 pending="$(read_state_value pending)"
 [[ "$pending" != true ]] || die 'A previous deployment is pending recovery.'
