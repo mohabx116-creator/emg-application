@@ -30,14 +30,16 @@ public sealed class WorkflowAtomicTransitionTests
             var project = new Project { Name = "QA Workflow", Code = $"QA-WF-{Guid.NewGuid():N}", OfficeSharePercentage = 10 };
             var supplier = new Supplier { Name = $"QA Supplier {Guid.NewGuid():N}", SupplierType = "مورد" };
             var contractor = new Contractor { Name = $"QA Contractor {Guid.NewGuid():N}" };
+            var custodian = new EMG.Domain.Security.AppUser { UserName = $"qa-cust-{Guid.NewGuid():N}", Email = $"qa-cust-{Guid.NewGuid():N}@example.test", DisplayName = "QA Custodian", IsActive = true };
             setup.Projects.Add(project);
             setup.Suppliers.Add(supplier);
             setup.Contractors.Add(contractor);
+            setup.Users.Add(custodian);
             await setup.SaveChangesAsync();
             var contract = new ContractorContract { ProjectId = project.Id, ContractorId = contractor.Id, ContractNumber = "QA-C-1", Currency = "EGP" };
             setup.ContractorContracts.Add(contract);
             await setup.SaveChangesAsync();
-            AddEntities(setup, project.Id, supplier.Id, contractor.Id, contract.Id);
+            AddEntities(setup, project.Id, supplier.Id, contractor.Id, contract.Id, custodian.Id);
             await setup.SaveChangesAsync();
         }
 
@@ -108,12 +110,12 @@ public sealed class WorkflowAtomicTransitionTests
         return new EmgDbContext(options.Options);
     }
 
-    private static void AddEntities(EmgDbContext db, int projectId, int supplierId, int contractorId, int contractId)
+    private static void AddEntities(EmgDbContext db, int projectId, int supplierId, int contractorId, int contractId, int custodianId)
     {
         db.SiteMovements.Add(new SiteMovement { ProjectId = projectId, Description = "حركة QA", MovementType = "مصروفات", ExpenseCategory = "الموقع", TotalAmount = 10, Status = "للمراجعة" });
         db.AdvancePayments.Add(new AdvancePayment { ProjectId = projectId, ClientName = "عميل QA", PayerName = "دافع QA", Amount = 100, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل" });
         db.ContractorStatements.Add(new ContractorStatement { ProjectId = projectId, ContractorId = contractorId, ContractId = contractId, Currency = "EGP", PeriodFrom = DateTime.UtcNow.Date, PeriodTo = DateTime.UtcNow.Date, GrossAmount = 50, NetAmount = 50, Status = "مرحّل" });
-        db.CustodyTransfers.Add(new CustodyTransfer { ProjectId = projectId, Currency = "EGP", Amount = 10, Reference = "QA-TR-1", TransferDate = DateTime.UtcNow.Date, Status = "للمراجعة" });
+        db.CustodyTransfers.Add(new CustodyTransfer { ProjectId = projectId, Currency = "EGP", Amount = 10, FromCustodianId = null, ToCustodianId = custodianId, Reference = "QA-TR-1", TransferDate = DateTime.UtcNow.Date, Status = "للمراجعة" });
     }
 
     private static async Task<IReadOnlyList<(string EntityType, int EntityId)>> GetActiveCancellationEntityIds(string connectionString)
