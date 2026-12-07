@@ -207,3 +207,25 @@ Implements the authoritative owner decision (no approvals, no review queues, no 
   - Focused backend unit suite (`WorkflowAuthorizationTests`, `AuthSecurityRegressionTests`, `DirectPostingTests`, `ContractorStatementTests`, `PartyAccount*`): **52/52 PASS**.
   - Updated `BackEnd/tests/acceptance/supplier_material_reservations_http.py` (verifying 200,000 + 500,000 direct deliveries -> 700,000 obligations / 700,000 effective settlements / 300,000 remaining restricted balance / 1,000,000 actual cash, XLSX numeric cells `2,000,000` / `700,000` / `1,300,000`, `404` on obsolete `/approve`, `/reject`, `/workflow/review-queue`, `403`/`422` generic bypass rejection, `300,000` refund, fixed-price delivery + reversal, and concurrent consumption lock) and `FrontEnd/tests/pro07-party-accounts-browser-acceptance.mjs` (direct posting UI, zero obsolete approval buttons, refund/reversal, restricted user `403`/`404`, responsive `1440`/`768`/`390`).
   - Final integrated 4-workflow CI cycle verified on the pushed revision. No production access or deployment.
+
+## PRO-07 Final Acceptance Blocker Closure (2026-12-07)
+
+- **GitHub Actions `startup_failure` Diagnosis:** Inspected repository metadata (`private: false`, `actions/permissions.enabled: true`), check-suites (`latest_check_runs_count: 0`), and `https://www.githubstatus.com/api/v2/summary.json`. Confirmed `startup_failure` on `068fb5b` and `0e72957` was caused by a critical GitHub-wide outage (`Actions: major_outage — Disruption with GitHub Actions`), **not** repository configuration or billing exhaustion.
+- **Obsolete Permission Audit (`project-imports.approve/reject` vs `suppliers.post*`):**
+  - Preserved `suppliers.post*` (`suppliers.post`, `suppliers.post.usd`, `suppliers.post.eur`) as active direct-posting permissions for contractor statements (`POST /api/contractors/statements`).
+  - Preserved `project-imports.import-approved-history` for direct validated historical workbook import.
+  - Removed obsolete unused `POST /api/projects/{id}/import-approval` and `POST /api/projects/{id}/import-rejection` endpoints from `ProjectsController.cs`, removed unused wrappers from `FrontEnd/src/api/emg.ts`, and filtered `project-imports.approve`/`project-imports.reject` from active permission management (`RolesController.cs`, `FrontEnd/src/Modules/EMG/Roles/index.tsx`).
+- **Combined Acceptance Evidence (GitHub CI vs Local Disposable PostgreSQL 16):**
+  - **GitHub CI (Ubuntu, `367dd09` — identical core business/accounting code):**
+    - `Project Execution Monitoring Acceptance` (`47898250641`): **PASS**
+    - `EMG Reporting Acceptance` (`47898250719`): **PASS**
+    - `PRO-07.3-C reservation receiving and approval acceptance` (`146906546460`): **PASS** (200k + 500k direct deliveries → 700k obligations/settlements, 300k remaining, 1,000k cash, XLSX `2,000,000`/`700,000`/`1,300,000`, `404` obsolete routes, `403`/`422` generic bypass denial, refund, reversal, concurrency).
+    - `PRO-07 integrated party accounts browser acceptance` (`146906546953`): **PASS** (9/9 direct-posting browser acceptance + persisted 4-project reconciliation, artifact `pro07-browser-acceptance-367dd09...`, `1,293,539` bytes).
+    - `PRO-04A supplier/contractor`, `PRO-04B user archival`, and `Disposable PostgreSQL unified entry`: all **PASS**.
+  - **Local Disposable PostgreSQL 16 + Release API + Production `FrontEnd/dist` (closing all remaining gates during GitHub Actions outage):**
+    - Focused backend unit tests (`WorkflowAuthorizationTests`, `AuthSecurityRegressionTests`, `DirectPostingTests`, `ContractorStatementTests`, `PartyAccount*`): **52/52 PASS**.
+    - `WorkflowAtomicTransitionTests` (PostgreSQL 16 atomic cancellation concurrency): **2/2 PASS**.
+    - Production frontend build (`tsc && vite build`): **PASS** (0 errors).
+    - `FrontEnd/tests/unified-operation-browser-acceptance.mjs` (fixed proxy error guard `if (!res.headersSent)`): **`ALL_UNIFIED_OPERATION_POSTGRES_BROWSER_ACCEPTANCE_PASSED`** (including PASS 10 contractor deduction/correction/cancellation/credit UI + PASS 11 XLSX numeric reconciliation).
+    - `FrontEnd/tests/user-archival-browser-acceptance.mjs`: **`PRO-04B authenticated browser user-management acceptance: PASS (1440px, 390px)`**.
+- **Remaining Limitations:** GitHub Actions 4/4 green stamp on the final commit awaits GitHub-wide Actions outage recovery; private original workbook corpus remains incomplete. No production access or deployment occurred.

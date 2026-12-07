@@ -833,14 +833,6 @@ export async function updateEmgProject(id: number, payload: Record<string, unkno
   return (await axios.put<EmgProject>(`/api/projects/${id}`, payload)).data;
 }
 
-export async function approveEmgProjectImport(id: number, notes?: string): Promise<EmgProject> {
-  return (await axios.post<EmgProject>(`/api/projects/${id}/import-approval`, { notes })).data;
-}
-
-export async function rejectEmgProjectImport(id: number, notes: string): Promise<EmgProject> {
-  return (await axios.post<EmgProject>(`/api/projects/${id}/import-rejection`, { notes })).data;
-}
-
 export async function getEmgProjectReport(id: number): Promise<EmgProjectReport> {
   const response = await axios.get<EmgProjectReport>(`/api/reports/projects/${id}`);
   return response.data;

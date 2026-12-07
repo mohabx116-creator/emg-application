@@ -151,9 +151,8 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
     }
 
     internal static bool IsObsoleteApprovalPermission(string code) =>
-        code is "workflow.execute" or "suppliers.supplies-accept-technical" or "suppliers.supplies-approve-financial" or "work-items.approve" or "final-accounts.approve"
-        || (!code.StartsWith("project-imports.", StringComparison.OrdinalIgnoreCase)
-            && !code.StartsWith("suppliers.post", StringComparison.OrdinalIgnoreCase)
+        code is "workflow.execute" or "suppliers.supplies-accept-technical" or "suppliers.supplies-approve-financial" or "work-items.approve" or "final-accounts.approve" or "project-imports.approve" or "project-imports.reject"
+        || (!code.StartsWith("suppliers.post", StringComparison.OrdinalIgnoreCase)
             && (code.EndsWith(".submit", StringComparison.OrdinalIgnoreCase)
                 || code.EndsWith(".approve", StringComparison.OrdinalIgnoreCase)
                 || code.Contains(".approve.", StringComparison.OrdinalIgnoreCase)

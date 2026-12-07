@@ -55,8 +55,8 @@ function startProxy(apiBaseUrl) {
           }
         );
         proxyReq.on('error', (err) => {
-          res.writeHead(502);
-          res.end(String(err));
+          if (!res.headersSent) res.writeHead(502);
+          if (!res.writableEnded) res.end(String(err));
         });
         req.pipe(proxyReq);
         return;

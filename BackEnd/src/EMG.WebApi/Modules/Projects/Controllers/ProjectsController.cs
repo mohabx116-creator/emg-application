@@ -89,28 +89,4 @@ public sealed class ProjectsController(IProjectsService projectsService, EmgDbCo
         catch (Microsoft.EntityFrameworkCore.DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
         { return Conflict(new { message = "كود المشروع مستخدم بالفعل." }); }
     }
-
-    [HttpPost("{id:int}/import-approval")]
-    [PermissionAuthorize("project-imports.approve")]
-    public async Task<ActionResult<ProjectSummary>> ApproveImport(int id, [FromBody] ProjectImportDecisionRequest request, CancellationToken cancellationToken)
-    {
-        try
-        {
-            var project = await projectsService.DecideImportAsync(id, true, request.Notes, CurrentUserId(), cancellationToken);
-            return project is null ? BadRequest(new { message = "المشروع غير موجود أو لا يملك عملية ترحيل معلقة." }) : Ok(project);
-        }
-        catch (InvalidOperationException exception)
-        {
-            return BadRequest(new { message = exception.Message });
-        }
-    }
-
-    [HttpPost("{id:int}/import-rejection")]
-    [PermissionAuthorize("project-imports.reject")]
-    public async Task<ActionResult<ProjectSummary>> RejectImport(int id, [FromBody] ProjectImportDecisionRequest request, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(request.Notes)) return BadRequest(new { message = "سبب رفض الترحيل مطلوب." });
-        var project = await projectsService.DecideImportAsync(id, false, request.Notes, CurrentUserId(), cancellationToken);
-        return project is null ? BadRequest(new { message = "المشروع غير موجود أو لا يملك عملية ترحيل معلقة." }) : Ok(project);
-    }
 }
