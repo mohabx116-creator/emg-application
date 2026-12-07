@@ -23,7 +23,10 @@ const EmgSteel = Loadable(lazy(() => import('Modules/EMG/Steel')));
 const EmgFinishing = Loadable(lazy(() => import('Modules/EMG/Finishing')));
 const EmgExecutionMonitoring = Loadable(lazy(() => import('Modules/EMG/ExecutionMonitoring')));
 const EmgSuppliers = Loadable(lazy(() => import('Modules/EMG/Suppliers')));
-const EmgSupplierDetails = Loadable(lazy(() => import('Modules/EMG/SupplierDetails')));
+const EmgSupplierAccount = Loadable(lazy(() => import('Modules/EMG/PartyAccounts/SupplierAccountPage')));
+const EmgSupplierProjectAccount = Loadable(lazy(() => import('Modules/EMG/PartyAccounts/SupplierProjectAccountPage')));
+const EmgContractorAccount = Loadable(lazy(() => import('Modules/EMG/PartyAccounts/ContractorAccountPage')));
+const EmgContractorProjectAccount = Loadable(lazy(() => import('Modules/EMG/PartyAccounts/ContractorProjectAccountPage')));
 const ActiveProjectRedirect = Loadable(lazy(() => import('Modules/EMG/ActiveProjectRedirect')));
 const EmgAdvances = Loadable(lazy(() => import('Modules/EMG/Advances')));
 const EmgAdvanceDetails = Loadable(lazy(() => import('Modules/EMG/AdvanceDetails')));
@@ -280,11 +283,23 @@ const MainRoutes = {
     },
     {
       path: '/emg/suppliers/:supplierId',
-      element: emgGuard(['suppliers.manage', 'suppliers.view'], <EmgSupplierDetails />)
+      element: emgGuard(['suppliers.manage', 'suppliers.view'], <EmgSupplierAccount />)
+    },
+    {
+      path: '/emg/suppliers/:supplierId/projects/:projectId',
+      element: emgGuard(['suppliers.manage', 'suppliers.view'], <EmgSupplierProjectAccount />)
     },
     {
       path: '/emg/contractor-statements',
       element: emgGuard(['suppliers.view'], <EmgContractorStatements />)
+    },
+    {
+      path: '/emg/contractors/:contractorId',
+      element: emgGuard(['suppliers.view'], <EmgContractorAccount />)
+    },
+    {
+      path: '/emg/contractors/:contractorId/projects/:projectId',
+      element: emgGuard(['suppliers.view'], <EmgContractorProjectAccount />)
     },
     { path: '/emg/projects/:projectId/advances', element: emgGuard(['advances.manage', 'advances.view'], <EmgAdvances />) },
     {

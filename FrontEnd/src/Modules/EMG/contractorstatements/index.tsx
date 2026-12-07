@@ -119,8 +119,21 @@ function createEmptyDraftLine(): DraftLineInput {
 const isFinanciallyEffectiveStatement = (status: string) => status === 'معتمد' || status === 'مرحّل';
 
 import HistoricalAccountDetails from '../HistoricalAccountDetails';
+import PartiesAccountTable from '../PartyAccounts/PartiesAccountTable';
 
-export default function ContractorStatements() {
+type ContractorStatementsProps = {
+  fixedContractorId?: number;
+  fixedProjectId?: number;
+  onFinancialMutation?: () => void;
+};
+
+export default function ContractorStatements({
+  fixedContractorId,
+  fixedProjectId,
+  onFinancialMutation
+}: ContractorStatementsProps = {}) {
+  const isEmbedded = Number.isInteger(fixedContractorId) && Number(fixedContractorId) > 0 && Number.isInteger(fixedProjectId) && Number(fixedProjectId) > 0;
+  const [listRefreshTrigger, setListRefreshTrigger] = useState(0);
   const { user } = useAuth();
   const canManage = !!user?.permissions?.includes('suppliers.manage');
   const canCreate = !!user?.permissions?.includes('suppliers.create');
@@ -146,10 +159,10 @@ export default function ContractorStatements() {
 
   // List filters
   const [search, setSearch] = useState('');
-  const [projectFilter, setProjectFilter] = useState<number | ''>('');
+  const [projectFilter, setProjectFilter] = useState<number | ''>(isEmbedded ? Number(fixedProjectId) : '');
 
   // Selected contractor detail view
-  const [selectedContractorId, setSelectedContractorId] = useState<number | null>(null);
+  const [selectedContractorId, setSelectedContractorId] = useState<number | null>(isEmbedded ? Number(fixedContractorId) : null);
   const [detailTab, setDetailTab] = useState(0);
 
   // Detail sub-data for selected contract
@@ -163,7 +176,7 @@ export default function ContractorStatements() {
   const [newContractorPhone, setNewContractorPhone] = useState('');
 
   const [addContractOpen, setAddContractOpen] = useState(false);
-  const [newContractProjectId, setNewContractProjectId] = useState<number | ''>('');
+  const [newContractProjectId, setNewContractProjectId] = useState<number | ''>(isEmbedded ? Number(fixedProjectId) : '');
   const [newContractNumber, setNewContractNumber] = useState('');
 
   const [newItemDesc, setNewItemDesc] = useState('');
@@ -211,30 +224,39 @@ export default function ContractorStatements() {
   const [failedAttachmentFile, setFailedAttachmentFile] = useState<File | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<{ file: EmgAttachment; url: string } | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (notifyParent = false) => {
     setLoading(true);
     try {
       setError('');
       const [c, contractsList, s, p] = await Promise.all([
         getEmgContractors(),
-        getEmgContractorContracts(),
-        canReport ? getEmgContractorStatements() : Promise.resolve([]),
-        canReport ? getEmgContractorPayments() : Promise.resolve([])
+        getEmgContractorContracts(isEmbedded ? fixedProjectId : undefined, isEmbedded ? fixedContractorId : undefined),
+        canReport ? getEmgContractorStatements(isEmbedded ? fixedProjectId : undefined) : Promise.resolve([]),
+        canReport ? getEmgContractorPayments(isEmbedded ? fixedProjectId : undefined, isEmbedded ? fixedContractorId : undefined) : Promise.resolve([])
       ]);
       setContractors(c);
       setAllContracts(contractsList);
       setStatements(s);
       setPayments(p);
+      if (notifyParent) onFinancialMutation?.();
     } catch {
       setError('تعذر تحميل بيانات كشوف المقاولين.');
     } finally {
       setLoading(false);
     }
-  }, [canReport]);
+  }, [canReport, isEmbedded, fixedProjectId, fixedContractorId, onFinancialMutation]);
 
   useEffect(() => {
+    if (!isEmbedded) return;
+    setSelectedContractorId(Number(fixedContractorId));
+    setProjectFilter(Number(fixedProjectId));
+    setNewContractProjectId(Number(fixedProjectId));
+  }, [isEmbedded, fixedContractorId, fixedProjectId]);
+
+  useEffect(() => {
+    if (!isEmbedded) return;
     void load();
-  }, [load]);
+  }, [load, isEmbedded]);
 
   // Load items & eligible work whenever active contract changes
   const activeContractIdForLoad = createStmtOpen ? stmtContractId : selectedContractId;
@@ -589,7 +611,7 @@ export default function ContractorStatements() {
             : 'تم تسجيل دفعة المقاول من المكتب وتحديث الأرصدة.'
       );
       await invalidateEmgFinancialCaches().catch(() => undefined);
-      await load();
+      await load(true);
     } catch (err: any) {
       setError(err?.response?.data?.message || err?.message || 'تعذر تسجيل دفعة المقاول أو تجاوزت الرصيد المتبقي.');
     } finally {
@@ -673,7 +695,7 @@ export default function ContractorStatements() {
       setEditPayment(null);
       setMessage('تم تصحيح دفعة المقاول وتحديث الأرصدة.');
       await invalidateEmgFinancialCaches().catch(() => undefined);
-      await load();
+      await load(true);
     } catch (err: any) {
       setError(err?.response?.data?.message || err?.message || 'تعذر تصحيح الدفعة؛ تحقق من الرصيد والمرجع والصلاحية.');
     } finally {
@@ -733,7 +755,7 @@ export default function ContractorStatements() {
       await deleteEmgTransaction('contractor-payment', payment.id);
       setMessage('تم تنفيذ الإلغاء المالي المدقق للدفعة وإعادة احتساب الرصيد.');
       await invalidateEmgFinancialCaches().catch(() => undefined);
-      await load();
+      await load(true);
     } catch (err: any) {
       setError(err?.response?.data?.message || err?.message || 'تعذر إلغاء الدفعة؛ قد تكون مرتبطة باعتماد أو صلاحية أخرى.');
     } finally {
@@ -787,7 +809,7 @@ export default function ContractorStatements() {
         setMessage('تم إلغاء كشف المقاول وتسجيل الحل المالي مع الاحتفاظ بسجل التدقيق.');
       }
       setResolutionStatement(null); setResolutionPreview(null);
-      await invalidateEmgFinancialCaches().catch(() => undefined); await load();
+      await invalidateEmgFinancialCaches().catch(() => undefined); await load(true);
     } catch (err: any) { setError(err?.response?.data?.message || err?.message || 'تعذر تنفيذ العملية المالية.'); }
     finally { setSaving(false); }
   };
@@ -939,32 +961,38 @@ export default function ContractorStatements() {
     const accountPayments = payments.filter((payment) => payment.contractorId === contractor.id && (!projectFilter || payment.projectId === projectFilter));
 
     return (
-      <Box sx={{ pb: 4 }}>
+      <Box sx={{ pb: isEmbedded ? 0 : 4 }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', sm: 'center' }} spacing={1.5} sx={{ mb: 2.5 }}>
-          <Stack direction="row" spacing={1.5} alignItems="center">
-            <Button
-              variant="outlined"
-              color="inherit"
-              size="small"
-              startIcon={<IconArrowRight size={17} />}
-              onClick={() => {
-                setSelectedContractorId(null);
-                setDetailTab(0);
-              }}
-              sx={{ borderRadius: 2, fontWeight: 700 }}
-            >
-              قائمة المقاولين
-            </Button>
-            <Box>
-              <Typography variant="h2" sx={{ fontWeight: 850 }}>
-                {contractor.name}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {selectedAccount.projectNames.join(' · ') || 'لا توجد عقود مرتبطة بعد'}
-                {contractor.phone ? ` · ${contractor.phone}` : ''}
-              </Typography>
-            </Box>
-          </Stack>
+          {!isEmbedded ? (
+            <Stack direction="row" spacing={1.5} alignItems="center">
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                startIcon={<IconArrowRight size={17} />}
+                onClick={() => {
+                  setSelectedContractorId(null);
+                  setDetailTab(0);
+                }}
+                sx={{ borderRadius: 2, fontWeight: 700 }}
+              >
+                قائمة المقاولين
+              </Button>
+              <Box>
+                <Typography variant="h2" sx={{ fontWeight: 850 }}>
+                  {contractor.name}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {selectedAccount.projectNames.join(' · ') || 'لا توجد عقود مرتبطة بعد'}
+                  {contractor.phone ? ` · ${contractor.phone}` : ''}
+                </Typography>
+              </Box>
+            </Stack>
+          ) : (
+            <Typography variant="h3" sx={{ fontWeight: 850 }}>
+              العمليات التشغيلية والكشوف والعقود
+            </Typography>
+          )}
 
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button variant="outlined" startIcon={<IconPlus size={16} />} disabled={!canManage} onClick={() => setAddContractOpen(true)} sx={{ borderRadius: 2, fontWeight: 700 }}>
@@ -998,6 +1026,7 @@ export default function ContractorStatements() {
         )}
 
         {/* Account Summary KPI Strip */}
+        {!isEmbedded && (
         <Grid container spacing={2} sx={{ mb: 2.5 }}>
           <Grid size={{ xs: 12, sm: 4 }}>
             <MainCard sx={{ borderRadius: 3 }}>
@@ -1030,6 +1059,7 @@ export default function ContractorStatements() {
             </MainCard>
           </Grid>
         </Grid>
+        )}
 
         {/* 4 Clean Tabs */}
         <MainCard content={false} sx={{ borderRadius: 3, overflow: 'hidden' }}>
@@ -1632,7 +1662,7 @@ export default function ContractorStatements() {
           <DialogContent dividers>
           {error && <Alert severity="error">{error}</Alert>}
             <Stack spacing={2} sx={{ pt: 1 }}>
-              <FormControl fullWidth size="small">
+              <FormControl fullWidth size="small" disabled={isEmbedded}>
                 <InputLabel>المشروع</InputLabel>
                 <Select value={newContractProjectId} label="المشروع" onChange={(e) => setNewContractProjectId(Number(e.target.value))}>
                   {projects.map((p) => (
@@ -1773,28 +1803,24 @@ export default function ContractorStatements() {
     );
   }
 
-  // ======================== CONTRACTOR ACCOUNT LIST ========================
-  return (
-    <Box sx={{ pb: 4 }}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', sm: 'center' }} spacing={2} sx={{ mb: 2.5 }}>
-        <Box>
-          <Typography variant="h2" sx={{ fontWeight: 850 }}>
-            كشوف وحسابات المقاولين
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.35 }}>
-            استعراض حسابات المقاولين، المستحقات، المدفوعات، والأرصدة المتبقية وإنشاء الكشوف
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={1}>
-          <Button variant="outlined" startIcon={<IconRefresh size={16} />} onClick={() => void load()} sx={{ borderRadius: 2, fontWeight: 700 }}>
-            تحديث
-          </Button>
-          <Button variant="contained" startIcon={<IconUserPlus size={17} />} disabled={!canCreate} onClick={() => setAddContractorOpen(true)} sx={{ borderRadius: 2, fontWeight: 700 }}>
-            مقاول جديد
-          </Button>
-        </Stack>
-      </Stack>
+  // ======================== CONTRACTOR ACCOUNT LIST (LEVEL 1) ========================
+  if (isEmbedded) {
+    return (
+      <MainCard sx={{ borderRadius: 3 }}>
+        {loading ? (
+          <Stack spacing={1.25}>
+            <Skeleton variant="rounded" height={48} />
+            <Skeleton variant="rounded" height={48} />
+          </Stack>
+        ) : (
+          <Typography color="text.secondary">لا توجد بيانات تشغيلية إضافية محملة لهذا المقاول.</Typography>
+        )}
+      </MainCard>
+    );
+  }
 
+  return (
+    <Box>
       {error && (
         <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2, borderRadius: 2 }}>
           {error}
@@ -1806,161 +1832,25 @@ export default function ContractorStatements() {
         </Alert>
       )}
 
-      <MainCard content={false} sx={{ borderRadius: 3, overflow: 'hidden' }}>
-        <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider', bgcolor: 'action.hover' }}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}>
-            <TextField
-              size="small"
-              placeholder="ابحث باسم المقاول أو المشروع..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              sx={{ flex: 1, bgcolor: 'background.paper', borderRadius: 1 }}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <IconSearch size={17} />
-                  </InputAdornment>
-                )
-              }}
-            />
-            <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 220 }, bgcolor: 'background.paper', borderRadius: 1 }}>
-              <InputLabel>تصفية حسب المشروع</InputLabel>
-              <Select value={projectFilter} label="تصفية حسب المشروع" onChange={(e) => setProjectFilter(e.target.value ? Number(e.target.value) : '')}>
-                <MenuItem value="">كل المشروعات</MenuItem>
-                {projects.map((p) => (
-                  <MenuItem key={p.id} value={p.id}>
-                    {p.name}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          </Stack>
-        </Box>
-
-        {loading ? (
-          <Stack spacing={1.5} sx={{ p: 2 }}>
-            {[0, 1, 2, 3].map((i) => (
-              <Skeleton key={i} variant="rounded" height={60} />
-            ))}
-          </Stack>
-        ) : contractorAccounts.length === 0 ? (
-          <Typography color="text.secondary" sx={{ py: 5, textAlign: 'center' }}>
-            لا توجد حسابات مقاولين مطابقة.
-          </Typography>
-        ) : downMD ? (
-          <Stack spacing={1.25} sx={{ p: 1.5 }}>
-            {contractorAccounts.map((row) => (
-              <Card key={row.contractor.id} variant="outlined" sx={{ borderRadius: 2.5 }}>
-                <CardContent sx={{ p: 1.75, '&:last-child': { pb: 1.75 } }}>
-                  <Stack spacing={1}>
-                    <Stack direction="row" justifyContent="space-between" alignItems="center">
-                      <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
-                        {row.contractor.name}
-                      </Typography>
-                      <Chip size="small" label={`${row.statements.length} كشوف`} variant="outlined" />
-                    </Stack>
-                    <Typography variant="caption" color="text.secondary">
-                      {row.projectNames.join(' · ') || 'بدون مشروع محدد'}
-                    </Typography>
-                    <Grid container spacing={1}>
-                      <Grid size={4}>
-                        <Typography variant="caption" color="text.secondary">
-                          المستحق
-                        </Typography>
-                        <Typography variant="body2" fontWeight={800}>
-                          {formatEmgMoney(row.totalEntitlement, '')}
-                        </Typography>
-                      </Grid>
-                      <Grid size={4}>
-                        <Typography variant="caption" color="text.secondary">
-                          المدفوع
-                        </Typography>
-                        <Typography variant="body2" fontWeight={800} color="success.main">
-                          {formatEmgMoney(row.totalPaid, '')}
-                        </Typography>
-                      </Grid>
-                      <Grid size={4}>
-                        <Typography variant="caption" color="text.secondary">
-                          المتبقي
-                        </Typography>
-                        <Typography variant="body2" fontWeight={800} color={row.outstandingBalance > 0 ? 'error.main' : 'primary.main'}>
-                          {formatEmgMoney(row.outstandingBalance, '')}
-                        </Typography>
-                      </Grid>
-                    </Grid>
-                    <Button fullWidth variant="outlined" size="small" onClick={() => setSelectedContractorId(row.contractor.id)} sx={{ borderRadius: 2, fontWeight: 700 }}>
-                      فتح حساب المقاول
-                    </Button>
-                  </Stack>
-                </CardContent>
-              </Card>
-            ))}
-          </Stack>
-        ) : (
-          <TableContainer sx={{ overflowX: 'auto' }}>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell sx={{ fontWeight: 800 }}>اسم المقاول</TableCell>
-                  <TableCell sx={{ fontWeight: 800 }}>المشروع</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 800 }}>
-                    إجمالي المستحق
-                  </TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 800 }}>
-                    إجمالي المدفوع
-                  </TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 800 }}>
-                    الرصيد المتبقي
-                  </TableCell>
-                  <TableCell align="center" sx={{ fontWeight: 800 }}>
-                    الحساب
-                  </TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {contractorAccounts.map((row) => (
-                  <TableRow key={row.contractor.id} hover sx={{ cursor: 'pointer' }} onClick={() => setSelectedContractorId(row.contractor.id)}>
-                    <TableCell>
-                      <Stack direction="row" spacing={1.25} alignItems="center">
-                        <Avatar sx={{ width: 32, height: 32, bgcolor: 'primary.light', color: 'primary.dark', fontSize: '0.85rem', fontWeight: 800 }}>
-                          {row.contractor.name.slice(0, 1)}
-                        </Avatar>
-                        <Box>
-                          <Typography variant="body2" sx={{ fontWeight: 800 }}>
-                            {row.contractor.name}
-                          </Typography>
-                          <Typography variant="caption" color="text.secondary">
-                            {row.contracts.length} عقود · {row.statements.length} كشوف
-                          </Typography>
-                        </Box>
-                      </Stack>
-                    </TableCell>
-                    <TableCell>{row.projectNames.join('، ') || '—'}</TableCell>
-                    <TableCell align="right" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                      {formatEmgMoney(row.totalEntitlement)}
-                    </TableCell>
-                    <TableCell align="right" sx={{ fontWeight: 700, color: 'success.main', fontVariantNumeric: 'tabular-nums' }}>
-                      {formatEmgMoney(row.totalPaid)}
-                    </TableCell>
-                    <TableCell align="right" sx={{ fontWeight: 800, color: row.outstandingBalance > 0 ? 'error.main' : 'primary.main', fontVariantNumeric: 'tabular-nums' }}>
-                      {formatEmgMoney(row.outstandingBalance)}
-                    </TableCell>
-                    <TableCell align="center">
-                      <Button size="small" variant="outlined" sx={{ borderRadius: 2, fontWeight: 700 }}>
-                        فتح الحساب
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
-        )}
-      </MainCard>
+      <PartiesAccountTable
+        kind="contractor"
+        title="كشوف وحسابات المقاولين"
+        subtitle="استعراض حسابات المقاولين والمستحقات وإجمالي التسويات والأرصدة المتبقية حسب العملة"
+        refreshTrigger={listRefreshTrigger}
+        headerActions={
+          <Button
+            variant="contained"
+            startIcon={<IconUserPlus size={17} />}
+            disabled={!canCreate}
+            onClick={() => setAddContractorOpen(true)}
+            sx={{ borderRadius: 2, fontWeight: 700 }}
+          >
+            مقاول جديد
+          </Button>
+        }
+      />
 
       {/* Dialog: Add Contractor */}
-
-
       <Dialog open={addContractorOpen} onClose={() => !saving && setAddContractorOpen(false)} fullWidth maxWidth="xs" fullScreen={downSM}>
         <DialogTitle>إضافة مقاول جديد</DialogTitle>
         <DialogContent dividers>
@@ -1972,7 +1862,14 @@ export default function ContractorStatements() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setAddContractorOpen(false)}>إلغاء</Button>
-          <Button variant="contained" disabled={saving || !newContractorName.trim()} onClick={() => void handleAddContractor()}>
+          <Button
+            variant="contained"
+            disabled={saving || !newContractorName.trim()}
+            onClick={async () => {
+              await handleAddContractor();
+              setListRefreshTrigger((v) => v + 1);
+            }}
+          >
             حفظ المقاول
           </Button>
         </DialogActions>

@@ -70,9 +70,16 @@ const SOURCE_SECTION_LABELS: Record<string, string> = {
 type WorkflowTarget = { type: 'supplier-supply'; id: number; supply: EmgSupply } | { type: 'supplier-payment'; id: number };
 type CorrectionFields = { supplyType: string; itemName: string; unit: string; quantity: string; unitPrice: string; invoiceNumber: string };
 type PaymentCorrectionFields = { amount: string; paymentDate: string; paymentMethod: string; reference: string; notes: string };
-export default function SupplierDetails() {
+type SupplierDetailsProps = {
+  fixedSupplierId?: number;
+  fixedProjectId?: number;
+  onFinancialMutation?: () => void;
+};
+
+export default function SupplierDetails({ fixedSupplierId, fixedProjectId, onFinancialMutation }: SupplierDetailsProps = {}) {
   const { supplierId } = useParams();
-  const id = Number(supplierId);
+  const id = fixedSupplierId ?? Number(supplierId);
+  const isEmbedded = Number.isInteger(fixedProjectId) && Number(fixedProjectId) > 0;
   const { user } = useAuth();
   const canSupply = user?.permissions?.includes('suppliers.supplies-create');
   const canPay = user?.permissions?.includes('suppliers.payments-create');
@@ -101,7 +108,7 @@ export default function SupplierDetails() {
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
   const [attachmentTarget, setAttachmentTarget] = useState<{ type: string; id: number; title: string } | null>(null);
   const [supply, setSupply] = useState({
-    projectId: '',
+    projectId: isEmbedded ? String(fixedProjectId) : '',
     supplyType: 'خامات',
     itemName: '',
     unit: 'قطعة',
@@ -114,7 +121,7 @@ export default function SupplierDetails() {
   const [payingId, setPayingId] = useState<number | null>(null);
   const [obligations, setObligations] = useState<EmgSupplierObligation[]>([]);
   const [payment, setPayment] = useState({
-    projectId: '',
+    projectId: isEmbedded ? String(fixedProjectId) : '',
     supplyId: '',
     sourceKey: '',
     paymentSource: 'مكتب',
@@ -125,7 +132,14 @@ export default function SupplierDetails() {
     notes: ''
   });
 
-  const load = useCallback(() => {
+  useEffect(() => {
+    if (!isEmbedded) return;
+    const pid = String(fixedProjectId);
+    setSupply((prev) => ({ ...prev, projectId: pid }));
+    setPayment((prev) => ({ ...prev, projectId: pid, supplyId: '', sourceKey: '' }));
+  }, [isEmbedded, fixedProjectId]);
+
+  const load = useCallback((notifyParent = false) => {
     const request = ++sequence.current;
     setLoading(true);
     Promise.all([
@@ -138,14 +152,15 @@ export default function SupplierDetails() {
       .then(([s, su, ob, pa, cr]) => {
         if (request !== sequence.current) return;
         setSupplier(s);
-        setSupplies(su);
-        setObligations(ob);
-        setPayments(pa);
-        setSupplierCredits(cr);
+        setSupplies(isEmbedded ? su.filter((item) => item.projectId === fixedProjectId) : su);
+        setObligations(isEmbedded ? ob.filter((item) => item.projectId === fixedProjectId) : ob);
+        setPayments(isEmbedded ? pa.filter((item) => item.projectId === fixedProjectId) : pa);
+        setSupplierCredits(isEmbedded ? cr.filter((item) => item.projectId === fixedProjectId) : cr);
+        if (notifyParent) onFinancialMutation?.();
       })
       .catch(() => request === sequence.current && setMessage({ severity: 'error', text: 'تعذر تحميل حساب المورد.' }))
       .finally(() => { if (request === sequence.current) setLoading(false); });
-  }, [id]);
+  }, [id, isEmbedded, fixedProjectId, onFinancialMutation]);
   useEffect(() => {
     setSupplier(null);
     if (Number.isInteger(id)) {
@@ -212,7 +227,7 @@ export default function SupplierDetails() {
       setSupply({ ...supply, itemName: '', quantity: '', unitPrice: '', invoiceNumber: '', notes: '' });
       supplyDraft.reset();
       await invalidateEmgFinancialCaches().catch(() => undefined);
-      load();
+      load(true);
     } catch (e: any) {
       setMessage({ severity: 'error', text: e?.message || 'تعذر تسجيل التوريدة.' });
     } finally {
@@ -256,7 +271,7 @@ export default function SupplierDetails() {
       setPayment({ ...payment, amount: '', reference: '', notes: '', sourceKey: '', supplyId: '' });
       paymentDraft.reset();
       await invalidateEmgFinancialCaches().catch(() => undefined);
-      load();
+      load(true);
     } catch (e: any) {
       setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر تسجيل الدفعة.' });
     } finally {
@@ -284,7 +299,7 @@ export default function SupplierDetails() {
       setWorkflowTarget(null);
       setMessage({ severity: 'success', text: 'تم حفظ التصحيح وتحديث الحسابات.' });
       await invalidateEmgFinancialCaches().catch(() => undefined);
-      load();
+      load(true);
     } catch (e: any) {
       setWorkflowError(e?.response?.data?.message || e?.message || 'تعذر حفظ التصحيح.');
     } finally {
@@ -317,7 +332,7 @@ export default function SupplierDetails() {
       setSupplyResolutionTarget(null);
       setMessage({ severity: 'success', text: 'تم إلغاء التوريدة وتسجيل الحل المالي وتحديث الحسابات.' });
       await invalidateEmgFinancialCaches().catch(() => undefined);
-      load();
+      load(true);
     } catch (e: any) { setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر تنفيذ الحل المالي.' }); }
     finally { setSaving(false); }
   };
@@ -330,7 +345,7 @@ export default function SupplierDetails() {
       setWorkflowTarget(null);
       setMessage({ severity: 'success', text: 'تم حفظ تصحيح الدفعة وتحديث الحسابات.' });
       await invalidateEmgFinancialCaches().catch(() => undefined);
-      load();
+      load(true);
     }
     catch (e: any) { setWorkflowError(e?.response?.data?.message || e?.message || 'تعذر حفظ تصحيح الدفعة.'); }
     finally { setWorkflowBusy(false); }
@@ -352,7 +367,7 @@ export default function SupplierDetails() {
       setDeleteReason('');
       setMessage({ severity: 'success', text: 'تم إلغاء السجل ماليًا مع الاحتفاظ بسجل التدقيق وتحديث الأرصدة.' });
       await invalidateEmgFinancialCaches().catch(() => undefined);
-      load();
+      load(true);
     }
     catch (e: any) { setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر إلغاء السجل لوجود اعتماديات مرتبطة.' }); }
     finally { setSaving(false); }
@@ -401,7 +416,7 @@ export default function SupplierDetails() {
       setCreditConsumeForm({ supplyId: '', amount: '', reason: '' });
       setMessage({ severity: 'success', text: 'تم تطبيق الرصيد المتاح لدى المورد على التوريدة المستهدفة دون إنشاء دفعة نقدية جديدة.' });
       await invalidateEmgFinancialCaches().catch(() => undefined);
-      load();
+      load(true);
     } catch (e: any) {
       setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر تطبيق رصيد المورد.' });
     } finally {
@@ -435,55 +450,59 @@ export default function SupplierDetails() {
     );
   if (!supplier) return <Alert severity="error">المورد غير موجود.</Alert>;
   return (
-    <Box sx={{ pb: 4 }}>
-      <Stack
-        direction={{ xs: 'column', sm: 'row' }}
-        justifyContent="space-between"
-        alignItems={{ xs: 'flex-start', sm: 'center' }}
-        spacing={2}
-        sx={{ mb: 2 }}
-      >
-        <Stack direction="row" spacing={1.5} alignItems="center">
-          <Box sx={{ p: 1.5, bgcolor: 'primary.lighter', color: 'primary.main', borderRadius: 2, display: 'flex' }}>
-            <IconTruckDelivery />
-          </Box>
-          <Box>
-            <Typography variant="h2">{supplier.name}</Typography>
-            <Typography color="text.secondary">
-              {supplier.supplierType} · {supplier.phone || 'بدون هاتف'}
-            </Typography>
-          </Box>
+    <Box sx={{ pb: isEmbedded ? 0 : 4 }}>
+      {!isEmbedded && (
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          justifyContent="space-between"
+          alignItems={{ xs: 'flex-start', sm: 'center' }}
+          spacing={2}
+          sx={{ mb: 2 }}
+        >
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <Box sx={{ p: 1.5, bgcolor: 'primary.lighter', color: 'primary.main', borderRadius: 2, display: 'flex' }}>
+              <IconTruckDelivery />
+            </Box>
+            <Box>
+              <Typography variant="h2">{supplier.name}</Typography>
+              <Typography color="text.secondary">
+                {supplier.supplierType} · {supplier.phone || 'بدون هاتف'}
+              </Typography>
+            </Box>
+          </Stack>
+          <Button component={Link} to="/emg/suppliers" endIcon={<IconArrowRight size={18} />} variant="outlined" sx={{ gap: 0.75 }}>
+            كل الموردين
+          </Button>
         </Stack>
-        <Button component={Link} to="/emg/suppliers" endIcon={<IconArrowRight size={18} />} variant="outlined" sx={{ gap: 0.75 }}>
-          كل الموردين
-        </Button>
-      </Stack>
+      )}
       {message && (
         <Alert severity={message.severity} sx={{ mb: 2 }}>
           {message.text}
         </Alert>
       )}
-      <Grid container spacing={2} sx={{ mb: 2 }}>
-        <Grid size={{ xs: 12, md: 4 }}>
-          <MainCard title="إجمالي التوريدات">
-            <Typography variant="h3">{fmt(supplier.totalSupplies)}</Typography>
-          </MainCard>
+      {!isEmbedded && (
+        <Grid container spacing={2} sx={{ mb: 2 }}>
+          <Grid size={{ xs: 12, md: 4 }}>
+            <MainCard title="إجمالي التوريدات">
+              <Typography variant="h3">{fmt(supplier.totalSupplies)}</Typography>
+            </MainCard>
+          </Grid>
+          <Grid size={{ xs: 12, md: 4 }}>
+            <MainCard title="إجمالي المدفوع">
+              <Typography variant="h3" color="success.main">
+                {fmt(supplier.totalPaid)}
+              </Typography>
+            </MainCard>
+          </Grid>
+          <Grid size={{ xs: 12, md: 4 }}>
+            <MainCard title="المتبقي">
+              <Typography variant="h3" color="warning.main">
+                {fmt(supplier.remaining)}
+              </Typography>
+            </MainCard>
+          </Grid>
         </Grid>
-        <Grid size={{ xs: 12, md: 4 }}>
-          <MainCard title="إجمالي المدفوع">
-            <Typography variant="h3" color="success.main">
-              {fmt(supplier.totalPaid)}
-            </Typography>
-          </MainCard>
-        </Grid>
-        <Grid size={{ xs: 12, md: 4 }}>
-          <MainCard title="المتبقي">
-            <Typography variant="h3" color="warning.main">
-              {fmt(supplier.remaining)}
-            </Typography>
-          </MainCard>
-        </Grid>
-      </Grid>
+      )}
       {supplierCredits.length > 0 && (
         <MainCard sx={{ mb: 2 }} title="الرصيد المتاح لدى المورد">
           <Stack spacing={1.25}>
@@ -710,7 +729,7 @@ export default function SupplierDetails() {
                 </Card>
               ))
           )}
-          <HistoricalAccountDetails type="suppliers" id={id} kind={tab === 0 ? 'works' : 'settlements'}
+          <HistoricalAccountDetails type="suppliers" id={id} projectId={isEmbedded ? fixedProjectId : undefined} kind={tab === 0 ? 'works' : 'settlements'}
             emptyText={tab === 0 && !supplies.length ? 'لا توجد توريدات.' : tab === 1 && !payments.length ? 'لا توجد مدفوعات.' : undefined} />
         </MainCard>
       )}
@@ -720,7 +739,7 @@ export default function SupplierDetails() {
             <MainCard title="تسجيل توريدة">
               <Box component="form" onSubmit={submitSupply}>
                 <Stack spacing={2}>
-                  <FormControl fullWidth required>
+                  <FormControl fullWidth required disabled={isEmbedded}>
                     <InputLabel>المشروع</InputLabel>
                     <Select value={supply.projectId} label="المشروع" onChange={(e) => setSupply({ ...supply, projectId: e.target.value })}>
                       {projects.map((p) => (
@@ -807,14 +826,14 @@ export default function SupplierDetails() {
             <MainCard title="تسجيل دفعة">
               <Box component="form" onSubmit={submitPayment}>
                 <Stack spacing={2}>
-                  <FormControl fullWidth>
+                  <FormControl fullWidth disabled={isEmbedded}>
                     <InputLabel>المشروع</InputLabel>
                     <Select
                       value={payment.projectId}
                       label="المشروع"
                       onChange={(e) => setPayment({ ...payment, projectId: e.target.value, supplyId: '', sourceKey: '' })}
                     >
-                      <MenuItem value="">كل المشاريع</MenuItem>
+                      {!isEmbedded && <MenuItem value="">كل المشاريع</MenuItem>}
                       {projects.map((p) => (
                         <MenuItem key={p.id} value={p.id}>
                           {p.name}

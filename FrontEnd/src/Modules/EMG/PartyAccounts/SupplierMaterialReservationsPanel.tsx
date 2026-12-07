@@ -1,0 +1,1222 @@
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Divider,
+  FormControl,
+  FormControlLabel,
+  Grid,
+  InputLabel,
+  MenuItem,
+  Radio,
+  RadioGroup,
+  Select,
+  Skeleton,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+  useMediaQuery,
+  useTheme
+} from '@mui/material';
+import {
+  IconArrowBackUp,
+  IconCash,
+  IconPackage,
+  IconPlus,
+  IconRefresh,
+  IconTruckDelivery,
+  IconX
+} from '@tabler/icons-react';
+import MainCard from 'ui-component/cards/MainCard';
+import {
+  cancelEmgSupplierReservation,
+  createEmgSupplierReservation,
+  deliverEmgSupplierReservation,
+  getEmgSupplierReservations,
+  getReceivingCustodians,
+  refundEmgSupplierReservation,
+  reverseEmgSupplierReservationDelivery,
+  uploadEmgAttachment,
+  type EmgSupplierMaterialDelivery,
+  type EmgSupplierMaterialReservation
+} from 'api/emg';
+import { invalidateEmgFinancialCaches } from 'hooks/useEmgData';
+import useAuth from 'hooks/useAuth';
+import { hasPermission } from '../roleAccess';
+import PayingCustodian from '../PayingCustodian';
+import { getLocalIsoDate } from 'utils/emgFormatting';
+import { formatPartyMoney, formatPartyQty, getPartyErrorMessage } from './partyAccountFormat';
+
+type Props = {
+  supplierId: number;
+  projectId: number;
+  supplierName?: string;
+  projectName?: string;
+  onChanged?: () => void;
+};
+
+type RefundRecipientKind = 'office' | 'engineer' | 'direct-owner';
+
+const round2 = (value: number) => Math.round(value * 100) / 100;
+const toUtcIsoDate = (dateStr: string) => (dateStr ? `${dateStr.slice(0, 10)}T00:00:00Z` : null);
+
+export default function SupplierMaterialReservationsPanel({
+  supplierId,
+  projectId,
+  supplierName,
+  projectName,
+  onChanged
+}: Props) {
+  const { user } = useAuth();
+  const theme = useTheme();
+  const downSM = useMediaQuery(theme.breakpoints.down('sm'));
+
+  const canFund = hasPermission(user, 'suppliers.payments-create');
+  const canDeliver = hasPermission(user, 'suppliers.supplies-create');
+  const canCancelOrRefund = hasPermission(user, 'transactions.cancel');
+
+  const submitLock = useRef(false);
+  const [reservations, setReservations] = useState<EmgSupplierMaterialReservation[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
+
+  // Create reservation modal state
+  const [createOpen, setCreateOpen] = useState(false);
+  const [mode, setMode] = useState<'monetary' | 'fixed-quantity'>('monetary');
+  const [reservationNumber, setReservationNumber] = useState('');
+  const [materialName, setMaterialName] = useState('');
+  const [unit, setUnit] = useState('طن');
+  const [fundedAmount, setFundedAmount] = useState('');
+  const [reservedQuantity, setReservedQuantity] = useState('');
+  const [fixedUnitPrice, setFixedUnitPrice] = useState('');
+  const [businessDate, setBusinessDate] = useState(getLocalIsoDate());
+  const [agreementReference, setAgreementReference] = useState('');
+  const [notes, setNotes] = useState('');
+  const [paymentSource, setPaymentSource] = useState<'مكتب' | 'مالك مباشر' | 'مهندس'>('مكتب');
+  const [payingCustodianId, setPayingCustodianId] = useState<number | null>(null);
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+
+  // Deliver modal state
+  const [deliverTarget, setDeliverTarget] = useState<EmgSupplierMaterialReservation | null>(null);
+  const [deliverQty, setDeliverQty] = useState('');
+  const [deliverUnitPrice, setDeliverUnitPrice] = useState('');
+  const [deliverDate, setDeliverDate] = useState(getLocalIsoDate());
+  const [deliverReference, setDeliverReference] = useState('');
+  const [deliverNotes, setDeliverNotes] = useState('');
+
+  // Refund modal state
+  const [refundTarget, setRefundTarget] = useState<EmgSupplierMaterialReservation | null>(null);
+  const [refundAmount, setRefundAmount] = useState('');
+  const [refundReason, setRefundReason] = useState('');
+  const [refundReference, setRefundReference] = useState('');
+  const [refundDate, setRefundDate] = useState(getLocalIsoDate());
+  const [refundRecipient, setRefundRecipient] = useState<RefundRecipientKind>('office');
+  const [receivingCustodians, setReceivingCustodians] = useState<Array<{ id: number; displayName: string }>>([]);
+  const [receivingCustodianId, setReceivingCustodianId] = useState<number | ''>('');
+
+  // Cancel reservation modal state
+  const [cancelTarget, setCancelTarget] = useState<EmgSupplierMaterialReservation | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+
+  // Reverse delivery modal state
+  const [reverseTarget, setReverseTarget] = useState<{
+    reservation: EmgSupplierMaterialReservation;
+    delivery: EmgSupplierMaterialDelivery;
+  } | null>(null);
+  const [reverseReason, setReverseReason] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const allAuthorized = await getEmgSupplierReservations(supplierId);
+      setReservations(allAuthorized.filter((r) => r.projectId === projectId));
+    } catch (err) {
+      setError(getPartyErrorMessage(err, 'تعذر تحميل حجوزات الخامات والدفعات المقدمة لهذا المشروع.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [supplierId, projectId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!refundTarget || refundRecipient !== 'engineer') return;
+    let active = true;
+    void getReceivingCustodians(projectId)
+      .then((list) => {
+        if (active) setReceivingCustodians(list);
+      })
+      .catch(() => {
+        if (active) setReceivingCustodians([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [refundTarget, refundRecipient, projectId]);
+
+  const computedFixedTotal = useMemo(() => {
+    const qty = Number(reservedQuantity);
+    const price = Number(fixedUnitPrice);
+    if (!Number.isFinite(qty) || !Number.isFinite(price) || qty <= 0 || price <= 0) return 0;
+    return round2(qty * price);
+  }, [reservedQuantity, fixedUnitPrice]);
+
+  const computedDeliveryAmount = useMemo(() => {
+    const qty = Number(deliverQty);
+    const price = deliverTarget?.mode === 'fixed-quantity' ? Number(deliverTarget.fixedUnitPrice ?? 0) : Number(deliverUnitPrice);
+    if (!Number.isFinite(qty) || !Number.isFinite(price) || qty <= 0 || price <= 0) return 0;
+    return round2(qty * price);
+  }, [deliverQty, deliverUnitPrice, deliverTarget]);
+
+  const projectSummary = useMemo(() => {
+    const active = reservations.filter((r) => r.status === 'فعّال');
+    const totalFunded = reservations.reduce((sum, r) => sum + r.originalFundedAmount, 0);
+    const totalDelivered = reservations.reduce(
+      (sum, r) => sum + r.deliveries.filter((d) => d.status === 'مرحّل').reduce((s, d) => s + d.amount, 0),
+      0
+    );
+    const totalRemaining = active.reduce((sum, r) => sum + r.remainingFundedAmount, 0);
+    const totalRemainingQty = active
+      .filter((r) => r.mode === 'fixed-quantity' && r.reservedQuantity != null)
+      .reduce((sum, r) => sum + Math.max(0, (r.reservedQuantity ?? 0) - r.receivedQuantity), 0);
+    return { totalFunded, totalDelivered, totalRemaining, totalRemainingQty };
+  }, [reservations]);
+
+  const notifyRefresh = async () => {
+    void invalidateEmgFinancialCaches().catch(() => undefined);
+    await load();
+    onChanged?.();
+  };
+
+  const resetCreateForm = () => {
+    setMode('monetary');
+    setReservationNumber('');
+    setMaterialName('');
+    setUnit('طن');
+    setFundedAmount('');
+    setReservedQuantity('');
+    setFixedUnitPrice('');
+    setBusinessDate(getLocalIsoDate());
+    setAgreementReference('');
+    setNotes('');
+    setPaymentSource('مكتب');
+    setPayingCustodianId(null);
+    setAttachmentFile(null);
+  };
+
+  const handleCreateSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (submitLock.current || saving) return;
+
+    const effectiveAmount = mode === 'fixed-quantity' ? computedFixedTotal : round2(Number(fundedAmount));
+    if (!reservationNumber.trim() || !materialName.trim() || !unit.trim() || effectiveAmount <= 0) {
+      setFeedback({ severity: 'error', text: 'يرجى استكمال رقم الحجز واسم الخامة والوحدة والمبلغ الصحيح.' });
+      return;
+    }
+    if (mode === 'fixed-quantity' && (Number(reservedQuantity) <= 0 || Number(fixedUnitPrice) <= 0)) {
+      setFeedback({ severity: 'error', text: 'الحجز بكمية وسعر ثابت يتطلب كمية موجبة وسعر وحدة ثابت.' });
+      return;
+    }
+    if (paymentSource === 'مهندس' && !payingCustodianId) {
+      setFeedback({ severity: 'error', text: 'يرجى اختيار أمين العهدة الدافع.' });
+      return;
+    }
+
+    submitLock.current = true;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const created = await createEmgSupplierReservation(supplierId, {
+        projectId,
+        currency: 'EGP',
+        mode,
+        reservationNumber: reservationNumber.trim(),
+        materialName: materialName.trim(),
+        unit: unit.trim(),
+        fundedAmount: effectiveAmount,
+        reservedQuantity: mode === 'fixed-quantity' ? Number(reservedQuantity) : null,
+        fixedUnitPrice: mode === 'fixed-quantity' ? Number(fixedUnitPrice) : null,
+        businessDate: toUtcIsoDate(businessDate),
+        agreementReference: agreementReference.trim() || null,
+        notes: notes.trim() || null,
+        paymentSource,
+        custody: paymentSource === 'مهندس' ? { payingCustodianId, financedAmount: 0 } : null
+      });
+
+      let text = `تم تسجيل الحجز رقم ${created.reservationNumber} بنجاح وتقييد الرصيد للمشروع.`;
+      let severity: 'success' | 'warning' = 'success';
+      if (attachmentFile) {
+        try {
+          await uploadEmgAttachment('supplier-material-reservation', created.id, attachmentFile);
+          text = `تم تسجيل الحجز رقم ${created.reservationNumber} ورفع المرفق بنجاح.`;
+        } catch {
+          severity = 'warning';
+          text = `تم تسجيل الحجز رقم ${created.reservationNumber}، لكن تعذر رفع المرفق.`;
+        }
+      }
+
+      setCreateOpen(false);
+      resetCreateForm();
+      setFeedback({ severity, text });
+      await notifyRefresh();
+    } catch (err) {
+      setFeedback({ severity: 'error', text: getPartyErrorMessage(err, 'تعذر إنشاء حجز الخامة.') });
+    } finally {
+      submitLock.current = false;
+      setSaving(false);
+    }
+  };
+
+  const openDeliverDialog = (res: EmgSupplierMaterialReservation) => {
+    setDeliverTarget(res);
+    setDeliverQty('');
+    setDeliverUnitPrice(res.mode === 'fixed-quantity' && res.fixedUnitPrice != null ? String(res.fixedUnitPrice) : '');
+    setDeliverDate(getLocalIsoDate());
+    setDeliverReference('');
+    setDeliverNotes('');
+  };
+
+  const handleDeliverSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!deliverTarget || submitLock.current || saving) return;
+
+    const qty = Number(deliverQty);
+    const unitPrice =
+      deliverTarget.mode === 'fixed-quantity' && deliverTarget.fixedUnitPrice != null
+        ? deliverTarget.fixedUnitPrice
+        : Number(deliverUnitPrice);
+    const amount = round2(qty * unitPrice);
+
+    if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitPrice) || unitPrice <= 0 || amount <= 0) {
+      setFeedback({ severity: 'error', text: 'يرجى إدخال كمية وسعر صحيحين للاستلام.' });
+      return;
+    }
+
+    submitLock.current = true;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await deliverEmgSupplierReservation(supplierId, deliverTarget.id, {
+        quantity: qty,
+        unitPrice,
+        amount,
+        deliveryDate: toUtcIsoDate(deliverDate),
+        reference: deliverReference.trim() || null,
+        notes: deliverNotes.trim() || null
+      });
+      setDeliverTarget(null);
+      setFeedback({
+        severity: 'success',
+        text: 'تم تسجيل الاستلام وخصمه من الرصيد المقيد للحجز دون إنشاء دفعة نقدية جديدة.'
+      });
+      await notifyRefresh();
+    } catch (err) {
+      setFeedback({ severity: 'error', text: getPartyErrorMessage(err, 'تعذر تسجيل استلام الحجز.') });
+    } finally {
+      submitLock.current = false;
+      setSaving(false);
+    }
+  };
+
+  const openRefundDialog = (res: EmgSupplierMaterialReservation) => {
+    setRefundTarget(res);
+    setRefundAmount(String(res.remainingFundedAmount));
+    setRefundReason('');
+    setRefundReference('');
+    setRefundDate(getLocalIsoDate());
+    setRefundRecipient('office');
+    setReceivingCustodianId('');
+  };
+
+  const handleRefundSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!refundTarget || submitLock.current || saving) return;
+
+    const amount = round2(Number(refundAmount));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > refundTarget.remainingFundedAmount) {
+      setFeedback({ severity: 'error', text: 'قيمة الاسترداد يجب أن تكون أكبر من صفر ولا تتجاوز الرصيد المقيد المتبقي.' });
+      return;
+    }
+    if (!refundReason.trim()) {
+      setFeedback({ severity: 'error', text: 'سبب الاسترداد مطلوب.' });
+      return;
+    }
+    if (refundRecipient === 'engineer' && !receivingCustodianId) {
+      setFeedback({ severity: 'error', text: 'يرجى اختيار أمين العهدة المستلم.' });
+      return;
+    }
+
+    submitLock.current = true;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await refundEmgSupplierReservation(supplierId, refundTarget.id, {
+        amount,
+        reason: refundReason.trim(),
+        resolutionDate: toUtcIsoDate(refundDate),
+        reference: refundReference.trim() || null,
+        receivingCustodianId: refundRecipient === 'engineer' ? Number(receivingCustodianId) : null,
+        directOwnerRecipient: refundRecipient === 'direct-owner'
+      });
+      setRefundTarget(null);
+      setFeedback({ severity: 'success', text: 'تم تسجيل استرداد الرصيد غير المستخدم وتحديث حساب المورد والعهدة.' });
+      await notifyRefresh();
+    } catch (err) {
+      setFeedback({ severity: 'error', text: getPartyErrorMessage(err, 'تعذر تسجيل استرداد الرصيد غير المستخدم.') });
+    } finally {
+      submitLock.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleCancelReservation = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!cancelTarget || !cancelReason.trim() || submitLock.current || saving) return;
+
+    submitLock.current = true;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await cancelEmgSupplierReservation(supplierId, cancelTarget.id, cancelReason.trim());
+      setCancelTarget(null);
+      setCancelReason('');
+      setFeedback({ severity: 'success', text: 'تم إلغاء وإغلاق الحجز بنجاح.' });
+      await notifyRefresh();
+    } catch (err) {
+      setFeedback({ severity: 'error', text: getPartyErrorMessage(err, 'تعذر إلغاء الحجز.') });
+    } finally {
+      submitLock.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleReverseDelivery = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!reverseTarget || !reverseReason.trim() || submitLock.current || saving) return;
+
+    submitLock.current = true;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await reverseEmgSupplierReservationDelivery(
+        supplierId,
+        reverseTarget.reservation.id,
+        reverseTarget.delivery.id,
+        reverseReason.trim()
+      );
+      setReverseTarget(null);
+      setReverseReason('');
+      setFeedback({ severity: 'success', text: 'تم عكس الاستلام وإعادة الرصيد والكمية إلى الحجز.' });
+      await notifyRefresh();
+    } catch (err) {
+      setFeedback({ severity: 'error', text: getPartyErrorMessage(err, 'تعذر عكس الاستلام.') });
+    } finally {
+      submitLock.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <MainCard sx={{ borderRadius: 3, mb: 2.5 }}>
+      <Stack
+        direction={{ xs: 'column', sm: 'row' }}
+        justifyContent="space-between"
+        alignItems={{ xs: 'stretch', sm: 'center' }}
+        spacing={1.5}
+        sx={{ mb: 2 }}
+      >
+        <Box>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <IconPackage size={22} />
+            <Typography variant="h3" sx={{ fontWeight: 850 }}>
+              الحجوزات والدفعات المقدمة
+            </Typography>
+          </Stack>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+            حجز خامات بمبلغ مالي أو بكمية وسعر ثابت لهذا المشروع فقط — الرصيد المقيد منفصل تمامًا عن الرصيد الدائن المتاح ولا ينشئ
+            دفعة نقدية ثانية عند الاستلام.
+          </Typography>
+        </Box>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<IconRefresh size={16} />}
+            onClick={() => void load()}
+            disabled={loading}
+            sx={{ borderRadius: 2, fontWeight: 700 }}
+          >
+            تحديث
+          </Button>
+          {canFund && (
+            <Button
+              variant="contained"
+              size="small"
+              startIcon={<IconPlus size={16} />}
+              onClick={() => {
+                resetCreateForm();
+                setCreateOpen(true);
+              }}
+              sx={{ borderRadius: 2, fontWeight: 700 }}
+            >
+              حجز / دفعة مقدمة جديدة
+            </Button>
+          )}
+        </Stack>
+      </Stack>
+
+      {error && (
+        <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2, borderRadius: 2 }}>
+          {error}
+        </Alert>
+      )}
+      {feedback && (
+        <Alert severity={feedback.severity} onClose={() => setFeedback(null)} sx={{ mb: 2, borderRadius: 2 }}>
+          {feedback.text}
+        </Alert>
+      )}
+
+      {/* Project-scoped restricted reservation KPI strip */}
+      <Grid container spacing={1.5} sx={{ mb: 2 }}>
+        <Grid size={{ xs: 6, md: 3 }}>
+          <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover' }}>
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block' }}>
+              إجمالي تمويل الحجوزات
+            </Typography>
+            <Typography variant="h5" sx={{ fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
+              {formatPartyMoney(projectSummary.totalFunded, 'EGP')}
+            </Typography>
+          </Box>
+        </Grid>
+        <Grid size={{ xs: 6, md: 3 }}>
+          <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover' }}>
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block' }}>
+              المستهلك بالاستلامات
+            </Typography>
+            <Typography variant="h5" color="success.main" sx={{ fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
+              {formatPartyMoney(projectSummary.totalDelivered, 'EGP')}
+            </Typography>
+          </Box>
+        </Grid>
+        <Grid size={{ xs: 6, md: 3 }}>
+          <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'warning.lighter', border: '1px solid', borderColor: 'warning.main' }}>
+            <Typography variant="caption" color="warning.dark" sx={{ fontWeight: 800, display: 'block' }}>
+              الرصيد المقيد المتبقي
+            </Typography>
+            <Typography variant="h5" color="warning.dark" sx={{ fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
+              {formatPartyMoney(projectSummary.totalRemaining, 'EGP')}
+            </Typography>
+          </Box>
+        </Grid>
+        <Grid size={{ xs: 6, md: 3 }}>
+          <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover' }}>
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block' }}>
+              كمية محجوزة متبقية (سعر ثابت)
+            </Typography>
+            <Typography variant="h5" sx={{ fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
+              {formatPartyQty(projectSummary.totalRemainingQty)}
+            </Typography>
+          </Box>
+        </Grid>
+      </Grid>
+
+      {loading ? (
+        <Stack spacing={1.25}>
+          {[0, 1].map((i) => (
+            <Skeleton key={i} variant="rounded" height={110} />
+          ))}
+        </Stack>
+      ) : reservations.length === 0 ? (
+        <Box sx={{ py: 3, textAlign: 'center', border: '1px dashed', borderColor: 'divider', borderRadius: 2 }}>
+          <Typography color="text.secondary">
+            لا توجد حجوزات خامات أو دفعات مقدمة مسجلة لهذا المورد في هذا المشروع.
+          </Typography>
+        </Box>
+      ) : (
+        <Stack spacing={2}>
+          {reservations.map((res) => {
+            const isFixed = res.mode === 'fixed-quantity';
+            const isActive = res.status === 'فعّال';
+            const activeDeliveries = res.deliveries.filter((d) => d.status === 'مرحّل');
+            const consumedAmount = round2(activeDeliveries.reduce((sum, d) => sum + d.amount, 0));
+            const refundedAmount = round2(Math.max(0, res.originalFundedAmount - consumedAmount - res.remainingFundedAmount));
+            const remainingQty = isFixed && res.reservedQuantity != null ? Math.max(0, res.reservedQuantity - res.receivedQuantity) : null;
+
+            return (
+              <Card
+                key={res.id}
+                variant="outlined"
+                sx={{
+                  borderRadius: 2.5,
+                  borderRight: '4px solid',
+                  borderRightColor: isActive ? 'warning.main' : res.status === 'ملغى' ? 'grey.400' : 'success.main'
+                }}
+              >
+                <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+                  <Stack
+                    direction={{ xs: 'column', md: 'row' }}
+                    justifyContent="space-between"
+                    alignItems={{ xs: 'flex-start', md: 'center' }}
+                    spacing={1.5}
+                    sx={{ mb: 1.5 }}
+                  >
+                    <Box>
+                      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                        <Typography variant="subtitle1" sx={{ fontWeight: 850 }}>
+                          حجز #{res.reservationNumber} — {res.materialName}
+                        </Typography>
+                        <Chip
+                          size="small"
+                          color={isFixed ? 'secondary' : 'primary'}
+                          variant="outlined"
+                          label={isFixed ? 'حجز بكمية وسعر ثابت' : 'حجز بمبلغ مالي'}
+                          sx={{ fontWeight: 700 }}
+                        />
+                        <Chip
+                          size="small"
+                          color={isActive ? 'warning' : res.status === 'ملغى' ? 'default' : 'success'}
+                          label={res.status}
+                          sx={{ fontWeight: 700 }}
+                        />
+                      </Stack>
+                      <Typography variant="caption" color="text.secondary">
+                        الوحدة: {res.unit} · العملة: {res.currency}
+                        {isFixed && res.fixedUnitPrice != null
+                          ? ` · السعر الثابت المقفل: ${formatPartyMoney(res.fixedUnitPrice, res.currency)} / ${res.unit}`
+                          : ''}
+                      </Typography>
+                    </Box>
+
+                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                      {canDeliver && isActive && res.remainingFundedAmount > 0 && (
+                        <Button
+                          size="small"
+                          variant="contained"
+                          color="primary"
+                          startIcon={<IconTruckDelivery size={15} />}
+                          onClick={() => openDeliverDialog(res)}
+                          sx={{ borderRadius: 2, fontWeight: 700 }}
+                        >
+                          تسجيل استلام
+                        </Button>
+                      )}
+                      {canCancelOrRefund && isActive && res.remainingFundedAmount > 0 && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="warning"
+                          startIcon={<IconCash size={15} />}
+                          onClick={() => openRefundDialog(res)}
+                          sx={{ borderRadius: 2, fontWeight: 700 }}
+                        >
+                          استرداد غير مستخدم
+                        </Button>
+                      )}
+                      {canCancelOrRefund && res.status !== 'ملغى' && res.remainingFundedAmount === 0 && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="error"
+                          startIcon={<IconX size={15} />}
+                          onClick={() => {
+                            setCancelTarget(res);
+                            setCancelReason('');
+                          }}
+                          sx={{ borderRadius: 2, fontWeight: 700 }}
+                        >
+                          إغلاق / إلغاء الحجز
+                        </Button>
+                      )}
+                    </Stack>
+                  </Stack>
+
+                  <Grid container spacing={1.25} sx={{ mb: res.deliveries.length > 0 ? 1.5 : 0 }}>
+                    <Grid size={{ xs: 6, sm: 3 }}>
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        المبلغ المموّل
+                      </Typography>
+                      <Typography variant="body2" fontWeight={800} sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {formatPartyMoney(res.originalFundedAmount, res.currency)}
+                      </Typography>
+                    </Grid>
+                    <Grid size={{ xs: 6, sm: 3 }}>
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        المستهلك بالاستلامات
+                      </Typography>
+                      <Typography variant="body2" fontWeight={800} color="success.main" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {formatPartyMoney(consumedAmount, res.currency)}
+                      </Typography>
+                    </Grid>
+                    <Grid size={{ xs: 6, sm: 3 }}>
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        المسترد
+                      </Typography>
+                      <Typography variant="body2" fontWeight={800} color="info.main" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {formatPartyMoney(refundedAmount, res.currency)}
+                      </Typography>
+                    </Grid>
+                    <Grid size={{ xs: 6, sm: 3 }}>
+                      <Typography variant="caption" color="warning.dark" display="block" sx={{ fontWeight: 700 }}>
+                        الرصيد المقيد المتبقي
+                      </Typography>
+                      <Typography variant="body2" fontWeight={900} color="warning.dark" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {formatPartyMoney(res.remainingFundedAmount, res.currency)}
+                      </Typography>
+                    </Grid>
+                    {isFixed && (
+                      <>
+                        <Grid size={{ xs: 4 }}>
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            الكمية المحجوزة
+                          </Typography>
+                          <Typography variant="body2" fontWeight={800} sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                            {formatPartyQty(res.reservedQuantity, res.unit)}
+                          </Typography>
+                        </Grid>
+                        <Grid size={{ xs: 4 }}>
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            الكمية المستلمة
+                          </Typography>
+                          <Typography variant="body2" fontWeight={800} color="success.main" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                            {formatPartyQty(res.receivedQuantity, res.unit)}
+                          </Typography>
+                        </Grid>
+                        <Grid size={{ xs: 4 }}>
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            الكمية المتبقية
+                          </Typography>
+                          <Typography variant="body2" fontWeight={800} color="warning.dark" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                            {formatPartyQty(remainingQty, res.unit)}
+                          </Typography>
+                        </Grid>
+                      </>
+                    )}
+                  </Grid>
+
+                  {res.deliveries.length > 0 && (
+                    <>
+                      <Divider sx={{ my: 1.25 }} />
+                      <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 800, display: 'block', mb: 0.75 }}>
+                        سجل الاستلامات المرتبطة ({res.deliveries.length})
+                      </Typography>
+                      <TableContainer sx={{ overflowX: 'auto' }}>
+                        <Table size="small">
+                          <TableHead>
+                            <TableRow>
+                              <TableCell sx={{ fontWeight: 800 }}>التوريدة</TableCell>
+                              <TableCell align="right" sx={{ fontWeight: 800 }}>
+                                الكمية
+                              </TableCell>
+                              <TableCell align="right" sx={{ fontWeight: 800 }}>
+                                سعر الوحدة
+                              </TableCell>
+                              <TableCell align="right" sx={{ fontWeight: 800 }}>
+                                القيمة المستهلكة
+                              </TableCell>
+                              <TableCell sx={{ fontWeight: 800 }}>الحالة</TableCell>
+                              <TableCell align="center" sx={{ fontWeight: 800 }}>
+                                الإجراء
+                              </TableCell>
+                            </TableRow>
+                          </TableHead>
+                          <TableBody>
+                            {res.deliveries.map((del) => (
+                              <TableRow key={del.id}>
+                                <TableCell>توريدة #{del.supplierSupplyId}</TableCell>
+                                <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                                  {formatPartyQty(del.quantity, res.unit)}
+                                </TableCell>
+                                <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                                  {formatPartyMoney(del.unitPrice, res.currency)}
+                                </TableCell>
+                                <TableCell align="right" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                                  {formatPartyMoney(del.amount, res.currency)}
+                                </TableCell>
+                                <TableCell>
+                                  <Chip
+                                    size="small"
+                                    variant="outlined"
+                                    color={del.status === 'مرحّل' ? 'success' : 'default'}
+                                    label={del.status}
+                                  />
+                                </TableCell>
+                                <TableCell align="center">
+                                  {canCancelOrRefund && del.status === 'مرحّل' ? (
+                                    <Button
+                                      size="small"
+                                      color="error"
+                                      variant="text"
+                                      startIcon={<IconArrowBackUp size={14} />}
+                                      onClick={() => {
+                                        setReverseTarget({ reservation: res, delivery: del });
+                                        setReverseReason('');
+                                      }}
+                                    >
+                                      عكس الاستلام
+                                    </Button>
+                                  ) : (
+                                    '—'
+                                  )}
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </TableContainer>
+                    </>
+                  )}
+                </CardContent>
+              </Card>
+            );
+          })}
+        </Stack>
+      )}
+
+      {/* Dialog: Create Reservation */}
+      <Dialog open={createOpen} onClose={() => !saving && setCreateOpen(false)} fullWidth maxWidth="sm" fullScreen={downSM}>
+        <DialogTitle>تسجيل حجز خامة / دفعة مقدمة جديدة</DialogTitle>
+        <DialogContent dividers>
+          <Box component="form" id="create-reservation-form" onSubmit={handleCreateSubmit}>
+            <Stack spacing={2} sx={{ pt: 0.5 }}>
+              <Alert severity="info">
+                نطاق الحجز ثابت على المورد ({supplierName || `#${supplierId}`}) والمشروع ({projectName || `#${projectId}`}) بعملة
+                الجنيه المصري (EGP). يظل المبلغ رصيدًا مقيدًا حتى يتم استلام الخامة أو استرداد المتبقي.
+              </Alert>
+
+              <FormControl component="fieldset">
+                <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 0.5 }}>
+                  نوع الحجز
+                </Typography>
+                <RadioGroup
+                  row
+                  value={mode}
+                  onChange={(e) => setMode(e.target.value as 'monetary' | 'fixed-quantity')}
+                >
+                  <FormControlLabel value="monetary" control={<Radio />} label="حجز بمبلغ مالي" />
+                  <FormControlLabel value="fixed-quantity" control={<Radio />} label="حجز بكمية وسعر ثابت" />
+                </RadioGroup>
+              </FormControl>
+
+              <Grid container spacing={1.5}>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    fullWidth
+                    required
+                    size="small"
+                    label="رقم الحجز"
+                    value={reservationNumber}
+                    onChange={(e) => setReservationNumber(e.target.value)}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    fullWidth
+                    required
+                    size="small"
+                    type="date"
+                    label="تاريخ الحجز"
+                    value={businessDate}
+                    onChange={(e) => setBusinessDate(e.target.value)}
+                    InputLabelProps={{ shrink: true }}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12, sm: 7 }}>
+                  <TextField
+                    fullWidth
+                    required
+                    size="small"
+                    label="اسم الخامة"
+                    placeholder="مثال: حديد تسليح / أسمنت"
+                    value={materialName}
+                    onChange={(e) => setMaterialName(e.target.value)}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12, sm: 5 }}>
+                  <TextField
+                    fullWidth
+                    required
+                    size="small"
+                    label="الوحدة"
+                    placeholder="طن / شيكارة / متر"
+                    value={unit}
+                    onChange={(e) => setUnit(e.target.value)}
+                  />
+                </Grid>
+              </Grid>
+
+              {mode === 'fixed-quantity' ? (
+                <Grid container spacing={1.5}>
+                  <Grid size={{ xs: 12, sm: 4 }}>
+                    <TextField
+                      fullWidth
+                      required
+                      size="small"
+                      type="number"
+                      label="الكمية المحجوزة"
+                      value={reservedQuantity}
+                      onChange={(e) => setReservedQuantity(e.target.value)}
+                      inputProps={{ min: 0.001, step: 'any' }}
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 12, sm: 4 }}>
+                    <TextField
+                      fullWidth
+                      required
+                      size="small"
+                      type="number"
+                      label="سعر الوحدة الثابت"
+                      value={fixedUnitPrice}
+                      onChange={(e) => setFixedUnitPrice(e.target.value)}
+                      inputProps={{ min: 0.01, step: '0.01' }}
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 12, sm: 4 }}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      label="إجمالي التمويل (محسوب)"
+                      value={computedFixedTotal > 0 ? formatPartyMoney(computedFixedTotal, 'EGP') : '—'}
+                      InputProps={{ readOnly: true }}
+                    />
+                  </Grid>
+                </Grid>
+              ) : (
+                <TextField
+                  fullWidth
+                  required
+                  size="small"
+                  type="number"
+                  label="مبلغ التمويل / الدفعة المقدمة (EGP)"
+                  value={fundedAmount}
+                  onChange={(e) => setFundedAmount(e.target.value)}
+                  inputProps={{ min: 0.01, step: '0.01' }}
+                />
+              )}
+
+              <FormControl fullWidth size="small">
+                <InputLabel>مصدر الدفع</InputLabel>
+                <Select
+                  value={paymentSource}
+                  label="مصدر الدفع"
+                  onChange={(e) => {
+                    setPaymentSource(e.target.value as 'مكتب' | 'مالك مباشر' | 'مهندس');
+                    setPayingCustodianId(null);
+                  }}
+                >
+                  <MenuItem value="مكتب">المكتب</MenuItem>
+                  <MenuItem value="مالك مباشر">المالك مباشر</MenuItem>
+                  <MenuItem value="مهندس">عهدة مهندس</MenuItem>
+                </Select>
+              </FormControl>
+
+              {paymentSource === 'مهندس' && (
+                <PayingCustodian projectId={projectId} value={payingCustodianId} change={setPayingCustodianId} />
+              )}
+
+              <TextField
+                fullWidth
+                size="small"
+                label="مرجع الاتفاق (اختياري)"
+                value={agreementReference}
+                onChange={(e) => setAgreementReference(e.target.value)}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                multiline
+                minRows={2}
+                label="ملاحظات (اختياري)"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+              />
+              <Box>
+                <Button component="label" variant="outlined" size="small">
+                  {attachmentFile ? `مرفق: ${attachmentFile.name}` : 'إرفاق مستند / إيصال (اختياري)'}
+                  <input
+                    hidden
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp"
+                    onChange={(e) => setAttachmentFile(e.target.files?.[0] || null)}
+                  />
+                </Button>
+              </Box>
+            </Stack>
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCreateOpen(false)} disabled={saving}>
+            إلغاء
+          </Button>
+          <Button type="submit" form="create-reservation-form" variant="contained" disabled={saving}>
+            {saving ? 'جاري الحفظ...' : 'حفظ وتمويل الحجز'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Dialog: Record Delivery */}
+      <Dialog open={Boolean(deliverTarget)} onClose={() => !saving && setDeliverTarget(null)} fullWidth maxWidth="xs" fullScreen={downSM}>
+        <DialogTitle>تسجيل استلام من الحجز #{deliverTarget?.reservationNumber}</DialogTitle>
+        <DialogContent dividers>
+          <Box component="form" id="deliver-reservation-form" onSubmit={handleDeliverSubmit}>
+            <Stack spacing={2} sx={{ pt: 0.5 }}>
+              <Alert severity="info">
+                الاستلام يستهلك من الرصيد المقيد للحجز ({formatPartyMoney(deliverTarget?.remainingFundedAmount, deliverTarget?.currency || 'EGP')})
+                ولا ينشئ دفعة نقدية جديدة.
+                {deliverTarget?.mode === 'fixed-quantity'
+                  ? ` السعر الثابت مقفل عند ${formatPartyMoney(deliverTarget.fixedUnitPrice, deliverTarget.currency)} لكل ${deliverTarget.unit} ولن يتأثر بسعر السوق.`
+                  : ''}
+              </Alert>
+
+              <TextField
+                fullWidth
+                required
+                size="small"
+                type="number"
+                label={`الكمية المستلمة (${deliverTarget?.unit || ''})`}
+                value={deliverQty}
+                onChange={(e) => setDeliverQty(e.target.value)}
+                inputProps={{ min: 0.001, step: 'any' }}
+              />
+              <TextField
+                fullWidth
+                required
+                size="small"
+                type="number"
+                label={deliverTarget?.mode === 'fixed-quantity' ? 'سعر الوحدة الثابت (مقفل)' : 'سعر الوحدة عند الاستلام'}
+                value={
+                  deliverTarget?.mode === 'fixed-quantity' && deliverTarget.fixedUnitPrice != null
+                    ? String(deliverTarget.fixedUnitPrice)
+                    : deliverUnitPrice
+                }
+                onChange={(e) => setDeliverUnitPrice(e.target.value)}
+                InputProps={{ readOnly: deliverTarget?.mode === 'fixed-quantity' }}
+                inputProps={{ min: 0.01, step: '0.01' }}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                label="القيمة المستهلكة من الحجز"
+                value={computedDeliveryAmount > 0 ? formatPartyMoney(computedDeliveryAmount, deliverTarget?.currency || 'EGP') : '—'}
+                InputProps={{ readOnly: true }}
+              />
+              <TextField
+                fullWidth
+                required
+                size="small"
+                type="date"
+                label="تاريخ الاستلام"
+                value={deliverDate}
+                onChange={(e) => setDeliverDate(e.target.value)}
+                InputLabelProps={{ shrink: true }}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                label="مرجع / بوليصة الاستلام (اختياري)"
+                value={deliverReference}
+                onChange={(e) => setDeliverReference(e.target.value)}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                multiline
+                minRows={2}
+                label="ملاحظات (اختياري)"
+                value={deliverNotes}
+                onChange={(e) => setDeliverNotes(e.target.value)}
+              />
+            </Stack>
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeliverTarget(null)} disabled={saving}>
+            إلغاء
+          </Button>
+          <Button type="submit" form="deliver-reservation-form" variant="contained" disabled={saving || computedDeliveryAmount <= 0}>
+            {saving ? 'جاري التسجيل...' : 'تأكيد الاستلام'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Dialog: Refund Unused Balance */}
+      <Dialog open={Boolean(refundTarget)} onClose={() => !saving && setRefundTarget(null)} fullWidth maxWidth="xs" fullScreen={downSM}>
+        <DialogTitle>استرداد الرصيد غير المستخدم — حجز #{refundTarget?.reservationNumber}</DialogTitle>
+        <DialogContent dividers>
+          <Box component="form" id="refund-reservation-form" onSubmit={handleRefundSubmit}>
+            <Stack spacing={2} sx={{ pt: 0.5 }}>
+              <Alert severity="warning">
+                الرصيد المقيد المتبقي القابل للاسترداد: {formatPartyMoney(refundTarget?.remainingFundedAmount, refundTarget?.currency || 'EGP')}.
+              </Alert>
+
+              <TextField
+                fullWidth
+                required
+                size="small"
+                type="number"
+                label="قيمة الاسترداد"
+                value={refundAmount}
+                onChange={(e) => setRefundAmount(e.target.value)}
+                inputProps={{ min: 0.01, max: refundTarget?.remainingFundedAmount, step: '0.01' }}
+              />
+
+              <FormControl component="fieldset">
+                <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 0.5 }}>
+                  مين استلم الفلوس؟
+                </Typography>
+                <RadioGroup
+                  value={refundRecipient}
+                  onChange={(e) => {
+                    setRefundRecipient(e.target.value as RefundRecipientKind);
+                    setReceivingCustodianId('');
+                  }}
+                >
+                  <FormControlLabel value="office" control={<Radio />} label="المكتب" />
+                  <FormControlLabel value="engineer" control={<Radio />} label="مهندس مؤهل لاستلام عهدة المشروع" />
+                  <FormControlLabel value="direct-owner" control={<Radio />} label="المالك مباشر" />
+                </RadioGroup>
+              </FormControl>
+
+              {refundRecipient === 'engineer' && (
+                <FormControl fullWidth size="small" required>
+                  <InputLabel>أمين العهدة المستلم</InputLabel>
+                  <Select
+                    value={receivingCustodianId}
+                    label="أمين العهدة المستلم"
+                    onChange={(e) => setReceivingCustodianId(Number(e.target.value))}
+                  >
+                    {receivingCustodians.map((c) => (
+                      <MenuItem key={c.id} value={c.id}>
+                        {c.displayName}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              )}
+
+              <TextField
+                fullWidth
+                required
+                size="small"
+                type="date"
+                label="تاريخ الاسترداد"
+                value={refundDate}
+                onChange={(e) => setRefundDate(e.target.value)}
+                InputLabelProps={{ shrink: true }}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                label="مرجع الاسترداد (اختياري)"
+                value={refundReference}
+                onChange={(e) => setRefundReference(e.target.value)}
+              />
+              <TextField
+                fullWidth
+                required
+                size="small"
+                multiline
+                minRows={2}
+                label="سبب الاسترداد (إجباري)"
+                value={refundReason}
+                onChange={(e) => setRefundReason(e.target.value)}
+              />
+            </Stack>
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRefundTarget(null)} disabled={saving}>
+            إلغاء
+          </Button>
+          <Button type="submit" form="refund-reservation-form" variant="contained" color="warning" disabled={saving || !refundReason.trim()}>
+            {saving ? 'جاري التنفيذ...' : 'تأكيد الاسترداد'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Dialog: Cancel / Close Reservation */}
+      <Dialog open={Boolean(cancelTarget)} onClose={() => !saving && setCancelTarget(null)} fullWidth maxWidth="xs" fullScreen={downSM}>
+        <DialogTitle>إغلاق / إلغاء الحجز #{cancelTarget?.reservationNumber}</DialogTitle>
+        <DialogContent dividers>
+          <Box component="form" id="cancel-reservation-form" onSubmit={handleCancelReservation}>
+            <Stack spacing={2} sx={{ pt: 0.5 }}>
+              <Alert severity="warning">
+                سيتم إغلاق الحجز وتحديث حالته إلى «ملغى» مع الاحتفاظ بسجل التدقيق الكامل.
+              </Alert>
+              <TextField
+                fullWidth
+                required
+                size="small"
+                multiline
+                minRows={2}
+                label="سبب الإلغاء / الإغلاق (إجباري)"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+              />
+            </Stack>
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCancelTarget(null)} disabled={saving}>
+            تراجع
+          </Button>
+          <Button type="submit" form="cancel-reservation-form" variant="contained" color="error" disabled={saving || !cancelReason.trim()}>
+            {saving ? 'جاري التنفيذ...' : 'تأكيد الإلغاء'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Dialog: Reverse Delivery */}
+      <Dialog open={Boolean(reverseTarget)} onClose={() => !saving && setReverseTarget(null)} fullWidth maxWidth="xs" fullScreen={downSM}>
+        <DialogTitle>عكس استلام التوريدة #{reverseTarget?.delivery.supplierSupplyId}</DialogTitle>
+        <DialogContent dividers>
+          <Box component="form" id="reverse-delivery-form" onSubmit={handleReverseDelivery}>
+            <Stack spacing={2} sx={{ pt: 0.5 }}>
+              <Alert severity="warning">
+                سيتم إلغاء التوريدة المرتبطة وعكس استهلاكها بمبلغ{' '}
+                {formatPartyMoney(reverseTarget?.delivery.amount, reverseTarget?.reservation.currency || 'EGP')} وإعادة الرصيد والكمية
+                إلى الحجز.
+              </Alert>
+              <TextField
+                fullWidth
+                required
+                size="small"
+                multiline
+                minRows={2}
+                label="سبب عكس الاستلام (إجباري)"
+                value={reverseReason}
+                onChange={(e) => setReverseReason(e.target.value)}
+              />
+            </Stack>
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setReverseTarget(null)} disabled={saving}>
+            تراجع
+          </Button>
+          <Button type="submit" form="reverse-delivery-form" variant="contained" color="error" disabled={saving || !reverseReason.trim()}>
+            {saving ? 'جاري التنفيذ...' : 'تأكيد عكس الاستلام'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </MainCard>
+  );
+}

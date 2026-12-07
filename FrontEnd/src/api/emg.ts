@@ -1613,3 +1613,283 @@ export async function uploadEmgExecutionUpdateMedia(
 export async function downloadEmgExecutionUpdateMedia(updateId: number, attachmentId: number): Promise<Blob> {
   return (await axios.get(`/api/execution-updates/${updateId}/media/${attachmentId}/download`, { responseType: 'blob' })).data;
 }
+
+// ========================= PRO-07: Unified Party Accounts & Material Reservations =========================
+
+export type EmgPartyKind = 'supplier' | 'contractor';
+
+export type EmgPartyCurrencySummary = {
+  currency: string;
+  obligations: number;
+  effectivePaid: number;
+  outstandingLiability: number;
+  availableCredit: number;
+  owedToCompany: number;
+  owedByCompany: number;
+  restrictedAdvanceBalance: number;
+  reservedQuantity: number;
+};
+
+export type EmgPartyAccountRow = {
+  partyId: number;
+  name: string;
+  authorizedProjectCount: number;
+  balances: EmgPartyCurrencySummary[];
+  accountStatus: 'outstanding' | 'credit' | 'settled' | string;
+};
+
+export type EmgPartyAccountPage = {
+  items: EmgPartyAccountRow[];
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  summary: EmgPartyCurrencySummary[];
+};
+
+export type EmgPartyProjectRow = {
+  projectId: number;
+  name: string;
+  balances: EmgPartyCurrencySummary[];
+};
+
+export type EmgPartyProjectPage = {
+  partyId: number;
+  name: string;
+  items: EmgPartyProjectRow[];
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  summary: EmgPartyCurrencySummary[];
+};
+
+export type EmgPartyActionContext = {
+  correctionGrant: boolean;
+  cancellationGrant: boolean;
+  previewUrl: string;
+  requiresCurrentValidation: boolean;
+};
+
+export type EmgPartyTransactionRow = {
+  sourceType: string;
+  sourceId: number;
+  partyId: number;
+  projectId: number;
+  currency: string;
+  effectiveDate: string | null;
+  status: string;
+  category: string;
+  amount: number;
+  obligationEffect: number;
+  settlementEffect: number;
+  cashEffect: number;
+  relatedSourceType?: string | null;
+  relatedSourceId?: number | null;
+  reference?: string | null;
+  actions?: EmgPartyActionContext | null;
+};
+
+export type EmgPartyCashPosition = {
+  currency: string;
+  actualPaid: number;
+  actualRefunded: number;
+  netCashPaid: number;
+};
+
+export type EmgPartyPeriodBalance = {
+  currency: string;
+  openingBalance: number | null;
+  periodObligations: number;
+  periodSettlements: number;
+  periodCash: number;
+  closingBalance: number | null;
+  completeness: 'complete' | 'incomplete_history' | string;
+};
+
+export type EmgProjectPartyAccount = {
+  partyId: number;
+  partyName: string;
+  projectId: number;
+  projectName: string;
+  current: EmgPartyCurrencySummary[];
+  period: EmgPartyPeriodBalance[];
+  completeness: 'complete' | 'incomplete_history' | string;
+  items: EmgPartyTransactionRow[];
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  cash: EmgPartyCashPosition[];
+  historyLimitations: string[];
+};
+
+export type EmgPartyAccountQuery = {
+  search?: string;
+  projectId?: number;
+  currency?: string;
+  page?: number;
+  pageSize?: number;
+  sort?: 'name' | 'id';
+  direction?: 'asc' | 'desc';
+};
+
+export type EmgProjectPartyAccountQuery = {
+  from?: string;
+  to?: string;
+  currency?: string;
+  category?: string;
+  page?: number;
+  pageSize?: number;
+  sort?: 'date' | 'id';
+  direction?: 'asc' | 'desc';
+};
+
+export async function getEmgPartyAccounts(kind: EmgPartyKind, query?: EmgPartyAccountQuery): Promise<EmgPartyAccountPage> {
+  const segment = kind === 'contractor' ? 'contractors' : 'suppliers';
+  return (await axios.get<EmgPartyAccountPage>(`/api/${segment}/accounts`, { params: query })).data;
+}
+
+export async function getEmgPartyAccount(kind: EmgPartyKind, partyId: number, query?: EmgPartyAccountQuery): Promise<EmgPartyProjectPage> {
+  const segment = kind === 'contractor' ? 'contractors' : 'suppliers';
+  return (await axios.get<EmgPartyProjectPage>(`/api/${segment}/${partyId}/account`, { params: query })).data;
+}
+
+export async function getEmgProjectPartyAccount(
+  kind: EmgPartyKind,
+  partyId: number,
+  projectId: number,
+  query?: EmgProjectPartyAccountQuery
+): Promise<EmgProjectPartyAccount> {
+  const segment = kind === 'contractor' ? 'contractors' : 'suppliers';
+  return (await axios.get<EmgProjectPartyAccount>(`/api/${segment}/${partyId}/projects/${projectId}/account`, { params: query })).data;
+}
+
+export async function downloadEmgProjectPartyAccountXlsx(
+  kind: EmgPartyKind,
+  partyId: number,
+  projectId: number,
+  query?: Pick<EmgProjectPartyAccountQuery, 'from' | 'to' | 'currency' | 'category' | 'sort' | 'direction'>
+): Promise<Blob> {
+  const segment = kind === 'contractor' ? 'contractors' : 'suppliers';
+  return (
+    await axios.get(`/api/${segment}/${partyId}/projects/${projectId}/account.xlsx`, {
+      params: query,
+      responseType: 'blob',
+      timeout: 180_000
+    })
+  ).data;
+}
+
+export type EmgSupplierMaterialDelivery = {
+  id: number;
+  supplierSupplyId: number;
+  amount: number;
+  quantity: number;
+  unitPrice: number;
+  status: string;
+};
+
+export type EmgSupplierMaterialReservation = {
+  id: number;
+  supplierId: number;
+  projectId: number;
+  currency: string;
+  mode: 'monetary' | 'fixed-quantity' | string;
+  reservationNumber: string;
+  materialName: string;
+  unit: string;
+  originalFundedAmount: number;
+  remainingFundedAmount: number;
+  reservedQuantity: number | null;
+  receivedQuantity: number;
+  fixedUnitPrice: number | null;
+  status: string;
+  deliveries: EmgSupplierMaterialDelivery[];
+};
+
+export type EmgCreateSupplierMaterialReservationRequest = {
+  projectId: number;
+  currency: string;
+  mode: 'monetary' | 'fixed-quantity';
+  reservationNumber: string;
+  materialName: string;
+  unit: string;
+  fundedAmount: number;
+  reservedQuantity?: number | null;
+  fixedUnitPrice?: number | null;
+  businessDate?: string | null;
+  agreementReference?: string | null;
+  notes?: string | null;
+  paymentSource: 'مكتب' | 'مالك مباشر' | 'مهندس';
+  custody?: { payingCustodianId: number | null; financedAmount: number } | null;
+};
+
+export type EmgDeliverSupplierMaterialRequest = {
+  quantity: number;
+  unitPrice: number;
+  amount: number;
+  deliveryDate?: string | null;
+  reference?: string | null;
+  notes?: string | null;
+};
+
+export type EmgRefundSupplierMaterialRequest = {
+  amount: number;
+  reason: string;
+  resolutionDate?: string | null;
+  reference?: string | null;
+  evidence?: string | null;
+  receivingCustodianId?: number | null;
+  directOwnerRecipient: boolean;
+};
+
+export async function getEmgSupplierReservations(supplierId: number): Promise<EmgSupplierMaterialReservation[]> {
+  return (await axios.get<EmgSupplierMaterialReservation[]>(`/api/suppliers/${supplierId}/reservations`)).data;
+}
+
+export async function getEmgSupplierReservation(supplierId: number, reservationId: number): Promise<EmgSupplierMaterialReservation> {
+  return (await axios.get<EmgSupplierMaterialReservation>(`/api/suppliers/${supplierId}/reservations/${reservationId}`)).data;
+}
+
+export async function createEmgSupplierReservation(
+  supplierId: number,
+  payload: EmgCreateSupplierMaterialReservationRequest
+): Promise<EmgSupplierMaterialReservation> {
+  return (await axios.post<EmgSupplierMaterialReservation>(`/api/suppliers/${supplierId}/reservations`, payload)).data;
+}
+
+export async function deliverEmgSupplierReservation(
+  supplierId: number,
+  reservationId: number,
+  payload: EmgDeliverSupplierMaterialRequest
+): Promise<EmgSupplierMaterialReservation> {
+  return (await axios.post<EmgSupplierMaterialReservation>(`/api/suppliers/${supplierId}/reservations/${reservationId}/deliveries`, payload)).data;
+}
+
+export async function refundEmgSupplierReservation(
+  supplierId: number,
+  reservationId: number,
+  payload: EmgRefundSupplierMaterialRequest
+): Promise<EmgSupplierMaterialReservation> {
+  return (await axios.post<EmgSupplierMaterialReservation>(`/api/suppliers/${supplierId}/reservations/${reservationId}/refund`, payload)).data;
+}
+
+export async function cancelEmgSupplierReservation(
+  supplierId: number,
+  reservationId: number,
+  reason: string
+): Promise<void> {
+  await axios.post(`/api/suppliers/${supplierId}/reservations/${reservationId}/cancel`, { reason });
+}
+
+export async function reverseEmgSupplierReservationDelivery(
+  supplierId: number,
+  reservationId: number,
+  deliveryId: number,
+  reason: string
+): Promise<EmgSupplierMaterialReservation> {
+  return (
+    await axios.post<EmgSupplierMaterialReservation>(
+      `/api/suppliers/${supplierId}/reservations/${reservationId}/deliveries/${deliveryId}/reverse`,
+      { reason }
+    )
+  ).data;
+}

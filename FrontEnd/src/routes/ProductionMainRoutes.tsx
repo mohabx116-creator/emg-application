@@ -19,8 +19,11 @@ const Steel = Loadable(lazy(() => import('Modules/EMG/Steel')));
 const Finishing = Loadable(lazy(() => import('Modules/EMG/Finishing')));
 const ExecutionMonitoring = Loadable(lazy(() => import('Modules/EMG/ExecutionMonitoring')));
 const Suppliers = Loadable(lazy(() => import('Modules/EMG/Suppliers')));
-const SupplierDetails = Loadable(lazy(() => import('Modules/EMG/SupplierDetails')));
+const SupplierAccount = Loadable(lazy(() => import('Modules/EMG/PartyAccounts/SupplierAccountPage')));
+const SupplierProjectAccount = Loadable(lazy(() => import('Modules/EMG/PartyAccounts/SupplierProjectAccountPage')));
 const ContractorStatements = Loadable(lazy(() => import('Modules/EMG/contractorstatements')));
+const ContractorAccount = Loadable(lazy(() => import('Modules/EMG/PartyAccounts/ContractorAccountPage')));
+const ContractorProjectAccount = Loadable(lazy(() => import('Modules/EMG/PartyAccounts/ContractorProjectAccountPage')));
 const Advances = Loadable(lazy(() => import('Modules/EMG/Advances')));
 const AdvanceDetails = Loadable(lazy(() => import('Modules/EMG/AdvanceDetails')));
 const Attendance = Loadable(lazy(() => import('Modules/EMG/Attendance')));
@@ -64,8 +67,11 @@ const ProductionMainRoutes = {
     { path: '/emg/projects/:projectId/execution', element: guard(['execution-monitoring.view'], <ExecutionMonitoring />) },
     { path: '/emg/execution-monitoring', element: guard(['execution-monitoring.view'], <ActiveProjectRedirect section="execution" />) },
     { path: '/emg/suppliers', element: guard(['suppliers.manage', 'suppliers.view'], <Suppliers />) },
-    { path: '/emg/suppliers/:supplierId', element: guard(['suppliers.manage', 'suppliers.view'], <SupplierDetails />) },
+    { path: '/emg/suppliers/:supplierId', element: guard(['suppliers.manage', 'suppliers.view'], <SupplierAccount />) },
+    { path: '/emg/suppliers/:supplierId/projects/:projectId', element: guard(['suppliers.manage', 'suppliers.view'], <SupplierProjectAccount />) },
     { path: '/emg/contractor-statements', element: guard(['suppliers.view'], <ContractorStatements />) },
+    { path: '/emg/contractors/:contractorId', element: guard(['suppliers.view'], <ContractorAccount />) },
+    { path: '/emg/contractors/:contractorId/projects/:projectId', element: guard(['suppliers.view'], <ContractorProjectAccount />) },
     { path: '/emg/advances', element: guard(['advances.manage', 'advances.view'], <ActiveProjectRedirect section="advances" />) },
     { path: '/emg/advances/:advanceId', element: guard(['advances.manage', 'advances.view'], <AdvanceDetails />) },
     { path: '/emg/attendance', element: guard(['attendance.manage', 'attendance.view'], <Attendance />) },
