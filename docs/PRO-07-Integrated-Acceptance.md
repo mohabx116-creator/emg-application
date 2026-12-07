@@ -55,8 +55,9 @@ the approval phase because self-approval is rejected. Its earlier immediate-
 posting assertions are no longer valid and are intentionally not reused as
 PRO-07.3-C acceptance evidence.
 
-The C2 acceptance script now exercises the two-user monetary and fixed-quantity
-oracles, pending allocation fields, approval, rejection, refund, reversal and
-XLSX checks. It fails closed when the separate approver credentials are not
-provided; credentials are supplied only by the disposable QA/CI environment
-and are never committed.
+The C3 acceptance script provisions synthetic creator, accountant-approver and
+restricted users through the supported administrator API, assigns them only to
+the synthetic project, and then exercises independent sessions for the
+monetary and fixed-quantity oracles, pending allocation fields, approval,
+rejection, refund, reversal and XLSX checks. Generated passwords exist only in
+process memory and are never committed.

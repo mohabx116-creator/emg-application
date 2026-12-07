@@ -69,10 +69,10 @@ refund or new payment. Repeated reversal is rejected. Funding and consumption
 actions are available only in the project-specific supplier account; Level 1 and
 Level 2 account views are read-only.
 
-The repeatable authenticated acceptance script requires two distinct users:
-`EMG_RESERVATION_QA_EMAIL`/`EMG_RESERVATION_QA_PASSWORD` for receipt creation
-and `EMG_RESERVATION_APPROVER_EMAIL`/`EMG_RESERVATION_APPROVER_PASSWORD` for
-approval and rejection. This preserves the self-approval rule.
+The repeatable authenticated acceptance script uses the bootstrap administrator
+only to provision synthetic users and project assignments inside disposable QA.
+It then uses independent generated creator, accountant-approver and restricted
+sessions; no owner credentials or committed secrets are required.
 
 ## Acceptance evidence
 
