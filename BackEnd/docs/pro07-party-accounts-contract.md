@@ -1,6 +1,77 @@
-# PRO-07.1-B — Account API contract and acceptance
+# PRO-07.1 — Account API contract and acceptance
 
-## Slice C local checkpoint — incomplete
+## Slice C2 — Project account HTTP contract
+
+Scope: Level 3 read APIs only; no new mutations, migrations, frontend or XLSX implementation. Reuses the C1 dated projection and the accepted Slice B current-position readers. C1 and C2 supersede the incomplete checkpoint notes below.
+
+### Routes and filters
+
+- GET `/api/suppliers/{supplierId}/projects/{projectId}/account`
+- GET `/api/contractors/{contractorId}/projects/{projectId}/account`
+
+Query: `from`, `to` (ISO dates, inclusive), `currency`, `category`, `page=1`, `pageSize=25` (1–100), `sort=date|id`, `direction=asc|desc`. Invalid ranges/pagination/sort return 400. Currency is trimmed and uppercased. Unknown category/currency yields no matching rows, not a fallback to all currencies. Sorting ties use canonical source type and source ID. Each category is independently pageable by requesting its `category`; counts are for that filtered category. Date/category/page filters do not change `current` or `cash`. Category/page filters do not change the dated financial summary.
+
+Authentication and `suppliers.view` are required for both parties. Canonical effective project scope is checked before any party data is read; unauthorized project or nonexistent party/project relationship returns 404. Scoped counts, references and summaries never include another project. PostgreSQL uses one repeatable-read snapshot for the response. Existing list APIs and their array response shapes remain unchanged.
+
+### Complete response DTOs
+
+`ProjectPartyAccount`:
+
+- `partyId`, `partyName`, `projectId`, `projectName`.
+- `current: PartyCurrencySummary[]` (same fields/meaning as Slice B below).
+- `cash: PartyCashPosition[]`: `currency`, `actualPaid`, `actualRefunded`, `netCashPaid`. All-time recorded genuine payments, refunds and their difference, independent of effective settlement; credit creation/application and same-project reallocation add no cash. Includes direct-owner payments; this is not solely office-custody spending. Historical settlement entries retain their canonical recorded payment interpretation; this does not certify undocumented historical physical receipt/custody evidence.
+- `period: PartyPeriodBalance[]`: `currency`, nullable `openingBalance`, `periodObligations`, `periodSettlements`, `periodCash`, nullable `closingBalance`, `completeness`.
+- `completeness`: `complete` or `incomplete_history`; `historyLimitations: string[]` identifies currency and reason.
+- `items: PartyTransactionRow[]`, `page`, `pageSize`, `totalItems`.
+
+`PartyTransactionRow`: `sourceType`, `sourceId`, `partyId`, `projectId`, `currency`, nullable `effectiveDate`, `status`, `category`, `amount`, `obligationEffect`, `settlementEffect`, `cashEffect`, nullable `relatedSourceType`, `relatedSourceId`, `reference`, `actions`.
+
+`PartyActionContext`: `correctionGrant`, `cancellationGrant`, `previewUrl`, `requiresCurrentValidation=true`. These canonical scoped/amount-limited grants are hints, not permission to execute without validation. Missing action context denotes a display/history row or cancelled record. Existing preview and mutation endpoints must revalidate historical links, actual proposed amount, currency, scope, month locks, dependencies and custody. Account closing balances are never payment capacity. No alternate payment workflow is introduced.
+
+Categories: `obligations`, `payments`, `invoices`, `invoice-components`, `contracts`, `contract-items`, `statements`, `statement-lines`, `deductions`, `historical`, `refund`, `credit`, `credit-consumption`, `reversal`, `reallocation`, `corrections`, `cancellations`. Source IDs retain original identities; invoice/statement line references identify their actual component/work. Financial resolution references identify their validated target or original payment. Historical source references are sheet/cell references. Audit rows expose audit identity and canonical source, not arbitrary raw audit payloads.
+
+Invoice headers/components and contract/statement display rows are informational: their `amount` must not be summed into obligations. Use the explicit effect columns or server summaries. Contractor source effects come from `ContractorStatementService.AccountSources`; statement deductions remain separate negative obligation effects and do not reduce recognized work. Supplier specialized obligations use `SuppliersService.GetObligationsAsync`. Current credit and settlement use the same FinancialResolution integration as Levels 1/2. Same-project reallocation does not alter total party settlement/cash.
+
+### Date and completeness semantics
+
+Stored business-date fields retain their calendar date. Audit UTC instants are converted to `Africa/Cairo`. Opening is effective obligation minus settlement before `from`; period is inclusive; closing = opening + period obligations − period settlements. Missing `from` starts at the beginning of available history. `current` remains today's authoritative payable position regardless of date filters.
+
+Untouched, dated sources whose effects reconcile with canonical current totals can provide complete balances. Later independent dated transactions do not change an earlier period. Corrections/cancellations/reversals may lack original dates/full before-values in existing audit records. Such currency histories return null opening/closing and `original_values_or_dates_not_fully_archived`; current dated row effects are partial observations, **not certified historical period totals**. Missing legacy dates return `missing_business_date`; source/current mismatches return `dated_sources_do_not_reconcile`. This conservative fallback avoids inventing history or substituting zero. Completeness is evaluated per currency. No historical posting/backfill is performed.
+
+### Executed C2 acceptance
+
+Disposable PostgreSQL 16.16 on 55479, synthetic database `emg_pro071b_qa`, Release API 5149, real cookie authentication/password rotation/CSRF. Extended existing suites rather than replacing accepted assertions:
+
+| Fixture, independently supplier and contractor | Expected and actual |
+|---|---|
+| Four-project Levels 1/2/3 | 100000 obligations / 45000 settlement / 55000 liability |
+| Additional A payment | A 15000 settled / 15000 liability; total 50000 settled / 50000 liability; other projects unchanged; selected office custody −5000 |
+| Date interval | opening 20000 + obligations 30000 − settlements 15000 = closing 35000; inclusive boundary dates; later work does not alter earlier interval |
+| Retained credit before application | liability 30000 AND credit 25000 |
+| Credit applied | settlement 25000 / liability 5000 / credit 0; actual paid 40000 and refunded 15000 unchanged by consumption |
+| Contractor deductions | source works 100000; deduction 20000; obligations 80000; settled 40000; liability 40000; cash unchanged |
+| Invoice 400 + 600 components | 1000 recognized once; header and component references exposed |
+| Undated historical EGP | 1000 / 300 / 700; explicit incomplete date history |
+| Undated historical USD | 200 / 50 / 150; currency-separated, preserved sheet/cell references |
+| Security and compatibility | assigned engineer allowed only A; direct hidden project IDs 404; legacy lists remain arrays |
+
+`party_project_accounts.py` extends the accepted Slice B fixture (including 100-project pagination, scoped metadata and currencies), then executes new Level 3 and dated-payment scenarios. Run with `EMG_PARTY_API_URL` and `EMG_PARTY_QA_PASSWORD`. Each run rotates the synthetic bootstrap password with `R1!`; use its updated value for subsequent scripts. `supplier_lifecycle.py` and `contractor_lifecycle.py` enable the new assertions using both `EMG_PARTY_ACCOUNT_ACCEPTANCE=true` and `EMG_PARTY_PROJECT_ACCEPTANCE=true`. Historical acceptance uses the existing guarded disposable DSN plus `EMG_PARTY_PROJECT_ACCEPTANCE=true`.
+
+Release build: PASS (four pre-existing compiler warnings). Focused relevant backend regressions: 45 passed, 0 failed, 0 skipped. Supplier concurrency/cancellation/credit and contractor lifecycle assertions passed unchanged. Existing supplier export regression also passed; no new XLSX implementation or C2 XLSX acceptance is claimed. Full repository regression is not claimed by this focused C2 result.
+
+Sanitized real HTTP date-fixture financial payload (identity and transaction rows omitted):
+
+```json
+{"current":[{"currency":"EGP","obligations":50000,"effectivePaid":15000,"outstandingLiability":35000,"availableCredit":0,"owedToCompany":0,"owedByCompany":35000}],"period":[{"currency":"EGP","openingBalance":20000,"periodObligations":30000,"periodSettlements":15000,"periodCash":15000,"closingBalance":35000,"completeness":"complete"}],"cash":[{"currency":"EGP","actualPaid":15000,"actualRefunded":0,"netCashPaid":15000}],"completeness":"complete"}
+```
+
+### Frontend handoff and boundaries
+
+Level 1 parties table → Level 2 consolidated account with paginated associated-project table → Level 3 selected project's transaction-category tabs and existing actions. Never use tabs/chips per project; no payments in Levels 1/2. Use existing Berry Arabic RTL presentation. Labels remain `إجمالي المستحق`, `إجمالي المدفوع`, `الرصيد المتبقي`, `علينا`, `لينا`, `الرصيد الدائن المتاح`; distinguish actual cash from settlement and incomplete history visibly.
+
+No complete original workbook-corpus parity claim. Existing operational supplier currency conventions remain unchanged. Source materialization/per-party reader costs remain a known performance limitation; 100-project functional tests are not a production latency benchmark. Project XLSX remains outside C2.
+
+## Earlier Slice C local checkpoint — superseded by C2 above
 
 C2 local continuation: added the two `/api/{suppliers|contractors}/{id}/projects/{projectId}/account` routes in `PartyAccountsController.Project.cs`. Release compilation passes. They enforce canonical project visibility before reading positions, reuse Slice B current balances, and expose an initial dated source row projection with currency/category/date filters and stable pagination. Historical opening/closing are deliberately null (`incomplete_history`) because immutable reconstruction is not yet connected. This is not C2 acceptance. Missing: full specialized/historical/audit/contract-item adapters, complete event reconstruction, current cash totals/action eligibility, and real PostgreSQL/HTTP numeric acceptance. Do not publish these endpoints as a complete account contract. No C2 HTTP evidence or new sanitized response example exists yet.
 

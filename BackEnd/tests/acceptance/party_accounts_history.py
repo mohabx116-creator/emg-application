@@ -41,3 +41,11 @@ for kind, party in (('suppliers',supplier),('contractors',contractor)):
         filtered = call(f'/{kind}/{party}/account?currency={currency}')
         assert len(filtered['summary']) == 1 and filtered['summary'][0] == balances[currency]
         print(kind,currency,'historical expected/actual',expected,actual)
+        if os.environ.get('EMG_PARTY_PROJECT_ACCEPTANCE') == 'true':
+            account = call(f'/{kind}/{party}/projects/{project}/account?currency={currency}')
+            assert account['current'][0] == balances[currency]
+            assert account['completeness'] == 'incomplete_history'
+            assert currency+':missing_business_date' in account['historyLimitations']
+            assert all(r['reference'].startswith('synthetic-') for r in account['items'])
+            assert all(r['openingBalance'] is None and r['closingBalance'] is None for r in account['period'])
+            print(kind,currency,'C2 historical completeness and source references PASS')

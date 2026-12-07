@@ -40,6 +40,16 @@ def assert_account(project, expected, label):
         assert summary["availableCredit"] == (25000 if label == "contractor cancelled" else 0), (label, summary)
         assert summary["obligations"] == expected[0] - (20000 if label == "statement deduction" else 0), (label, summary)
         print("contractor account reconciliation", label, summary)
+        if os.environ.get("EMG_PARTY_PROJECT_ACCEPTANCE") == "true":
+            detail = call(f"/contractors/{contractor}/projects/{project}/account")
+            assert detail["current"][0] == summary
+            assert detail["cash"][0]["netCashPaid"] == 200000-expected[2], detail
+            if label != "contractor initial":
+                assert detail["completeness"] == "incomplete_history" and detail["period"][0]["closingBalance"] is None
+            if label == "statement deduction":
+                assert sum(r["obligationEffect"] for r in detail["items"] if r["sourceType"] == "site-movement") == 100000
+                assert sum(r["obligationEffect"] for r in detail["items"] if r["category"] == "deductions") == -20000
+            print("contractor C2 current/cash/history",label,detail["cash"],detail["completeness"])
 
 session.open(api + "/account/csrf", timeout=30).close()
 email = os.environ["Security__BootstrapAdmin__Email"]
@@ -85,6 +95,8 @@ if os.environ.get("EMG_PARTY_ACCOUNT_ACCEPTANCE") == "true":
     simultaneous = call(f"/contractors/{contractor}/account?projectId={project}")["summary"][0]
     assert (simultaneous["outstandingLiability"], simultaneous["availableCredit"]) == (30000,25000), simultaneous
     print("contractor simultaneous liability/credit", 30000, 25000)
+    if os.environ.get("EMG_PARTY_PROJECT_ACCEPTANCE") == "true":
+        assert call(f"/contractors/{contractor}/projects/{project}/account")["current"][0] == simultaneous
 call(f"/transactions/resolutions/{credit_id}/consume", "POST", {"amount": 25000, "reason": "apply contractor credit", "targetEntityType": "contractor-statement", "targetEntityId": statement2["id"]})
 assert_account(project, (30000, 200000, 175000), "contractor credit applied")
 assert contractor_balance(contractor, project) == Decimal("5000")

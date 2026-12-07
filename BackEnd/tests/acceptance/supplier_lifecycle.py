@@ -44,6 +44,13 @@ def assert_account(project, expected, label):
         assert summary["availableCredit"] == expected_credit, (label, summary)
         assert summary["obligations"] == expected[0], (label, summary)
         print("supplier account reconciliation", label, summary)
+        if os.environ.get("EMG_PARTY_PROJECT_ACCEPTANCE") == "true":
+            detail = call(f"/suppliers/{supplier}/projects/{project}/account")
+            assert detail["current"][0] == summary
+            assert detail["cash"][0]["netCashPaid"] == 200000-expected[2], detail
+            if label != "initial":
+                assert detail["completeness"] == "incomplete_history" and detail["period"][0]["closingBalance"] is None
+            print("supplier C2 current/cash/history",label,detail["cash"],detail["completeness"])
 
 def attempt(fn):
     try:
@@ -87,6 +94,8 @@ if os.environ.get("EMG_PARTY_ACCOUNT_ACCEPTANCE") == "true":
     simultaneous = call(f"/suppliers/{supplier}/account?projectId={project}")["summary"][0]
     assert (simultaneous["outstandingLiability"], simultaneous["availableCredit"]) == (30000,25000), simultaneous
     print("supplier simultaneous liability/credit", 30000, 25000)
+    if os.environ.get("EMG_PARTY_PROJECT_ACCEPTANCE") == "true":
+        assert call(f"/suppliers/{supplier}/projects/{project}/account")["current"][0] == simultaneous
 with ThreadPoolExecutor(max_workers=2) as pool:
     credit_results = list(pool.map(lambda _: attempt(lambda: call(f"/transactions/resolutions/{credit_id}/consume", "POST", credit_payload)), range(2)))
 assert sum(isinstance(item, dict) for item in credit_results) == 1, "concurrent credit consumption was not serialized"

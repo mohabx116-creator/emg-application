@@ -20,10 +20,16 @@ public sealed class ProjectPartyQuery
 
 public sealed record PartyTransactionRow(string SourceType, long SourceId, int PartyId, int ProjectId,
     string Currency, DateOnly? EffectiveDate, string Status, string Category, decimal Amount,
-    decimal ObligationEffect, decimal SettlementEffect, decimal CashEffect);
+    decimal ObligationEffect, decimal SettlementEffect, decimal CashEffect,
+    string? RelatedSourceType = null, long? RelatedSourceId = null, string? Reference = null,
+    PartyActionContext? Actions = null);
+public sealed record PartyActionContext(bool CorrectionGrant, bool CancellationGrant,
+    string PreviewUrl, bool RequiresCurrentValidation = true);
+public sealed record PartyCashPosition(string Currency, decimal ActualPaid, decimal ActualRefunded, decimal NetCashPaid);
 public sealed record ProjectPartyAccount(int PartyId, string PartyName, int ProjectId, string ProjectName,
     IReadOnlyList<PartyCurrencySummary> Current, IReadOnlyList<PartyPeriodBalance> Period,
-    string Completeness, IReadOnlyList<PartyTransactionRow> Items, int Page, int PageSize, int TotalItems);
+    string Completeness, IReadOnlyList<PartyTransactionRow> Items, int Page, int PageSize, int TotalItems,
+    IReadOnlyList<PartyCashPosition> Cash, IReadOnlyList<string> HistoryLimitations);
 
 public sealed partial class PartyAccountsController
 {
@@ -36,6 +42,9 @@ public sealed partial class PartyAccountsController
     {
         if (query.From.HasValue && query.To.HasValue && query.From > query.To)
             return BadRequest(new { message = "تاريخ البداية يجب ألا يتجاوز تاريخ النهاية." });
+        await using var snapshot = db.Database.IsNpgsql()
+            ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead,ct)
+            : null;
         int? actor = int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : null;
         if (!await db.AccessibleProjectIds(actor,"suppliers.view").ContainsAsync(projectId,ct)) return NotFound();
         var current = (await Read(contractor,id,ct)).Where(p => p.ProjectId == projectId).ToArray();
@@ -45,6 +54,8 @@ public sealed partial class PartyAccountsController
             rows.Add(new(type,source,id,projectId,currency,date.HasValue ? DateOnly.FromDateTime(date.Value) : null,status,category,amount,obligation,settled,cash));
         if (!contractor)
         {
+            foreach (var obligation in (await suppliers.GetObligationsAsync(id,actor,await db.HasGlobalProjectAccessAsync(actor,"suppliers.view",ct),ct)).Where(o => o.ProjectId == projectId && o.SourceEntityType != "supplier-supply"))
+                Add(obligation.SourceEntityType,obligation.SourceEntityId,obligation.Currency,obligation.ObligationDate,obligation.Status,"obligations",obligation.TotalAmount,obligation.TotalAmount);
             foreach (var supply in await db.SupplierSupplies.AsNoTracking().Where(s => s.SupplierId == id && s.ProjectId == projectId).ToListAsync(ct))
                 Add("supplier-supply",supply.Id,"EGP",supply.SupplyDate,supply.Status,"obligations",supply.TotalAmount,supply.Status is "مرحّل" or "معتمد" ? supply.TotalAmount : 0);
             foreach (var payment in await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == id && p.ProjectId == projectId).ToListAsync(ct))
@@ -52,8 +63,12 @@ public sealed partial class PartyAccountsController
                 var effective = payment.Status is "مرحّل" or "معتمد" ? payment.Amount : 0;
                 Add("supplier-payment",payment.Id,"EGP",payment.PaymentDate,payment.Status,"payments",payment.Amount,0,effective,effective);
             }
-            foreach (var invoice in await db.SupplierInvoices.AsNoTracking().Where(i => i.SupplierId == id && i.ProjectId == projectId).ToListAsync(ct))
-                Add("supplier-invoice",invoice.Id,invoice.Currency,invoice.InvoiceDate,invoice.Status,"invoices",0);
+            foreach (var invoice in await db.SupplierInvoices.AsNoTracking().Include(i => i.Lines).ThenInclude(l => l.SupplierSupply).Where(i => i.SupplierId == id && i.ProjectId == projectId).ToListAsync(ct))
+            {
+                Add("supplier-invoice",invoice.Id,invoice.Currency,invoice.InvoiceDate,invoice.Status,"invoices",invoice.Lines.Sum(l => l.SupplierSupply.TotalAmount));
+                foreach (var line in invoice.Lines)
+                    rows.Add(new("supplier-invoice-line",line.Id,id,projectId,invoice.Currency,DateOnly.FromDateTime(invoice.InvoiceDate),invoice.Status,"invoice-components",line.SupplierSupply.TotalAmount,0,0,0,"supplier-supply",line.SupplierSupplyId,invoice.InvoiceNumber));
+            }
         }
         else
         {
@@ -67,27 +82,108 @@ public sealed partial class PartyAccountsController
                 Add("contractor-statement",statement.Id,statement.Currency,statement.PeriodTo,statement.Status,"statements",statement.GrossAmount);
                 Add("contractor-deduction",statement.Id,statement.Currency,statement.PeriodTo,statement.Status,"deductions",statement.DeductionsAmount,statement.Status is "مرحّل" or "معتمد" ? -statement.DeductionsAmount : 0);
             }
+            foreach (var contract in await db.ContractorContracts.AsNoTracking().Include(c => c.Items).Where(c => c.ContractorId == id && c.ProjectId == projectId).ToListAsync(ct))
+            {
+                Add("contractor-contract",contract.Id,contract.Currency,contract.StartsOn,contract.Status,"contracts",0);
+                foreach (var item in contract.Items)
+                    rows.Add(new("contractor-contract-item",item.Id,id,projectId,contract.Currency,contract.StartsOn.HasValue ? DateOnly.FromDateTime(contract.StartsOn.Value) : null,item.IsActive ? "فعّال" : "غير فعّال","contract-items",item.ApprovedQuantity*item.UnitRate,0,0,0,"contractor-contract",contract.Id,item.SourceReference));
+            }
+            foreach (var line in await db.ContractorStatementLines.AsNoTracking().Include(l => l.Statement).Where(l => l.Statement.ContractorId == id && l.Statement.ProjectId == projectId).ToListAsync(ct))
+                rows.Add(new("contractor-statement-line",line.Id,id,projectId,line.Statement.Currency,DateOnly.FromDateTime(line.Statement.PeriodTo),line.Statement.Status,"statement-lines",line.GrossAmount,0,0,0,line.SourceEntityType,line.SourceEntityId,line.SourceReference));
         }
         foreach (var work in await db.SiteMovements.AsNoTracking().Where(m => m.ProjectId == projectId && (contractor ? m.ContractorId == id : m.SupplierId == id) && m.MovementType != "وارد" && !db.SupplierInvoices.Any(i => i.SiteMovementId == m.Id)).ToListAsync(ct))
             Add("site-movement",work.Id,work.Currency,work.MovementDate,work.Status,"obligations",work.TotalAmount,work.Status is "مرحّل" or "معتمد" ? work.TotalAmount : 0);
+        void Specialized(string type,int source,DateTime date,string status,decimal amount)
+        {
+            if (!rows.Any(r => r.SourceType == type && r.SourceId == source))
+                Add(type,source,"EGP",date,status,"obligations",amount,0);
+        }
+        foreach (var work in await db.ExcavationRecords.AsNoTracking().Where(m => m.ProjectId == projectId && (contractor ? m.ContractorId == id : m.SupplierId == id)).ToListAsync(ct))
+            Specialized("excavation",work.Id,work.ExcavationDate,work.Status,work.TotalAmount);
+        foreach (var work in await db.ConcreteRecords.AsNoTracking().Where(m => m.ProjectId == projectId && (contractor ? m.ContractorId == id : m.SupplierId == id)).ToListAsync(ct))
+            Specialized("concrete",work.Id,work.PourDate,work.Status,work.TotalAmount);
+        foreach (var work in await db.SteelRecords.AsNoTracking().Where(m => m.ProjectId == projectId && (contractor ? m.ContractorId == id : m.SupplierId == id)).ToListAsync(ct))
+            Specialized("steel",work.Id,work.OperationDate,work.Status,work.TotalAmount);
+        foreach (var work in await db.FinishingRecords.AsNoTracking().Where(m => m.ProjectId == projectId && (contractor ? m.ContractorId == id : m.SupplierId == id)).ToListAsync(ct))
+            Specialized("finishing",work.Id,work.WorkDate,work.Status,work.TotalAmount);
         foreach (var resolution in await db.FinancialResolutions.AsNoTracking().Where(r => r.ProjectId == projectId && r.PartyId == id && r.PartyType == (contractor ? "contractor" : "supplier")).ToListAsync(ct))
         {
             var active = resolution.Status == "فعّال";
             var settlement = active ? resolution.ResolutionType switch { "refund" or "credit" => -resolution.Amount, "credit-consumption" => resolution.Amount, _ => 0m } : 0m;
             Add("financial-resolution",resolution.Id,resolution.Currency,resolution.ResolutionDate,resolution.Status,resolution.ResolutionType,resolution.Amount,0,settlement,active && resolution.ResolutionType == "refund" ? -resolution.Amount : 0);
+            rows[^1] = rows[^1] with { RelatedSourceType = resolution.TargetEntityType ?? resolution.OriginalPaymentEntityType, RelatedSourceId = resolution.TargetEntityId ?? resolution.OriginalPaymentEntityId, Reference = resolution.Reference };
         }
-        // Current-state source rows are not immutable dated history. Until source
-        // audit reconstruction is complete, never certify historical balances.
+        foreach (var history in await db.HistoricalWorkLines.AsNoTracking().Where(h => h.Batch.ProjectId == projectId && (contractor ? h.ContractorId == id : h.SupplierId == id)).ToListAsync(ct))
+        {
+            Add("historical-work",history.Id,history.Currency,history.WorkDate,"historical","historical",history.Amount,history.OperationalId == null ? history.Amount : 0);
+            rows[^1] = rows[^1] with { Reference = history.Sheet+"!"+history.Cell, RelatedSourceType = history.OperationalTable, RelatedSourceId = history.OperationalId };
+        }
+        foreach (var history in await db.HistoricalSettlements.AsNoTracking().Where(h => h.Batch.ProjectId == projectId && (contractor ? h.ContractorId == id : h.SupplierId == id)).ToListAsync(ct))
+        {
+            Add("historical-settlement",history.Id,history.Currency,history.SettlementDate,"historical","historical",history.Amount,0,history.Amount,history.Amount);
+            rows[^1] = rows[^1] with { Reference = history.Sheet+"!"+history.Cell };
+        }
+        // Match contractor obligation effects to the existing canonical source reader.
+        // Statement headers and detail lines are display-only and never additive.
+        if (contractor)
+        {
+            var party = (await contractors.GetContractorsAsync(actor,await db.HasGlobalProjectAccessAsync(actor,"suppliers.view",ct),ct)).Single(p => p.Id == id);
+            var sources = party.AccountSources.Where(s => s.ProjectId == projectId && s.Obligation != 0).ToArray();
+            for (var i = 0; i < rows.Count; i++) rows[i] = rows[i] with { ObligationEffect = 0 };
+            foreach (var source in sources)
+            {
+                var type = source.SourceType == "statement-deduction" ? "contractor-deduction" : source.SourceType;
+                var index = rows.FindIndex(r => r.SourceType == type && r.SourceId == source.SourceId && r.Currency == source.Currency);
+                if (index >= 0) rows[index] = rows[index] with { ObligationEffect = rows[index].ObligationEffect + source.Obligation };
+                else Add(type,source.SourceId,source.Currency,null,"effective","obligations",source.Obligation,source.Obligation);
+            }
+        }
+        var identities = rows.Select(r => (r.SourceType,r.SourceId)).ToHashSet();
+        var ids = identities.Where(k => k.SourceId <= int.MaxValue).Select(k => (int)k.SourceId).Distinct().ToArray();
+        var audits = (await db.SecurityAuditLogs.AsNoTracking().Where(a => a.EntityId.HasValue && ids.Contains(a.EntityId.Value) && (a.Action.Contains("correct") || a.Action.Contains("cancel"))).ToListAsync(ct))
+            .Where(a => identities.Contains((a.EntityType,(long)a.EntityId!.Value))).ToArray();
+        foreach (var audit in audits)
+        {
+            var source = rows.First(r => r.SourceType == audit.EntityType && r.SourceId == audit.EntityId);
+            rows.Add(new("security-audit",audit.Id,id,projectId,source.Currency,PartyAccountPeriod.BusinessDate(new DateTimeOffset(DateTime.SpecifyKind(audit.CreatedAtUtc,DateTimeKind.Utc))),"recorded",audit.Action.Contains("correct") ? "corrections" : "cancellations",0,0,0,0,audit.EntityType,audit.EntityId));
+        }
         var code = query.Currency?.Trim().ToUpperInvariant();
         var currencyRows = rows.Where(r => string.IsNullOrEmpty(code) || r.Currency == code).ToArray();
-        var periods = PartyAccountPeriod.Calculate(currencyRows.Where(r => r.EffectiveDate.HasValue).Select(r => new PartyDatedEffect(r.EffectiveDate!.Value,r.Currency,r.ObligationEffect,r.SettlementEffect,r.CashEffect)),query.From,query.To,false,code);
+        var limitations = new HashSet<string>();
+        var periods = new List<PartyPeriodBalance>();
+        foreach (var position in current.Where(p => string.IsNullOrEmpty(code) || p.Currency == code))
+        {
+            var group = currencyRows.Where(r => r.Currency == position.Currency).ToArray();
+            var reasons = new List<string>();
+            if (group.Any(r => !r.EffectiveDate.HasValue && (r.ObligationEffect != 0 || r.SettlementEffect != 0))) reasons.Add("missing_business_date");
+            if (group.Any(r => r.Status == "ملغى" || r.Category is "corrections" or "cancellations" or "reversal")) reasons.Add("original_values_or_dates_not_fully_archived");
+            if (group.Sum(r => r.ObligationEffect) != position.Obligations || group.Sum(r => r.SettlementEffect) != position.EffectivePaid) reasons.Add("dated_sources_do_not_reconcile");
+            foreach (var reason in reasons) limitations.Add(position.Currency+":"+reason);
+            var effects = group.Where(r => r.EffectiveDate.HasValue).Select(r => new PartyDatedEffect(r.EffectiveDate!.Value,r.Currency,r.ObligationEffect,r.SettlementEffect,r.CashEffect)).ToArray();
+            if (effects.Length == 0)
+                periods.Add(new(position.Currency,reasons.Count == 0 ? 0 : null,0,0,0,reasons.Count == 0 ? 0 : null,reasons.Count == 0 ? "complete" : "incomplete_history"));
+            else periods.AddRange(PartyAccountPeriod.Calculate(effects,query.From,query.To,reasons.Count == 0,position.Currency));
+        }
+        var cash = currencyRows.GroupBy(r => r.Currency).Select(g => new PartyCashPosition(g.Key,g.Sum(r => Math.Max(0,r.CashEffect)),-g.Sum(r => Math.Min(0,r.CashEffect)),g.Sum(r => r.CashEffect))).ToArray();
         var filtered = currencyRows.Where(r => (!query.From.HasValue || r.EffectiveDate >= query.From) && (!query.To.HasValue || r.EffectiveDate <= query.To) && (string.IsNullOrWhiteSpace(query.Category) || r.Category == query.Category));
         var ordered = query.Sort == "id" ? (query.Direction == "desc" ? filtered.OrderByDescending(r => r.SourceId) : filtered.OrderBy(r => r.SourceId)) :
             (query.Direction == "desc" ? filtered.OrderByDescending(r => r.EffectiveDate) : filtered.OrderBy(r => r.EffectiveDate));
         var all = ordered.ThenBy(r => r.SourceType,StringComparer.Ordinal).ThenBy(r => r.SourceId).ToArray();
         var offset = ((long)query.Page-1)*query.PageSize;
+        var page = offset >= all.Length ? [] : all.Skip((int)offset).Take(query.PageSize).ToArray();
+        for (var index = 0; index < page.Length; index++)
+        {
+            var row = page[index];
+            if (row.Status == "ملغى" || row.SourceType is not ("supplier-supply" or "supplier-payment" or "supplier-invoice" or "contractor-payment" or "contractor-statement" or "site-movement" or "excavation" or "concrete" or "steel" or "finishing")) continue;
+            // Grants are only UI hints. The existing preview/mutation services remain
+            // authoritative for historical links, locks, dependencies and proposed amounts.
+            page[index] = row with { Actions = new(
+                await db.GrantedAsync(actor,"transactions.correct",projectId,ct,Math.Abs(row.Amount)),
+                await db.GrantedAsync(actor,"transactions.cancel",projectId,ct,Math.Abs(row.Amount)),
+                $"/api/transactions/{row.SourceType}/{row.SourceId}/impact-preview") };
+        }
         return Ok(new ProjectPartyAccount(id,current[0].PartyName,projectId,current[0].ProjectName,
-            PartyAccountProjection.Summarize(current.Where(p => string.IsNullOrEmpty(code) || p.Currency == code)),periods,"incomplete_history",
-            offset >= all.Length ? [] : all.Skip((int)offset).Take(query.PageSize).ToArray(),query.Page,query.PageSize,all.Length));
+            PartyAccountProjection.Summarize(current.Where(p => string.IsNullOrEmpty(code) || p.Currency == code)),periods,limitations.Count == 0 ? "complete" : "incomplete_history",
+            page,query.Page,query.PageSize,all.Length,cash,limitations.Order().ToArray()));
     }
 }
