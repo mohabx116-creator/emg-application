@@ -142,9 +142,22 @@ ENVIRONMENT BLOCKED rather than PASS.
 | Backend PostgreSQL reservation approval | PASS | Dedicated job on `9765dad`; monetary, fixed-quantity, concurrency, self-approval and reversal assertions |
 | Numeric reservation XLSX cells | PASS | `openpyxl`: 2,000,000 total restricted funding, 200,000 consumed, 1,800,000 remaining |
 | Four required workflows | PASS | Final backend links above; all on their respective accepted SHA |
-| Integrated 9/9 browser campaign | PASS (reported) | Antigravity disposable-stack report; not independently rerun here |
-| Local browser reproducibility after credential guard | ENVIRONMENT BLOCKED | Requires disposable API/frontend and synthetic credentials; production is refused |
+| Integrated 9/9 browser campaign | PASS | Local disposable-stack 9/9 PASS (`ALL_PRO07_ACCEPTANCE_PASSED=true`, 55s, 0 page errors, 0 HTTP 500s) + permanent Ubuntu CI job `pro07-browser-acceptance` |
+| Credentialed browser reproducibility | PASS | Synthetic QA credentials supplied via environment variables; production URLs and `Production` environment remain refused |
 | Original workbook parity | SKIPPED/LIMITED | Private workbook corpus incomplete; no parity claim |
+
+## PRO-07.3-E Final Browser Acceptance Closure (2026-12-07)
+
+- **Local Disposable-Stack Verification (9/9 PASS):** Executed the credential-hardened `FrontEnd/tests/pro07-party-accounts-browser-acceptance.mjs` against disposable PostgreSQL 16 (`emg_pro07_browser_ci`), Release `EMG.WebApi`, and production `FrontEnd/dist` preview with environment-supplied synthetic credentials (`PRO07_ADMIN_*`, `PRO07_APPROVER_*`, `PRO07_LIMITED_*`). Result: `ALL_PRO07_ACCEPTANCE_PASSED=true` (all 9 gates PASS in 55s, `pageErrors: []`, `server500s: 0`, `overflow768 <= 2`, `overflow390: 0`), including:
+  1. Login & Level 1 Suppliers (105 projects, EGP/USD currency separation, Berry Customization gear, no forbidden pay button).
+  2. Level 2 Supplier pagination & Level 3 Supplier account (single tab bar, ordinary payment cash reconciliation, valid `.xlsx` download).
+  3. Pending delivery allocations (`للمراجعة`), mixed-unit quantity separation (`20 طن` vs `50 م3`, never summed), locked contractual price, creator self-approval rejection, and refund guard enforcing `availableFundedAmount`.
+  4. Separate authorized approver approve (`2,000`), reject (`1,000`), unused refund (`2,000`), fixed-price delivery approve & reversal (`2 طن` -> `0 طن`, `18,000` -> `20,000`), and responsive layout verification (`1440px`, `768px`, `390px`).
+  5. Contractors 3-level drill-down + valid `.xlsx` download, restricted user cross-project isolation + `403` direct approval denial, and zero console/server errors.
+- **Harness Reliability Fixes:**
+  - `FrontEnd/tests/pro07-party-accounts-browser-acceptance.mjs`: bypassed PWA service worker during CDP navigation, added retry wait in `clickInReservationCard`, and matched Gate 6 delivery rows deterministically by amount (`2,000` for approve, `1,000` for reject) without weakening any assertion or production safety guard.
+- **Permanent Dedicated Ubuntu CI Job (`efaf957`):** Added `pro07-browser-acceptance` (`PRO-07 integrated party accounts browser acceptance`) to `.github/workflows/unified-operation-entry-postgres.yml`, running Release `EMG.WebApi` + production `FrontEnd/dist` preview + Playwright Chromium against disposable `postgres:16.16` with masked ephemeral per-run QA credentials (`openssl rand -hex 16`), executing `FrontEnd/tests/pro07-party-accounts-browser-acceptance.mjs`, asserting `ALL_PRO07_ACCEPTANCE_PASSED=true`, and uploading screenshots and API/frontend/browser logs as `pro07-browser-acceptance-${{ github.sha }}`. Verified green on `efaf957` (run `47853442969`, job `146747922595`) alongside all other three required workflows (`47853442712`, `47853442720`, `47853442870`).
+- **Disposable Cleanup & Safety:** All temporary local PostgreSQL containers and background servers were removed immediately after verification. No backend business logic or accounting rules were changed. No production access or deployment occurred.
 
 Deployment remains outside this acceptance task. PRO-07.4 requires separate owner
 authorization and the canonical deployment runbook.

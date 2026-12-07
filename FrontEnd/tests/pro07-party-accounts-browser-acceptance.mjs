@@ -158,17 +158,22 @@ class CdpPage {
     await sleep(450);
   }
   async clickInReservationCard(resNumber, buttonText, matchIndex = 0) {
-    const ok = await this.eval(`
-      const cards = Array.from(document.querySelectorAll('.MuiCard-root'));
-      const card = cards.filter(c => (c.innerText || '').includes(${JSON.stringify(resNumber)})).at(-1);
-      if (!card) return false;
-      const btns = Array.from(card.querySelectorAll('button')).filter(b => (b.innerText || '').trim().includes(${JSON.stringify(buttonText)}) && !b.disabled);
-      const btn = btns[${matchIndex}];
-      if (!btn) return false;
-      btn.scrollIntoView({ block: 'center' });
-      btn.click();
-      return true;
-    `);
+    let ok = false;
+    for (let i = 0; i < 30; i++) {
+      ok = await this.eval(`
+        const cards = Array.from(document.querySelectorAll('.MuiCard-root'));
+        const card = cards.filter(c => (c.innerText || '').includes(${JSON.stringify(resNumber)})).at(-1);
+        if (!card) return false;
+        const btns = Array.from(card.querySelectorAll('button')).filter(b => (b.innerText || '').trim().includes(${JSON.stringify(buttonText)}) && !b.disabled);
+        const btn = btns[${matchIndex}];
+        if (!btn) return false;
+        btn.scrollIntoView({ block: 'center' });
+        btn.click();
+        return true;
+      `);
+      if (ok) break;
+      await sleep(300);
+    }
     if (!ok) throw new Error(`Button "${buttonText}"[${matchIndex}] not found in card ${resNumber}`);
     await sleep(450);
   }
@@ -264,6 +269,7 @@ async function main() {
     await page.send('Page.enable');
     await page.send('Runtime.enable');
     await page.send('Network.enable');
+    await page.send('Network.setBypassServiceWorker', { bypass: true });
     await page.setViewport(1440, 900);
 
     // 1. Creator/Admin login

@@ -237,15 +237,11 @@ evidence are complete.
   - Updated `FrontEnd/tests/pro07-party-accounts-browser-acceptance.mjs` and verified 9/9 real-browser gates against disposable PostgreSQL 16, Release API (`9765dad`), and the production frontend bundle (`tsc && vite build`), including creator self-approval rejection, separate approver approve/reject/reversal, refund protection, restricted user 403 denial, XLSX downloads, and 1440px/768px/390px responsiveness.
 - No production deployment, no production data access, and no accounting rule changes occurred.
 
-### PRO-07.3-E integrated acceptance checkpoint
+### PRO-07.3-E final browser acceptance closure (2026-12-07)
 
-Backend reservation approval and numeric XLSX acceptance passed on
-`9765dad995e619f06b12d0dc3dec16899ff3e930`; the integrated frontend baseline is
-`5c467e08dd467b4035112fc72e5d755753217a71`. The reported Antigravity campaign
-passed 9/9 browser gates against disposable PostgreSQL/Release API. The browser
-harness now requires synthetic QA credentials through environment variables and
-refuses production URLs or a Production environment. No credentials are
-committed. Local rerun of that credentialed stack is ENVIRONMENT BLOCKED in the
-current workspace; the report is retained as supplied evidence, not upgraded
-to independently executed evidence. PRO-07.4 still requires explicit owner
-authorization; no deployment occurred.
+- Backend reservation approval and numeric XLSX acceptance passed on `9765dad995e619f06b12d0dc3dec16899ff3e930`; the integrated frontend baseline is `5c467e08dd467b4035112fc72e5d755753217a71`, credential-hardened baseline is `e4ee85fa26ba661be1cf00f324e0811d0db1fcdc`, and dedicated Ubuntu CI workflow baseline is `efaf957650786d5113eb4d032b96228014b0a1f6`.
+- Closed the final browser acceptance blocker:
+  - Executed the credential-hardened `FrontEnd/tests/pro07-party-accounts-browser-acceptance.mjs` locally against disposable PostgreSQL 16, Release `EMG.WebApi`, and production `FrontEnd/dist` preview with environment-supplied synthetic credentials (`PRO07_ADMIN_*`, `PRO07_APPROVER_*`, `PRO07_LIMITED_*`), achieving **9/9 PASS** (`ALL_PRO07_ACCEPTANCE_PASSED=true`, 55s, 0 page errors, 0 HTTP 500s) while preserving all assertions and production safety guards.
+  - Hardened `FrontEnd/tests/pro07-party-accounts-browser-acceptance.mjs` with CDP service-worker bypass, retry wait in `clickInReservationCard`, and deterministic Gate 6 delivery-row targeting (`2,000` approve / `1,000` reject).
+  - Permanent dedicated Ubuntu GitHub Actions job `pro07-browser-acceptance` in `.github/workflows/unified-operation-entry-postgres.yml` (disposable `postgres:16.16`, Release API, production frontend build, Playwright Chromium, masked ephemeral runtime credentials, and screenshot/log artifact upload `pro07-browser-acceptance-<sha>`) passed on `efaf957` (run `47853442969`, job `146747922595`) with all four required workflows green.
+- No backend business logic or accounting rules were modified. No credentials are committed. PRO-07.4 still requires explicit owner authorization; no production access or deployment occurred.
