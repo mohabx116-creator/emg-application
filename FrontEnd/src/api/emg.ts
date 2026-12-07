@@ -1803,6 +1803,10 @@ export type EmgSupplierMaterialReservation = {
   fixedUnitPrice: number | null;
   status: string;
   deliveries: EmgSupplierMaterialDelivery[];
+  pendingAllocatedAmount: number;
+  availableFundedAmount: number;
+  pendingAllocatedQuantity: number;
+  availableQuantity: number;
 };
 
 export type EmgCreateSupplierMaterialReservationRequest = {
@@ -1863,6 +1867,34 @@ export async function deliverEmgSupplierReservation(
   payload: EmgDeliverSupplierMaterialRequest
 ): Promise<EmgSupplierMaterialReservation> {
   return (await axios.post<EmgSupplierMaterialReservation>(`/api/suppliers/${supplierId}/reservations/${reservationId}/deliveries`, payload)).data;
+}
+
+export async function approveEmgSupplierReservationDelivery(
+  supplierId: number,
+  reservationId: number,
+  deliveryId: number,
+  notes: string
+): Promise<EmgSupplierMaterialReservation> {
+  return (
+    await axios.post<EmgSupplierMaterialReservation>(
+      `/api/suppliers/${supplierId}/reservations/${reservationId}/deliveries/${deliveryId}/approve`,
+      { notes }
+    )
+  ).data;
+}
+
+export async function rejectEmgSupplierReservationDelivery(
+  supplierId: number,
+  reservationId: number,
+  deliveryId: number,
+  notes: string
+): Promise<EmgSupplierMaterialReservation> {
+  return (
+    await axios.post<EmgSupplierMaterialReservation>(
+      `/api/suppliers/${supplierId}/reservations/${reservationId}/deliveries/${deliveryId}/reject`,
+      { notes }
+    )
+  ).data;
 }
 
 export async function refundEmgSupplierReservation(

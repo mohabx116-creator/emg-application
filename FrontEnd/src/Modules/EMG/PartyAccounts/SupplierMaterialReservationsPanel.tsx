@@ -34,7 +34,9 @@ import {
 } from '@mui/material';
 import {
   IconArrowBackUp,
+  IconBan,
   IconCash,
+  IconCheck,
   IconPackage,
   IconPlus,
   IconRefresh,
@@ -43,12 +45,14 @@ import {
 } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
 import {
+  approveEmgSupplierReservationDelivery,
   cancelEmgSupplierReservation,
   createEmgSupplierReservation,
   deliverEmgSupplierReservation,
   getEmgSupplierReservations,
   getReceivingCustodians,
   refundEmgSupplierReservation,
+  rejectEmgSupplierReservationDelivery,
   reverseEmgSupplierReservationDelivery,
   uploadEmgAttachment,
   type EmgSupplierMaterialDelivery,
@@ -75,6 +79,17 @@ type RefundRecipientKind = 'office' | 'engineer' | 'direct-owner';
 const round2 = (value: number) => Math.round(value * 100) / 100;
 const toUtcIsoDate = (dateStr: string) => (dateStr ? `${dateStr.slice(0, 10)}T00:00:00Z` : null);
 
+function getDeliveryStatusMeta(status: string): {
+  label: string;
+  color: 'warning' | 'success' | 'error' | 'default';
+} {
+  if (status === 'للمراجعة') return { label: 'للمراجعة', color: 'warning' };
+  if (status === 'مرحّل') return { label: 'مرحّل', color: 'success' };
+  if (status === 'مرفوض') return { label: 'مرفوض', color: 'error' };
+  if (status === 'ملغى') return { label: 'ملغى', color: 'default' };
+  return { label: status || '—', color: 'default' };
+}
+
 export default function SupplierMaterialReservationsPanel({
   supplierId,
   projectId,
@@ -89,6 +104,7 @@ export default function SupplierMaterialReservationsPanel({
 
   const canFund = hasPermission(user, 'suppliers.payments-create');
   const canDeliver = hasPermission(user, 'suppliers.supplies-create');
+  const canApproveDelivery = hasPermission(user, 'suppliers.supplies-approve-financial');
   const canCancelOrRefund = hasPermission(user, 'transactions.cancel');
 
   const submitLock = useRef(false);
@@ -123,6 +139,20 @@ export default function SupplierMaterialReservationsPanel({
   const [deliverReference, setDeliverReference] = useState('');
   const [deliverNotes, setDeliverNotes] = useState('');
 
+  // Approve delivery modal state
+  const [approveTarget, setApproveTarget] = useState<{
+    reservation: EmgSupplierMaterialReservation;
+    delivery: EmgSupplierMaterialDelivery;
+  } | null>(null);
+  const [approveNotes, setApproveNotes] = useState('');
+
+  // Reject delivery modal state
+  const [rejectTarget, setRejectTarget] = useState<{
+    reservation: EmgSupplierMaterialReservation;
+    delivery: EmgSupplierMaterialDelivery;
+  } | null>(null);
+  const [rejectNotes, setRejectNotes] = useState('');
+
   // Refund modal state
   const [refundTarget, setRefundTarget] = useState<EmgSupplierMaterialReservation | null>(null);
   const [refundAmount, setRefundAmount] = useState('');
@@ -152,6 +182,10 @@ export default function SupplierMaterialReservationsPanel({
     setFeedback(null);
     setCreateOpen(false);
     setDeliverTarget(null);
+    setApproveTarget(null);
+    setApproveNotes('');
+    setRejectTarget(null);
+    setRejectNotes('');
     setRefundTarget(null);
     setCancelTarget(null);
     setReverseTarget(null);
@@ -162,9 +196,9 @@ export default function SupplierMaterialReservationsPanel({
     setLoading(true);
     setError('');
     try {
-      const allAuthorized = await getEmgSupplierReservations(supplierId);
+      const scoped = await getEmgSupplierReservations(supplierId, projectId);
       if (seq !== requestSeq.current) return;
-      setReservations(allAuthorized.filter((r) => r.projectId === projectId));
+      setReservations(scoped.filter((r) => r.projectId === projectId));
     } catch (err) {
       if (seq !== requestSeq.current) return;
       setReservations([]);
@@ -210,25 +244,41 @@ export default function SupplierMaterialReservationsPanel({
   const projectSummary = useMemo(() => {
     const active = reservations.filter((r) => r.status === 'فعّال');
     const totalFunded = reservations.reduce((sum, r) => sum + r.originalFundedAmount, 0);
-    const totalDelivered = reservations.reduce(
+    // Only approved/posted ('مرحّل') deliveries count toward approved consumed totals
+    const totalApprovedConsumed = reservations.reduce(
       (sum, r) => sum + r.deliveries.filter((d) => d.status === 'مرحّل').reduce((s, d) => s + d.amount, 0),
       0
     );
-    const totalRemaining = active.reduce((sum, r) => sum + r.remainingFundedAmount, 0);
-    // Group remaining quantities strictly by compatible (materialName, unit) — never sum incompatible units
-    const qtyMap = new Map<string, { materialName: string; unit: string; remainingQty: number }>();
+    const totalRemainingPosted = active.reduce((sum, r) => sum + r.remainingFundedAmount, 0);
+    const totalPendingAllocated = active.reduce((sum, r) => sum + (r.pendingAllocatedAmount || 0), 0);
+    const totalAvailableFunded = active.reduce((sum, r) => sum + (r.availableFundedAmount ?? r.remainingFundedAmount), 0);
+
+    // Group available fixed-quantity balances strictly by compatible (materialName, unit) — never sum incompatible units
+    const qtyMap = new Map<string, { materialName: string; unit: string; availableQty: number; pendingQty: number }>();
     for (const r of active) {
       if (r.mode !== 'fixed-quantity' || r.reservedQuantity == null) continue;
-      const rem = Math.max(0, r.reservedQuantity - r.receivedQuantity);
-      if (rem <= 0) continue;
+      const avail = Math.max(0, r.availableQuantity ?? Math.max(0, r.reservedQuantity - r.receivedQuantity - (r.pendingAllocatedQuantity || 0)));
+      const pend = Math.max(0, r.pendingAllocatedQuantity || 0);
+      if (avail <= 0 && pend <= 0) continue;
       const mat = (r.materialName || '').trim();
       const u = (r.unit || '').trim();
       const key = `${mat.toLowerCase()}||${u.toLowerCase()}`;
       const existing = qtyMap.get(key);
-      if (existing) existing.remainingQty += rem;
-      else qtyMap.set(key, { materialName: mat, unit: u, remainingQty: rem });
+      if (existing) {
+        existing.availableQty += avail;
+        existing.pendingQty += pend;
+      } else {
+        qtyMap.set(key, { materialName: mat, unit: u, availableQty: avail, pendingQty: pend });
+      }
     }
-    return { totalFunded, totalDelivered, totalRemaining, remainingByMaterialUnit: Array.from(qtyMap.entries()) };
+    return {
+      totalFunded,
+      totalApprovedConsumed,
+      totalRemainingPosted,
+      totalPendingAllocated,
+      totalAvailableFunded,
+      remainingByMaterialUnit: Array.from(qtyMap.entries())
+    };
   }, [reservations]);
 
   const notifyRefresh = async () => {
@@ -335,9 +385,28 @@ export default function SupplierMaterialReservationsPanel({
         ? deliverTarget.fixedUnitPrice
         : Number(deliverUnitPrice);
     const amount = round2(qty * unitPrice);
+    const maxAvailAmount = deliverTarget.availableFundedAmount ?? deliverTarget.remainingFundedAmount;
+    const maxAvailQty =
+      deliverTarget.mode === 'fixed-quantity'
+        ? (deliverTarget.availableQuantity ?? Math.max(0, (deliverTarget.reservedQuantity ?? 0) - deliverTarget.receivedQuantity - (deliverTarget.pendingAllocatedQuantity || 0)))
+        : null;
 
     if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitPrice) || unitPrice <= 0 || amount <= 0) {
       setFeedback({ severity: 'error', text: 'يرجى إدخال كمية وسعر صحيحين للاستلام.' });
+      return;
+    }
+    if (amount > maxAvailAmount) {
+      setFeedback({
+        severity: 'error',
+        text: `قيمة الاستلام تتجاوز الرصيد المتاح حاليًا (${formatPartyMoney(maxAvailAmount, deliverTarget.currency)}) بعد خصم الاستلامات قيد المراجعة.`
+      });
+      return;
+    }
+    if (maxAvailQty !== null && qty > maxAvailQty) {
+      setFeedback({
+        severity: 'error',
+        text: `الكمية المطلوبة تتجاوز الكمية المتاحة حاليًا (${formatPartyQty(maxAvailQty, deliverTarget.unit)}) بعد خصم الكميات قيد المراجعة.`
+      });
       return;
     }
 
@@ -356,7 +425,7 @@ export default function SupplierMaterialReservationsPanel({
       setDeliverTarget(null);
       setFeedback({
         severity: 'success',
-        text: 'تم تسجيل الاستلام وخصمه من الرصيد المقيد للحجز دون إنشاء دفعة نقدية جديدة.'
+        text: 'تم تسجيل استلام الخامة وإرساله للمراجعة. لم تُسجل تكلفة أو تسوية مالية بعد.'
       });
       await notifyRefresh();
     } catch (err) {
@@ -367,9 +436,70 @@ export default function SupplierMaterialReservationsPanel({
     }
   };
 
+  const handleApproveDelivery = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!approveTarget || submitLock.current || saving) return;
+
+    submitLock.current = true;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await approveEmgSupplierReservationDelivery(
+        supplierId,
+        approveTarget.reservation.id,
+        approveTarget.delivery.id,
+        approveNotes.trim()
+      );
+      setApproveTarget(null);
+      setApproveNotes('');
+      setFeedback({
+        severity: 'success',
+        text: 'تم اعتماد الاستلام وترحيل التوريدة وخصمها من الرصيد المقيد للحجز دون إنشاء دفعة نقدية جديدة.'
+      });
+      await notifyRefresh();
+    } catch (err) {
+      setApproveTarget(null);
+      setFeedback({ severity: 'error', text: getPartyErrorMessage(err, 'تعذر اعتماد الاستلام.') });
+    } finally {
+      submitLock.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleRejectDelivery = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!rejectTarget || !rejectNotes.trim() || submitLock.current || saving) return;
+
+    submitLock.current = true;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await rejectEmgSupplierReservationDelivery(
+        supplierId,
+        rejectTarget.reservation.id,
+        rejectTarget.delivery.id,
+        rejectNotes.trim()
+      );
+      setRejectTarget(null);
+      setRejectNotes('');
+      setFeedback({
+        severity: 'success',
+        text: 'تم رفض الاستلام وتحرير الرصيد والكمية المحجوزة للمراجعة مع الاحتفاظ بالسجل في التاريخ.'
+      });
+      await notifyRefresh();
+    } catch (err) {
+      setRejectTarget(null);
+      setFeedback({ severity: 'error', text: getPartyErrorMessage(err, 'تعذر رفض الاستلام.') });
+    } finally {
+      submitLock.current = false;
+      setSaving(false);
+    }
+  };
+
   const openRefundDialog = (res: EmgSupplierMaterialReservation) => {
+    const avail = res.availableFundedAmount ?? res.remainingFundedAmount;
     setRefundTarget(res);
-    setRefundAmount(String(res.remainingFundedAmount));
+    setRefundAmount(String(avail));
     setRefundReason('');
     setRefundReference('');
     setRefundDate(getLocalIsoDate());
@@ -381,9 +511,13 @@ export default function SupplierMaterialReservationsPanel({
     event.preventDefault();
     if (!refundTarget || submitLock.current || saving) return;
 
+    const maxRefundable = refundTarget.availableFundedAmount ?? refundTarget.remainingFundedAmount;
     const amount = round2(Number(refundAmount));
-    if (!Number.isFinite(amount) || amount <= 0 || amount > refundTarget.remainingFundedAmount) {
-      setFeedback({ severity: 'error', text: 'قيمة الاسترداد يجب أن تكون أكبر من صفر ولا تتجاوز الرصيد المقيد المتبقي.' });
+    if (!Number.isFinite(amount) || amount <= 0 || amount > maxRefundable) {
+      setFeedback({
+        severity: 'error',
+        text: `قيمة الاسترداد يجب أن تكون أكبر من صفر ولا تتجاوز الرصيد المتاح للاسترداد (${formatPartyMoney(maxRefundable, refundTarget.currency)}).`
+      });
       return;
     }
     if (!refundReason.trim()) {
@@ -482,8 +616,8 @@ export default function SupplierMaterialReservationsPanel({
             </Typography>
           </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
-            حجز خامات بمبلغ مالي أو بكمية وسعر ثابت لهذا المشروع فقط — الرصيد المقيد منفصل تمامًا عن الرصيد الدائن المتاح ولا ينشئ
-            دفعة نقدية ثانية عند الاستلام.
+            تسجيل استلام الخامة ينشئ إيصالًا «للمراجعة» ولا يخصم الرصيد المرحّل ولا يسجل تكلفة إلا بعد الاعتماد المالي — دون
+            إنشاء دفعة نقدية ثانية.
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -527,7 +661,7 @@ export default function SupplierMaterialReservationsPanel({
 
       {/* Project-scoped restricted reservation KPI strip */}
       <Grid container spacing={1.5} sx={{ mb: 2 }}>
-        <Grid size={{ xs: 6, md: 3 }}>
+        <Grid size={{ xs: 6, md: 2.4 }}>
           <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover', height: '100%' }}>
             <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block' }}>
               إجمالي تمويل الحجوزات
@@ -537,27 +671,40 @@ export default function SupplierMaterialReservationsPanel({
             </Typography>
           </Box>
         </Grid>
-        <Grid size={{ xs: 6, md: 3 }}>
+        <Grid size={{ xs: 6, md: 2.4 }}>
           <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover', height: '100%' }}>
             <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block' }}>
-              المستهلك بالاستلامات
+              المستهلك المعتمد (مرحّل)
             </Typography>
             <Typography variant="h5" color="success.main" sx={{ fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
-              {formatPartyMoney(projectSummary.totalDelivered, 'EGP')}
+              {formatPartyMoney(projectSummary.totalApprovedConsumed, 'EGP')}
             </Typography>
           </Box>
         </Grid>
-        <Grid size={{ xs: 6, md: 3 }}>
+        <Grid size={{ xs: 6, md: 2.4 }}>
+          <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover', height: '100%' }}>
+            <Typography variant="caption" color="warning.main" sx={{ fontWeight: 800, display: 'block' }}>
+              محجوز للمراجعة (معلق)
+            </Typography>
+            <Typography variant="h5" color="warning.main" sx={{ fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
+              {formatPartyMoney(projectSummary.totalPendingAllocated, 'EGP')}
+            </Typography>
+          </Box>
+        </Grid>
+        <Grid size={{ xs: 6, md: 2.4 }}>
           <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'warning.lighter', border: '1px solid', borderColor: 'warning.main', height: '100%' }}>
             <Typography variant="caption" color="warning.dark" sx={{ fontWeight: 800, display: 'block' }}>
-              الرصيد المقيد المتبقي
+              الرصيد المقيد المتاح
             </Typography>
             <Typography variant="h5" color="warning.dark" sx={{ fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
-              {formatPartyMoney(projectSummary.totalRemaining, 'EGP')}
+              {formatPartyMoney(projectSummary.totalAvailableFunded, 'EGP')}
+            </Typography>
+            <Typography variant="caption" color="warning.dark" sx={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>
+              مرحّل متبقي: {formatPartyMoney(projectSummary.totalRemainingPosted, 'EGP')}
             </Typography>
           </Box>
         </Grid>
-        <Grid size={{ xs: 6, md: 3 }}>
+        <Grid size={{ xs: 12, md: 2.4 }}>
           <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover', height: '100%' }}>
             <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block', mb: 0.5 }}>
               الكميات المتبقية (حسب الخامة والوحدة)
@@ -570,7 +717,8 @@ export default function SupplierMaterialReservationsPanel({
               <Stack spacing={0.25}>
                 {projectSummary.remainingByMaterialUnit.map(([key, grp]) => (
                   <Typography key={key} variant="body2" sx={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
-                    {grp.materialName}: {formatPartyQty(grp.remainingQty, grp.unit)}
+                    {grp.materialName}: {formatPartyQty(grp.availableQty, grp.unit)}
+                    {grp.pendingQty > 0 ? ` (معلق ${formatPartyQty(grp.pendingQty, grp.unit)})` : ''}
                   </Typography>
                 ))}
               </Stack>
@@ -596,10 +744,20 @@ export default function SupplierMaterialReservationsPanel({
           {reservations.map((res) => {
             const isFixed = res.mode === 'fixed-quantity';
             const isActive = res.status === 'فعّال';
-            const activeDeliveries = res.deliveries.filter((d) => d.status === 'مرحّل');
-            const consumedAmount = round2(activeDeliveries.reduce((sum, d) => sum + d.amount, 0));
-            const refundedAmount = round2(Math.max(0, res.originalFundedAmount - consumedAmount - res.remainingFundedAmount));
-            const remainingQty = isFixed && res.reservedQuantity != null ? Math.max(0, res.reservedQuantity - res.receivedQuantity) : null;
+            const postedDeliveries = res.deliveries.filter((d) => d.status === 'مرحّل');
+            const pendingDeliveries = res.deliveries.filter((d) => d.status === 'للمراجعة');
+            const hasPending = pendingDeliveries.length > 0 || (res.pendingAllocatedAmount || 0) > 0;
+            const approvedConsumedAmount = round2(postedDeliveries.reduce((sum, d) => sum + d.amount, 0));
+            const refundedAmount = round2(Math.max(0, res.originalFundedAmount - approvedConsumedAmount - res.remainingFundedAmount));
+            const pendingAllocatedAmount = res.pendingAllocatedAmount || 0;
+            const availableFundedAmount = res.availableFundedAmount ?? Math.max(0, res.remainingFundedAmount - pendingAllocatedAmount);
+            const pendingAllocatedQuantity = res.pendingAllocatedQuantity || 0;
+            const availableQuantity = isFixed
+              ? (res.availableQuantity ?? Math.max(0, (res.reservedQuantity ?? 0) - res.receivedQuantity - pendingAllocatedQuantity))
+              : 0;
+            const canDeliverNow = canDeliver && isActive && availableFundedAmount > 0 && (!isFixed || availableQuantity > 0);
+            const canRefundNow = canCancelOrRefund && isActive && availableFundedAmount > 0;
+            const canCloseNow = canCancelOrRefund && res.status !== 'ملغى' && res.remainingFundedAmount === 0 && !hasPending;
 
             return (
               <Card
@@ -637,6 +795,15 @@ export default function SupplierMaterialReservationsPanel({
                           label={res.status}
                           sx={{ fontWeight: 700 }}
                         />
+                        {hasPending && (
+                          <Chip
+                            size="small"
+                            color="warning"
+                            variant="outlined"
+                            label={`${pendingDeliveries.length} استلام للمراجعة`}
+                            sx={{ fontWeight: 700 }}
+                          />
+                        )}
                       </Stack>
                       <Typography variant="caption" color="text.secondary">
                         الوحدة: {res.unit} · العملة: {res.currency}
@@ -647,7 +814,7 @@ export default function SupplierMaterialReservationsPanel({
                     </Box>
 
                     <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                      {canDeliver && isActive && res.remainingFundedAmount > 0 && (
+                      {canDeliverNow && (
                         <Button
                           size="small"
                           variant="contained"
@@ -659,7 +826,7 @@ export default function SupplierMaterialReservationsPanel({
                           تسجيل استلام
                         </Button>
                       )}
-                      {canCancelOrRefund && isActive && res.remainingFundedAmount > 0 && (
+                      {canRefundNow && (
                         <Button
                           size="small"
                           variant="outlined"
@@ -671,7 +838,7 @@ export default function SupplierMaterialReservationsPanel({
                           استرداد غير مستخدم
                         </Button>
                       )}
-                      {canCancelOrRefund && res.status !== 'ملغى' && res.remainingFundedAmount === 0 && (
+                      {canCloseNow && (
                         <Button
                           size="small"
                           variant="outlined"
@@ -689,8 +856,9 @@ export default function SupplierMaterialReservationsPanel({
                     </Stack>
                   </Stack>
 
-                  <Grid container spacing={1.25} sx={{ mb: res.deliveries.length > 0 ? 1.5 : 0 }}>
-                    <Grid size={{ xs: 6, sm: 3 }}>
+                  {/* Separate Monetary Indicators */}
+                  <Grid container spacing={1.25} sx={{ mb: isFixed || res.deliveries.length > 0 ? 1.5 : 0 }}>
+                    <Grid size={{ xs: 6, sm: 4, md: 2 }}>
                       <Typography variant="caption" color="text.secondary" display="block">
                         المبلغ المموّل
                       </Typography>
@@ -698,15 +866,39 @@ export default function SupplierMaterialReservationsPanel({
                         {formatPartyMoney(res.originalFundedAmount, res.currency)}
                       </Typography>
                     </Grid>
-                    <Grid size={{ xs: 6, sm: 3 }}>
+                    <Grid size={{ xs: 6, sm: 4, md: 2 }}>
                       <Typography variant="caption" color="text.secondary" display="block">
-                        المستهلك بالاستلامات
+                        المستهلك المعتمد
                       </Typography>
                       <Typography variant="body2" fontWeight={800} color="success.main" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                        {formatPartyMoney(consumedAmount, res.currency)}
+                        {formatPartyMoney(approvedConsumedAmount, res.currency)}
                       </Typography>
                     </Grid>
-                    <Grid size={{ xs: 6, sm: 3 }}>
+                    <Grid size={{ xs: 6, sm: 4, md: 2 }}>
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        الرصيد المقيد المرحّل
+                      </Typography>
+                      <Typography variant="body2" fontWeight={800} sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {formatPartyMoney(res.remainingFundedAmount, res.currency)}
+                      </Typography>
+                    </Grid>
+                    <Grid size={{ xs: 6, sm: 4, md: 2 }}>
+                      <Typography variant="caption" color="warning.main" display="block" sx={{ fontWeight: 700 }}>
+                        محجوز للمراجعة
+                      </Typography>
+                      <Typography variant="body2" fontWeight={800} color="warning.main" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {formatPartyMoney(pendingAllocatedAmount, res.currency)}
+                      </Typography>
+                    </Grid>
+                    <Grid size={{ xs: 6, sm: 4, md: 2 }}>
+                      <Typography variant="caption" color="warning.dark" display="block" sx={{ fontWeight: 700 }}>
+                        المتاح للاستلام / الاسترداد
+                      </Typography>
+                      <Typography variant="body2" fontWeight={900} color="warning.dark" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {formatPartyMoney(availableFundedAmount, res.currency)}
+                      </Typography>
+                    </Grid>
+                    <Grid size={{ xs: 6, sm: 4, md: 2 }}>
                       <Typography variant="caption" color="text.secondary" display="block">
                         المسترد
                       </Typography>
@@ -714,43 +906,45 @@ export default function SupplierMaterialReservationsPanel({
                         {formatPartyMoney(refundedAmount, res.currency)}
                       </Typography>
                     </Grid>
-                    <Grid size={{ xs: 6, sm: 3 }}>
-                      <Typography variant="caption" color="warning.dark" display="block" sx={{ fontWeight: 700 }}>
-                        الرصيد المقيد المتبقي
-                      </Typography>
-                      <Typography variant="body2" fontWeight={900} color="warning.dark" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                        {formatPartyMoney(res.remainingFundedAmount, res.currency)}
-                      </Typography>
-                    </Grid>
-                    {isFixed && (
-                      <>
-                        <Grid size={{ xs: 4 }}>
-                          <Typography variant="caption" color="text.secondary" display="block">
-                            الكمية المحجوزة
-                          </Typography>
-                          <Typography variant="body2" fontWeight={800} sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                            {formatPartyQty(res.reservedQuantity, res.unit)}
-                          </Typography>
-                        </Grid>
-                        <Grid size={{ xs: 4 }}>
-                          <Typography variant="caption" color="text.secondary" display="block">
-                            الكمية المستلمة
-                          </Typography>
-                          <Typography variant="body2" fontWeight={800} color="success.main" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                            {formatPartyQty(res.receivedQuantity, res.unit)}
-                          </Typography>
-                        </Grid>
-                        <Grid size={{ xs: 4 }}>
-                          <Typography variant="caption" color="text.secondary" display="block">
-                            الكمية المتبقية
-                          </Typography>
-                          <Typography variant="body2" fontWeight={800} color="warning.dark" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                            {formatPartyQty(remainingQty, res.unit)}
-                          </Typography>
-                        </Grid>
-                      </>
-                    )}
                   </Grid>
+
+                  {/* Fixed-Quantity Indicators */}
+                  {isFixed && (
+                    <Grid container spacing={1.25} sx={{ mb: res.deliveries.length > 0 ? 1.5 : 0, pt: 1, borderTop: '1px dashed', borderColor: 'divider' }}>
+                      <Grid size={{ xs: 6, sm: 3 }}>
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          الكمية المحجوزة
+                        </Typography>
+                        <Typography variant="body2" fontWeight={800} sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {formatPartyQty(res.reservedQuantity, res.unit)}
+                        </Typography>
+                      </Grid>
+                      <Grid size={{ xs: 6, sm: 3 }}>
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          المستلم المعتمد
+                        </Typography>
+                        <Typography variant="body2" fontWeight={800} color="success.main" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {formatPartyQty(res.receivedQuantity, res.unit)}
+                        </Typography>
+                      </Grid>
+                      <Grid size={{ xs: 6, sm: 3 }}>
+                        <Typography variant="caption" color="warning.main" display="block" sx={{ fontWeight: 700 }}>
+                          كمية للمراجعة
+                        </Typography>
+                        <Typography variant="body2" fontWeight={800} color="warning.main" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {formatPartyQty(pendingAllocatedQuantity, res.unit)}
+                        </Typography>
+                      </Grid>
+                      <Grid size={{ xs: 6, sm: 3 }}>
+                        <Typography variant="caption" color="warning.dark" display="block" sx={{ fontWeight: 700 }}>
+                          الكمية المتاحة
+                        </Typography>
+                        <Typography variant="body2" fontWeight={900} color="warning.dark" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {formatPartyQty(availableQuantity, res.unit)}
+                        </Typography>
+                      </Grid>
+                    </Grid>
+                  )}
 
                   {res.deliveries.length > 0 && (
                     <>
@@ -770,7 +964,7 @@ export default function SupplierMaterialReservationsPanel({
                                 سعر الوحدة
                               </TableCell>
                               <TableCell align="right" sx={{ fontWeight: 800 }}>
-                                القيمة المستهلكة
+                                القيمة
                               </TableCell>
                               <TableCell sx={{ fontWeight: 800 }}>الحالة</TableCell>
                               <TableCell align="center" sx={{ fontWeight: 800 }}>
@@ -779,46 +973,75 @@ export default function SupplierMaterialReservationsPanel({
                             </TableRow>
                           </TableHead>
                           <TableBody>
-                            {res.deliveries.map((del) => (
-                              <TableRow key={del.id}>
-                                <TableCell>توريدة #{del.supplierSupplyId}</TableCell>
-                                <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                                  {formatPartyQty(del.quantity, res.unit)}
-                                </TableCell>
-                                <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                                  {formatPartyMoney(del.unitPrice, res.currency)}
-                                </TableCell>
-                                <TableCell align="right" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                                  {formatPartyMoney(del.amount, res.currency)}
-                                </TableCell>
-                                <TableCell>
-                                  <Chip
-                                    size="small"
-                                    variant="outlined"
-                                    color={del.status === 'مرحّل' ? 'success' : 'default'}
-                                    label={del.status}
-                                  />
-                                </TableCell>
-                                <TableCell align="center">
-                                  {canCancelOrRefund && del.status === 'مرحّل' ? (
-                                    <Button
-                                      size="small"
-                                      color="error"
-                                      variant="text"
-                                      startIcon={<IconArrowBackUp size={14} />}
-                                      onClick={() => {
-                                        setReverseTarget({ reservation: res, delivery: del });
-                                        setReverseReason('');
-                                      }}
-                                    >
-                                      عكس الاستلام
-                                    </Button>
-                                  ) : (
-                                    '—'
-                                  )}
-                                </TableCell>
-                              </TableRow>
-                            ))}
+                            {res.deliveries.map((del) => {
+                              const statusMeta = getDeliveryStatusMeta(del.status);
+                              const isPending = del.status === 'للمراجعة';
+                              const isPosted = del.status === 'مرحّل';
+                              return (
+                                <TableRow key={del.id}>
+                                  <TableCell>توريدة #{del.supplierSupplyId}</TableCell>
+                                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                                    {formatPartyQty(del.quantity, res.unit)}
+                                  </TableCell>
+                                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                                    {formatPartyMoney(del.unitPrice, res.currency)}
+                                  </TableCell>
+                                  <TableCell align="right" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                                    {formatPartyMoney(del.amount, res.currency)}
+                                  </TableCell>
+                                  <TableCell>
+                                    <Chip size="small" variant="outlined" color={statusMeta.color} label={statusMeta.label} />
+                                  </TableCell>
+                                  <TableCell align="center">
+                                    {isPending && canApproveDelivery ? (
+                                      <Stack direction="row" spacing={0.75} justifyContent="center">
+                                        <Button
+                                          size="small"
+                                          color="success"
+                                          variant="contained"
+                                          startIcon={<IconCheck size={14} />}
+                                          onClick={() => {
+                                            setApproveTarget({ reservation: res, delivery: del });
+                                            setApproveNotes('');
+                                          }}
+                                          sx={{ borderRadius: 1.5, fontWeight: 700 }}
+                                        >
+                                          اعتماد
+                                        </Button>
+                                        <Button
+                                          size="small"
+                                          color="error"
+                                          variant="outlined"
+                                          startIcon={<IconBan size={14} />}
+                                          onClick={() => {
+                                            setRejectTarget({ reservation: res, delivery: del });
+                                            setRejectNotes('');
+                                          }}
+                                          sx={{ borderRadius: 1.5, fontWeight: 700 }}
+                                        >
+                                          رفض
+                                        </Button>
+                                      </Stack>
+                                    ) : isPosted && canCancelOrRefund ? (
+                                      <Button
+                                        size="small"
+                                        color="error"
+                                        variant="text"
+                                        startIcon={<IconArrowBackUp size={14} />}
+                                        onClick={() => {
+                                          setReverseTarget({ reservation: res, delivery: del });
+                                          setReverseReason('');
+                                        }}
+                                      >
+                                        عكس الاستلام
+                                      </Button>
+                                    ) : (
+                                      '—'
+                                    )}
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
                           </TableBody>
                         </Table>
                       </TableContainer>
@@ -839,7 +1062,7 @@ export default function SupplierMaterialReservationsPanel({
             <Stack spacing={2} sx={{ pt: 0.5 }}>
               <Alert severity="info">
                 نطاق الحجز ثابت على المورد ({supplierName || `#${supplierId}`}) والمشروع ({projectName || `#${projectId}`}) بعملة
-                الجنيه المصري (EGP). يظل المبلغ رصيدًا مقيدًا حتى يتم استلام الخامة أو استرداد المتبقي.
+                الجنيه المصري (EGP). يظل المبلغ رصيدًا مقيدًا حتى يتم استلام الخامة واعتمادها أو استرداد المتبقي.
               </Alert>
 
               <FormControl component="fieldset">
@@ -1012,17 +1235,18 @@ export default function SupplierMaterialReservationsPanel({
         </DialogActions>
       </Dialog>
 
-      {/* Dialog: Record Delivery */}
+      {/* Dialog: Record Pending Delivery */}
       <Dialog open={Boolean(deliverTarget)} onClose={() => !saving && setDeliverTarget(null)} fullWidth maxWidth="xs" fullScreen={downSM}>
         <DialogTitle>تسجيل استلام من الحجز #{deliverTarget?.reservationNumber}</DialogTitle>
         <DialogContent dividers>
           <Box component="form" id="deliver-reservation-form" onSubmit={handleDeliverSubmit}>
             <Stack spacing={2} sx={{ pt: 0.5 }}>
               <Alert severity="info">
-                الاستلام يستهلك من الرصيد المقيد للحجز ({formatPartyMoney(deliverTarget?.remainingFundedAmount, deliverTarget?.currency || 'EGP')})
-                ولا ينشئ دفعة نقدية جديدة.
+                سيُسجل الاستلام بحالة «للمراجعة» ويُحجز مؤقتًا من الرصيد المتاح (
+                {formatPartyMoney(deliverTarget?.availableFundedAmount ?? deliverTarget?.remainingFundedAmount, deliverTarget?.currency || 'EGP')}
+                ) دون ترحيل تكلفة أو تسوية مالية حتى يتم اعتماده ماليًا.
                 {deliverTarget?.mode === 'fixed-quantity'
-                  ? ` السعر الثابت مقفل عند ${formatPartyMoney(deliverTarget.fixedUnitPrice, deliverTarget.currency)} لكل ${deliverTarget.unit} ولن يتأثر بسعر السوق.`
+                  ? ` الكمية المتاحة: ${formatPartyQty(deliverTarget.availableQuantity, deliverTarget.unit)} · السعر الثابت مقفل عند ${formatPartyMoney(deliverTarget.fixedUnitPrice, deliverTarget.currency)}.`
                   : ''}
               </Alert>
 
@@ -1034,7 +1258,11 @@ export default function SupplierMaterialReservationsPanel({
                 label={`الكمية المستلمة (${deliverTarget?.unit || ''})`}
                 value={deliverQty}
                 onChange={(e) => setDeliverQty(e.target.value)}
-                inputProps={{ min: 0.001, step: 'any' }}
+                inputProps={{
+                  min: 0.001,
+                  max: deliverTarget?.mode === 'fixed-quantity' ? deliverTarget.availableQuantity : undefined,
+                  step: 'any'
+                }}
               />
               <TextField
                 fullWidth
@@ -1054,7 +1282,7 @@ export default function SupplierMaterialReservationsPanel({
               <TextField
                 fullWidth
                 size="small"
-                label="القيمة المستهلكة من الحجز"
+                label="القيمة المحجوزة للمراجعة"
                 value={computedDeliveryAmount > 0 ? formatPartyMoney(computedDeliveryAmount, deliverTarget?.currency || 'EGP') : '—'}
                 InputProps={{ readOnly: true }}
               />
@@ -1097,6 +1325,75 @@ export default function SupplierMaterialReservationsPanel({
         </DialogActions>
       </Dialog>
 
+      {/* Dialog: Approve Pending Delivery */}
+      <Dialog open={Boolean(approveTarget)} onClose={() => !saving && setApproveTarget(null)} fullWidth maxWidth="xs" fullScreen={downSM}>
+        <DialogTitle>اعتماد استلام التوريدة #{approveTarget?.delivery.supplierSupplyId}</DialogTitle>
+        <DialogContent dividers>
+          <Box component="form" id="approve-delivery-form" onSubmit={handleApproveDelivery}>
+            <Stack spacing={2} sx={{ pt: 0.5 }}>
+              <Alert severity="warning">
+                سيؤدي الاعتماد إلى ترحيل التوريدة والاعتراف بها كالتزام بقيمة{' '}
+                <strong>{formatPartyMoney(approveTarget?.delivery.amount, approveTarget?.reservation.currency || 'EGP')}</strong> (
+                {formatPartyQty(approveTarget?.delivery.quantity, approveTarget?.reservation.unit)}) وخصمها من الرصيد المقيد للحجز
+                دون إنشاء دفعة نقدية جديدة.
+              </Alert>
+              <TextField
+                fullWidth
+                size="small"
+                multiline
+                minRows={2}
+                label="ملاحظات الاعتماد (اختياري)"
+                value={approveNotes}
+                onChange={(e) => setApproveNotes(e.target.value)}
+              />
+            </Stack>
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setApproveTarget(null)} disabled={saving}>
+            تراجع
+          </Button>
+          <Button type="submit" form="approve-delivery-form" variant="contained" color="success" disabled={saving}>
+            {saving ? 'جاري الاعتماد...' : 'تأكيد الاعتماد'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Dialog: Reject Pending Delivery */}
+      <Dialog open={Boolean(rejectTarget)} onClose={() => !saving && setRejectTarget(null)} fullWidth maxWidth="xs" fullScreen={downSM}>
+        <DialogTitle>رفض استلام التوريدة #{rejectTarget?.delivery.supplierSupplyId}</DialogTitle>
+        <DialogContent dividers>
+          <Box component="form" id="reject-delivery-form" onSubmit={handleRejectDelivery}>
+            <Stack spacing={2} sx={{ pt: 0.5 }}>
+              <Alert severity="warning">
+                سيتم رفض الاستلام وتحرير المبلغ المحجوز للمراجعة (
+                {formatPartyMoney(rejectTarget?.delivery.amount, rejectTarget?.reservation.currency || 'EGP')}) والكمية المحجوزة (
+                {formatPartyQty(rejectTarget?.delivery.quantity, rejectTarget?.reservation.unit)}) مع الاحتفاظ بالسجل المرفوض في
+                التاريخ.
+              </Alert>
+              <TextField
+                fullWidth
+                required
+                size="small"
+                multiline
+                minRows={2}
+                label="سبب الرفض (إجباري)"
+                value={rejectNotes}
+                onChange={(e) => setRejectNotes(e.target.value)}
+              />
+            </Stack>
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRejectTarget(null)} disabled={saving}>
+            تراجع
+          </Button>
+          <Button type="submit" form="reject-delivery-form" variant="contained" color="error" disabled={saving || !rejectNotes.trim()}>
+            {saving ? 'جاري الرفض...' : 'تأكيد الرفض'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
       {/* Dialog: Refund Unused Balance */}
       <Dialog open={Boolean(refundTarget)} onClose={() => !saving && setRefundTarget(null)} fullWidth maxWidth="xs" fullScreen={downSM}>
         <DialogTitle>استرداد الرصيد غير المستخدم — حجز #{refundTarget?.reservationNumber}</DialogTitle>
@@ -1104,7 +1401,11 @@ export default function SupplierMaterialReservationsPanel({
           <Box component="form" id="refund-reservation-form" onSubmit={handleRefundSubmit}>
             <Stack spacing={2} sx={{ pt: 0.5 }}>
               <Alert severity="warning">
-                الرصيد المقيد المتبقي القابل للاسترداد: {formatPartyMoney(refundTarget?.remainingFundedAmount, refundTarget?.currency || 'EGP')}.
+                الرصيد المتاح للاسترداد حاليًا:{' '}
+                <strong>{formatPartyMoney(refundTarget?.availableFundedAmount ?? refundTarget?.remainingFundedAmount, refundTarget?.currency || 'EGP')}</strong>.
+                {(refundTarget?.pendingAllocatedAmount || 0) > 0
+                  ? ` يوجد مبلغ ${formatPartyMoney(refundTarget?.pendingAllocatedAmount, refundTarget?.currency || 'EGP')} محجوز لاستلامات قيد المراجعة ولا يمكن استرداده قبل البت فيها.`
+                  : ''}
               </Alert>
 
               <TextField
@@ -1115,7 +1416,11 @@ export default function SupplierMaterialReservationsPanel({
                 label="قيمة الاسترداد"
                 value={refundAmount}
                 onChange={(e) => setRefundAmount(e.target.value)}
-                inputProps={{ min: 0.01, max: refundTarget?.remainingFundedAmount, step: '0.01' }}
+                inputProps={{
+                  min: 0.01,
+                  max: refundTarget?.availableFundedAmount ?? refundTarget?.remainingFundedAmount,
+                  step: '0.01'
+                }}
               />
 
               <FormControl component="fieldset">

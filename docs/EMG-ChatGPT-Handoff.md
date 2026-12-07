@@ -227,3 +227,12 @@ audited status transition. The current focused work adds database-level
 inside effective `suppliers.view` scope. No production deployment or historical
 posting occurred. The next phase is only after final CI and integrated acceptance
 evidence are complete.
+
+### PRO-07.3-D frontend approval integration checkpoint (2026-12-07)
+
+- Accepted backend baseline: `9765dad995e619f06b12d0dc3dec16899ff3e930` (all four GitHub workflows passed including the dedicated PostgreSQL reservation approval job).
+- Integrated the supplier reservation receiving and approval lifecycle into the existing Level 3 `الحجوزات والدفعات المقدمة` tab without redesigning the three-level supplier/contractor hierarchy or Berry visual identity:
+  - Extended `EmgSupplierMaterialReservation` in `FrontEnd/src/api/emg.ts` with `pendingAllocatedAmount`, `availableFundedAmount`, `pendingAllocatedQuantity`, and `availableQuantity`, plus typed `approveEmgSupplierReservationDelivery` and `rejectEmgSupplierReservationDelivery` (`{ notes }`) and server-scoped `GET /api/suppliers/{id}/reservations?projectId={projectId}`.
+  - Updated `SupplierMaterialReservationsPanel.tsx` so delivery creation posts a pending receipt (`للمراجعة`) with the exact message `"تم تسجيل استلام الخامة وإرساله للمراجعة. لم تُسجل تكلفة أو تسوية مالية بعد."`, exposes separate monetary and fixed-quantity pending/available indicators (never summing incompatible material units), enforces `availableFundedAmount` and `availableQuantity` on deliveries and refunds, blocks closure while pending deliveries exist, restricts reversal to posted (`مرحّل`) deliveries, and provides contextual approve/reject dialogs gated by `suppliers.supplies-approve-financial` while respecting authoritative server 403/409 responses (including self-approval rejection).
+  - Updated `FrontEnd/tests/pro07-party-accounts-browser-acceptance.mjs` and verified 9/9 real-browser gates against disposable PostgreSQL 16, Release API (`9765dad`), and the production frontend bundle (`tsc && vite build`), including creator self-approval rejection, separate approver approve/reject/reversal, refund protection, restricted user 403 denial, XLSX downloads, and 1440px/768px/390px responsiveness.
+- No production deployment, no production data access, and no accounting rule changes occurred.
