@@ -109,6 +109,6 @@ with ThreadPoolExecutor(max_workers=2) as pool:
 assert sum(1 for outcome,_ in outcomes if outcome=='ok') == 1 and sum(1 for outcome,value in outcomes if outcome=='error' and value in (409,422)) == 1
 pending_rows=[delivery for delivery in call(f'/suppliers/{supplier}/reservations/{c["id"]}')['deliveries'] if delivery['status']=='للمراجعة']
 for delivery in pending_rows: approver_call(f'/suppliers/{supplier}/reservations/{c["id"]}/deliveries/{delivery["id"]}/reject','POST',{'notes':'concurrency cleanup'})
-assert call(f'/suppliers/{supplier}/reservations/{c["id"]}/refund','POST',{'amount':1000000,'reason':'concurrency cleanup','reference':'CR'+suffix,'directOwnerRecipient':False})['remainingFundedAmount']==0
+assert approver_call(f'/suppliers/{supplier}/reservations/{c["id"]}/refund','POST',{'amount':1000000,'reason':'concurrency cleanup','reference':'CR'+suffix,'directOwnerRecipient':False})['remainingFundedAmount']==0
 print('Concurrent competing receipts and persisted pending allocation: PASS')
 print('Authenticated PostgreSQL reservation approval oracle: PASS')
