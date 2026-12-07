@@ -245,3 +245,8 @@ evidence are complete.
   - Hardened `FrontEnd/tests/pro07-party-accounts-browser-acceptance.mjs` with CDP service-worker bypass, retry wait in `clickInReservationCard`, and deterministic Gate 6 delivery-row targeting (`2,000` approve / `1,000` reject).
   - Permanent dedicated Ubuntu GitHub Actions job `pro07-browser-acceptance` in `.github/workflows/unified-operation-entry-postgres.yml` (disposable `postgres:16.16`, Release API, production frontend build, Playwright Chromium, masked ephemeral runtime credentials, and screenshot/log artifact upload `pro07-browser-acceptance-<sha>`) passed on `efaf957` (run `47853442969`, job `146747922595`) with all four required workflows green.
 - No backend business logic or accounting rules were modified. No credentials are committed. PRO-07.4 still requires explicit owner authorization; no production access or deployment occurred.
+
+
+## 2026-12-07 — PRO-07.3-E Linux browser checkpoint
+
+Independent guarded browser acceptance passed 9/9 on `efaf957650786d5113eb4d032b96228014b0a1f6`, all four workflows green. Permanent Ubuntu QA job replaces the Windows file-lock blocker. See `docs/PRO-07-Integrated-Acceptance.md` for exact logs, artifacts and remaining evidence limitations. Browser gate closed; do not claim unconditional integrated acceptance until remaining mandatory evidence is closed or explicitly deferred by owner. No deployment. Deployed roadmap remains 7/14 (50%). Next: close missing evidence, then authorized PRO-07.4 deployment, then PRO-08.
