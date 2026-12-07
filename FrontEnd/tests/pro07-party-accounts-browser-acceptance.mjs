@@ -27,16 +27,25 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const BASE = process.argv[2] || 'http://127.0.0.1:4179';
-const API = process.argv[3] || 'http://127.0.0.1:5189';
+const BASE = process.argv[2] || process.env.PRO07_FRONTEND_URL || 'http://127.0.0.1:4179';
+const API = process.argv[3] || process.env.PRO07_API_URL || 'http://127.0.0.1:5189';
 const OUT = process.argv[4] || process.env.PRO07_SCREENSHOT_DIR || path.join(os.tmpdir(), 'emg-pro07-screenshots');
-const ADMIN_USER = process.env.PRO07_ADMIN_USER || 'pro07admin';
-const ADMIN_PASS = process.env.PRO07_ADMIN_PASS || 'Pro07Acceptance!2026';
-const APPROVER_USER = process.env.PRO07_APPROVER_USER || 'pro07approver';
-const APPROVER_PASS = process.env.PRO07_APPROVER_PASS || 'Pro07Approver!2026';
-const LIMITED_USER = process.env.PRO07_LIMITED_USER || 'pro07limited';
-const LIMITED_PASS = process.env.PRO07_LIMITED_PASS || 'Pro07Limited!2026';
+const requiredQa = (name) => {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is required; use disposable QA credentials only`);
+  return value;
+};
+const ADMIN_USER = requiredQa('PRO07_ADMIN_USER');
+const ADMIN_PASS = requiredQa('PRO07_ADMIN_PASS');
+const APPROVER_USER = requiredQa('PRO07_APPROVER_USER');
+const APPROVER_PASS = requiredQa('PRO07_APPROVER_PASS');
+const LIMITED_USER = requiredQa('PRO07_LIMITED_USER');
+const LIMITED_PASS = requiredQa('PRO07_LIMITED_PASS');
 const CDP_PORT = Number(process.env.PRO07_CDP_PORT || 9231);
+
+if (/emg-juzor\.online|2\.24\.154\.82/i.test(`${BASE} ${API}`) || process.env.ASPNETCORE_ENVIRONMENT === 'Production') {
+  throw new Error('PRO07 browser acceptance refuses production endpoints');
+}
 
 fs.mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

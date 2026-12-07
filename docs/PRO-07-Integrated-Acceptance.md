@@ -116,3 +116,35 @@ The acceptance remains limited to the disposable QA project. Production data,
 production credentials and original workbooks were not accessed. The original
 workbook corpus remains incomplete, so no complete historical workbook-parity
 claim is made.
+
+## PRO-07.3-E integrated release evidence
+
+The integrated source revision is `5c467e08dd467b4035112fc72e5d755753217a71`.
+The backend reservation/XLSX acceptance revision is
+`9765dad995e619f06b12d0dc3dec16899ff3e930`; both revisions have independently
+passing four-workflow evidence. The final integrated browser report supplied by
+Antigravity records 9/9 real-browser gates on disposable PostgreSQL 16, Release
+API and the production frontend bundle, including three-level accounts,
+reservation receiving, self-approval rejection, restricted-scope denial,
+refund protection and responsive checks. That report is retained as supplied
+evidence; it is not represented as a new production test.
+
+The browser harness was hardened before reuse: all six synthetic credentials
+are now mandatory environment inputs, and the script refuses production URLs
+(`emg-juzor.online`, `2.24.154.82`) or a Production environment. `node --check`
+passes. No credentials are stored in the repository. A local rerun of this
+credentialed browser harness was not performed in this workspace because no
+disposable QA credential set/API stack was available; this is recorded as
+ENVIRONMENT BLOCKED rather than PASS.
+
+| Area | Status | Evidence |
+|---|---|---|
+| Backend PostgreSQL reservation approval | PASS | Dedicated job on `9765dad`; monetary, fixed-quantity, concurrency, self-approval and reversal assertions |
+| Numeric reservation XLSX cells | PASS | `openpyxl`: 2,000,000 total restricted funding, 200,000 consumed, 1,800,000 remaining |
+| Four required workflows | PASS | Final backend links above; all on their respective accepted SHA |
+| Integrated 9/9 browser campaign | PASS (reported) | Antigravity disposable-stack report; not independently rerun here |
+| Local browser reproducibility after credential guard | ENVIRONMENT BLOCKED | Requires disposable API/frontend and synthetic credentials; production is refused |
+| Original workbook parity | SKIPPED/LIMITED | Private workbook corpus incomplete; no parity claim |
+
+Deployment remains outside this acceptance task. PRO-07.4 requires separate owner
+authorization and the canonical deployment runbook.

@@ -236,3 +236,16 @@ evidence are complete.
   - Updated `SupplierMaterialReservationsPanel.tsx` so delivery creation posts a pending receipt (`للمراجعة`) with the exact message `"تم تسجيل استلام الخامة وإرساله للمراجعة. لم تُسجل تكلفة أو تسوية مالية بعد."`, exposes separate monetary and fixed-quantity pending/available indicators (never summing incompatible material units), enforces `availableFundedAmount` and `availableQuantity` on deliveries and refunds, blocks closure while pending deliveries exist, restricts reversal to posted (`مرحّل`) deliveries, and provides contextual approve/reject dialogs gated by `suppliers.supplies-approve-financial` while respecting authoritative server 403/409 responses (including self-approval rejection).
   - Updated `FrontEnd/tests/pro07-party-accounts-browser-acceptance.mjs` and verified 9/9 real-browser gates against disposable PostgreSQL 16, Release API (`9765dad`), and the production frontend bundle (`tsc && vite build`), including creator self-approval rejection, separate approver approve/reject/reversal, refund protection, restricted user 403 denial, XLSX downloads, and 1440px/768px/390px responsiveness.
 - No production deployment, no production data access, and no accounting rule changes occurred.
+
+### PRO-07.3-E integrated acceptance checkpoint
+
+Backend reservation approval and numeric XLSX acceptance passed on
+`9765dad995e619f06b12d0dc3dec16899ff3e930`; the integrated frontend baseline is
+`5c467e08dd467b4035112fc72e5d755753217a71`. The reported Antigravity campaign
+passed 9/9 browser gates against disposable PostgreSQL/Release API. The browser
+harness now requires synthetic QA credentials through environment variables and
+refuses production URLs or a Production environment. No credentials are
+committed. Local rerun of that credentialed stack is ENVIRONMENT BLOCKED in the
+current workspace; the report is retained as supplied evidence, not upgraded
+to independently executed evidence. PRO-07.4 still requires explicit owner
+authorization; no deployment occurred.
