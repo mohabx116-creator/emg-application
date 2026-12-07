@@ -8,7 +8,7 @@ not create another payment.
 
 Endpoints (all require authentication and effective project scope):
 
-- `GET /api/suppliers/{supplierId}/reservations`
+- `GET /api/suppliers/{supplierId}/reservations[?projectId={projectId}]`
 - `GET /api/suppliers/{supplierId}/reservations/{reservationId}`
 - `POST /api/suppliers/{supplierId}/reservations` (`suppliers.payments-create`)
 - `POST /api/suppliers/{supplierId}/reservations/{reservationId}/deliveries` (`suppliers.supplies-create`)
@@ -20,6 +20,11 @@ The current supplier payment contract supports EGP. Fixed-quantity reservations
 must retain their original unit price. Unused balance must be refunded before a
 reservation can be closed. Refunds preserve the original payment and record the
 actual recipient through the canonical financial-resolution model.
+
+When `projectId` is supplied, filtering is performed inside the authorized
+database query. Omitted `projectId` preserves the existing unfiltered response
+shape while returning only projects visible through the effective
+`suppliers.view` scope. A direct reservation ID is subject to the same scope.
 
 ```json
 {

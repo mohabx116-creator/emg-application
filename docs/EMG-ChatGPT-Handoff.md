@@ -215,3 +215,15 @@ After explicit owner confirmation, mark PRO-04 closed, refresh this checkpoint, 
 - A new ChatGPT session must read the newest version from main, recheck actual GitHub state, and ask only for missing material information. No need for the entire old chat.
 
 **Working principle: keep EMG powerful internally, simple externally, financially correct, and safe to operate.**
+
+## 9. PRO-07.3 checkpoint
+
+The integrated PRO-07 baseline is `b18b2cdf0d029aeaf6fa490a3d909ebfd838adc8`.
+Supplier material reservations are owner-approved and remain backend-authoritative:
+funding is custody cash once, delivery consumes restricted balance without new
+cash, fixed reservations retain contractual price, and delivery reversal is an
+audited status transition. The current focused work adds database-level
+`projectId` filtering to supplier reservation reads and keeps direct-ID reads
+inside effective `suppliers.view` scope. No production deployment or historical
+posting occurred. The next phase is only after final CI and integrated acceptance
+evidence are complete.

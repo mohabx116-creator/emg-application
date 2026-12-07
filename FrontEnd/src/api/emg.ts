@@ -1841,8 +1841,9 @@ export type EmgRefundSupplierMaterialRequest = {
   directOwnerRecipient: boolean;
 };
 
-export async function getEmgSupplierReservations(supplierId: number): Promise<EmgSupplierMaterialReservation[]> {
-  return (await axios.get<EmgSupplierMaterialReservation[]>(`/api/suppliers/${supplierId}/reservations`)).data;
+export async function getEmgSupplierReservations(supplierId: number, projectId?: number): Promise<EmgSupplierMaterialReservation[]> {
+  const query = projectId == null ? '' : `?projectId=${encodeURIComponent(projectId)}`;
+  return (await axios.get<EmgSupplierMaterialReservation[]>(`/api/suppliers/${supplierId}/reservations${query}`)).data;
 }
 
 export async function getEmgSupplierReservation(supplierId: number, reservationId: number): Promise<EmgSupplierMaterialReservation> {

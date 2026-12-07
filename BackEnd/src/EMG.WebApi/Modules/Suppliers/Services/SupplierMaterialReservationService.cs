@@ -14,17 +14,18 @@ public sealed class SupplierMaterialReservationService(EmgDbContext db)
 {
     private static readonly string[] ActiveStatuses = ["معتمد", "مرحّل"];
 
-    public async Task<IReadOnlyList<SupplierMaterialReservationDto>> ListAsync(int supplierId, int? userId, bool global, CancellationToken ct)
+    public async Task<IReadOnlyList<SupplierMaterialReservationDto>> ListAsync(int supplierId, int? projectId, int? userId, bool global, CancellationToken ct)
     {
+        var visibleProjects = global ? null : db.AccessibleProjectIds(userId, "suppliers.view");
         var query = db.SupplierMaterialReservations.AsNoTracking().Where(r => r.SupplierId == supplierId &&
-            (global || userId.HasValue && db.UserProjectAssignments.Any(a => a.UserId == userId && a.ProjectId == r.ProjectId && a.IsActive)));
+            (!projectId.HasValue || r.ProjectId == projectId.Value) && (global || visibleProjects!.Contains(r.ProjectId)));
         return await ToDtosAsync(await query.Include(r => r.Deliveries).OrderByDescending(r => r.Id).ToListAsync(ct));
     }
 
     public async Task<SupplierMaterialReservationDto?> GetAsync(int supplierId, int id, int? userId, bool global, CancellationToken ct)
     {
         var item = await db.SupplierMaterialReservations.Include(r => r.Deliveries).SingleOrDefaultAsync(r => r.Id == id && r.SupplierId == supplierId &&
-            (global || userId.HasValue && db.UserProjectAssignments.Any(a => a.UserId == userId && a.ProjectId == r.ProjectId && a.IsActive)), ct);
+            (global || db.AccessibleProjectIds(userId, "suppliers.view").Contains(r.ProjectId)), ct);
         return item is null ? null : ToDto(item);
     }
 

@@ -165,8 +165,8 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
 
     [HttpGet("{supplierId:int}/reservations")]
     [PermissionAuthorize("suppliers.view")]
-    public async Task<IActionResult> GetReservations(int supplierId, CancellationToken ct) =>
-        Ok(await ReservationService.ListAsync(supplierId, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", ct), ct));
+    public async Task<IActionResult> GetReservations(int supplierId, [FromQuery] int? projectId, CancellationToken ct) =>
+        Ok(await ReservationService.ListAsync(supplierId, projectId, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", ct), ct));
 
     [HttpGet("{supplierId:int}/reservations/{reservationId:int}")]
     [PermissionAuthorize("suppliers.view")]
