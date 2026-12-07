@@ -585,6 +585,76 @@ jobs:
           export CHROME_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
           node FrontEnd/tests/pro07-party-accounts-browser-acceptance.mjs http://127.0.0.1:4179 http://127.0.0.1:5189 "$out" | tee "$out/browser.log"
           grep -Fx 'ALL_PRO07_ACCEPTANCE_PASSED=true' "$out/browser.log"
+          python3 - <<'PY' | tee "$out/multiproject.log"
+          import os,json
+          from urllib import request
+          from http.cookiejar import CookieJar
+          from io import BytesIO
+          from zipfile import ZipFile
+          from xml.etree import ElementTree as ET
+          jar=CookieJar()
+          opener=request.build_opener(request.ProxyHandler({}),request.HTTPCookieProcessor(jar))
+          def call(path,method='GET',body=None,raw=False):
+              headers={}
+              if method!='GET': headers['X-CSRF-TOKEN']=next(c.value for c in jar if c.name=='emg_csrf')
+              if body is not None: headers['Content-Type']='application/json'
+              with opener.open(request.Request('http://127.0.0.1:5189/api'+path,None if body is None else json.dumps(body).encode(),headers,method=method),timeout=60) as resp:
+                  data=resp.read()
+                  return data if raw else json.loads(data) if data else None
+          call('/account/csrf')
+          call('/account/login','POST',{'email':os.environ['PRO07_ADMIN_USER'],'password':os.environ['PRO07_ADMIN_PASS']})
+          projects=[]
+          for i in range(4):
+              pid=call('/projects','POST',{'name':f'PRO07 reconciliation {i}','code':f'PRO07-RECON-{i}','clientName':'QA','projectType':'Structural','officeSharePercentage':0})['id']
+              call('/advances','POST',{'projectId':pid,'amount':200000,'currency':'EGP','reference':f'RECON-{i}'})
+              projects.append(pid)
+          def triple(row):
+              return tuple(row[k] for k in ('obligations','effectivePaid','outstandingLiability'))
+          def cash(pid):
+              return call(f'/final-accounts/projects/{pid}')['officeCashBalance']
+          for kind in ('suppliers','contractors'):
+              party=call('/'+kind,'POST',{'name':'PRO07 reconciliation '+kind})['id']
+              sources=[]
+              for i,(pid,amount,paid) in enumerate(zip(projects,[30000,40000,10000,20000],[10000,10000,5000,20000])):
+                  if kind=='suppliers':
+                      sid=call(f'/suppliers/{party}/supplies','POST',{'projectId':pid,'itemName':'QA material','supplyType':'خامات','unit':'طن','quantity':1,'unitPrice':amount,'invoiceNumber':f'RECON-{i}'})['id']
+                      link={'supplyId':sid}
+                  else:
+                      contract=call(f'/contractors/{party}/contracts','POST',{'projectId':pid,'contractNumber':f'RECON-{i}','currency':'EGP'})['id']
+                      item=call(f'/contractors/contracts/{contract}/items','POST',{'description':'QA work','unit':'m','approvedQuantity':1,'unitRate':amount})['id']
+                      work=call('/site-movements','POST',{'projectId':pid,'contractorId':party,'currency':'EGP','movementType':'مصروفات','description':'QA work','expenseCategory':'تشغيل','unit':'m','quantity':1,'unitPrice':amount,'isPaid':False})['id']
+                      sid=call('/contractors/statements','POST',{'projectId':pid,'contractorId':party,'contractId':contract,'periodFrom':'2026-12-01','periodTo':'2026-12-31','currency':'EGP','lines':[{'contractItemId':item,'sourceEntityType':'site-movement','sourceEntityId':work,'quantity':1,'unitRate':amount,'sourceReference':f'RECON-{i}'}]})['id']
+                      link={'contractorStatementId':sid}
+                  sources.append(link)
+                  call(f'/{kind}/{party}/payments','POST',dict(link,projectId=pid,amount=paid,currency='EGP',paymentSource='مكتب',reference=f'RECON-{kind}-{i}'))
+              def check(extra):
+                  expected=(100000,45000+extra,55000-extra)
+                  overview=call(f'/{kind}/{party}/account')
+                  assert triple(overview['summary'][0])==expected,overview
+                  listing=call(f'/{kind}/accounts?pageSize=100')
+                  row=next(x for x in listing['items'] if x['partyId']==party)
+                  assert triple(row['balances'][0])==expected,row
+                  for i,(pid,amount,paid) in enumerate(zip(projects,[30000,40000,10000,20000],[10000+extra,10000,5000,20000])):
+                      detail=call(f'/{kind}/{party}/projects/{pid}/account')
+                      assert triple(detail['current'][0])==(amount,paid,amount-paid),detail
+                      assert detail['cash'][0]['netCashPaid']==paid,detail
+                      projectrow=next(x for x in overview['items'] if x['projectId']==pid)
+                      assert triple(projectrow['balances'][0])==(amount,paid,amount-paid),projectrow
+                      data=call(f'/{kind}/{party}/projects/{pid}/account.xlsx',raw=True)
+                      with ZipFile(BytesIO(data)) as book:
+                          root=ET.fromstring(book.read('xl/worksheets/sheet1.xml'))
+                          cells={c.get('r'):float(c.findtext('{*}v')) for c in root.findall('.//{*}c') if c.get('t') in (None,'n') and c.findtext('{*}v')}
+                          assert tuple(cells[k] for k in ('B7','B8','B9','B10','B11','B12'))==(amount,paid,amount-paid,paid,0,paid),cells
+                          assert not any('externalLinks/' in n for n in book.namelist())
+                  print(kind,expected,'L1/L2/L3 and numeric XLSX PASS')
+              check(0)
+              before=[cash(pid) for pid in projects]
+              call(f'/{kind}/{party}/payments','POST',dict(sources[0],projectId=projects[0],amount=5000,currency='EGP',paymentSource='مكتب',reference=f'RECON-{kind}-EXTRA'))
+              check(5000)
+              assert [cash(pid) for pid in projects]==[before[0]-5000,*before[1:]]
+          print('PRO07_MULTIPROJECT_RECONCILIATION_PASS')
+          PY
+
       - name: Upload PRO-07 browser evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
