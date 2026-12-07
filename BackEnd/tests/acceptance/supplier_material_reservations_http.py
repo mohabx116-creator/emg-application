@@ -82,7 +82,7 @@ with session.open(request.Request(api+f'/suppliers/{supplier}/projects/{project}
     workbook=zipfile.ZipFile(io.BytesIO(response.read())); xml=''.join(workbook.read(n).decode('utf-8','ignore') for n in workbook.namelist() if n.startswith('xl/'))
     assert 'تمويل الحجز المقيد' in xml and 'الرصيد المقيد المتبقي' in xml and 'supplier-reservation' in xml
 print('Pending/approved/rejected monetary lifecycle and XLSX: PASS')
-r=call(f'/suppliers/{supplier}/reservations/{r["id"]}/refund','POST',{'amount':800000,'reason':'unused balance returned','reference':'REF'+suffix,'directOwnerRecipient':False})
+r=approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/refund','POST',{'amount':800000,'reason':'unused balance returned','reference':'REF'+suffix,'directOwnerRecipient':False})
 assert r['remainingFundedAmount']==0
 account=call(f'/suppliers/{supplier}/projects/{project}/account'); assert account['cash'][0]['actualRefunded']==800000 and account['cash'][0]['netCashPaid']==200000
 print('Oracle A monetary approval/refund: PASS')
@@ -90,8 +90,8 @@ f=call(f'/suppliers/{supplier}/reservations','POST',{'projectId':project,'curren
 assert call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries','POST',{'quantity':5,'unitPrice':50000,'amount':250000,'reference':'BAD'+suffix},expected=409) is None
 d=call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries','POST',{'quantity':5,'unitPrice':40000,'amount':200000,'reference':'GOOD'+suffix}); assert d['remainingFundedAmount']==1000000 and d['pendingAllocatedQuantity']==5 and d['availableQuantity']==20
 ad=approver_call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries/{d["deliveries"][0]["id"]}/approve','POST',{'notes':'approved fixed QA receipt'}); assert ad['remainingFundedAmount']==800000 and ad['receivedQuantity']==5
-r=call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries/{d["deliveries"][0]["id"]}/reverse','POST',{'reason':'delivery reversed in QA'}); assert r['remainingFundedAmount']==1000000 and r['receivedQuantity']==0
-assert call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries/{d["deliveries"][0]["id"]}/reverse','POST',{'reason':'repeated reversal'},expected=409) is None
+r=approver_call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries/{d["deliveries"][0]["id"]}/reverse','POST',{'reason':'delivery reversed in QA'}); assert r['remainingFundedAmount']==1000000 and r['receivedQuantity']==0
+assert approver_call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries/{d["deliveries"][0]["id"]}/reverse','POST',{'reason':'repeated reversal'},expected=409) is None
 print('Fixed quantity approval, self-approval/capability and reversal: PASS')
 
 # Serializable project locking: two independent sessions cannot over-commit a
