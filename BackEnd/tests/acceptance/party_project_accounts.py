@@ -1,5 +1,8 @@
 """C2 authenticated PostgreSQL acceptance, extending the accepted Slice B fixtures."""
 import runpy
+import io
+import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib import error
 
@@ -76,3 +79,31 @@ assert sum(r['obligationEffect'] for r in invoice['items'])==1000
 assert len([r for r in invoice['items'] if r['category']=='invoice-components'])==2
 print('C2 invoice hierarchy without duplicated effects PASS')
 print('SANITIZED_C2_EXAMPLE',json.dumps({'current':account['current'],'period':account['period'],'cash':account['cash'],'completeness':account['completeness']}))
+
+def download(path):
+    with session.open(request.Request(api + path, method='GET'), timeout=60) as response:
+        assert response.status == 200 and response.headers.get_content_type() == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        return response.read()
+
+blob = download(f'/suppliers/{invoice_party}/projects/{projects[0]}/account.xlsx?currency=EGP')
+with zipfile.ZipFile(io.BytesIO(blob)) as book:
+    names = set(book.namelist())
+    assert 'xl/worksheets/sheet1.xml' in names and not any('externalLinks' in n for n in names)
+    xml = book.read('xl/worksheets/sheet1.xml')
+    assert b'<f' not in xml and b'<v>1000' in xml
+    root = ET.fromstring(xml)
+    cells = {c.attrib.get('r'): c.findtext('{*}v') for c in root.findall('.//{*}c')}
+    assert cells.get('B7') == '1000'
+print('supplier XLSX typed cell B7=1000, no formulas or external links PASS')
+
+contract_blob = download(f'/contractors/{contractor}/projects/{projects[0]}/account.xlsx?currency=EGP')
+with zipfile.ZipFile(io.BytesIO(contract_blob)) as book:
+    assert b'<f' not in book.read('xl/worksheets/sheet1.xml')
+print('contractor XLSX authenticated export PASS')
+
+try:
+    download(f'/suppliers/{invoice_party}/projects/{projects[1]}/account.xlsx')
+    raise AssertionError('out-of-scope XLSX was exposed')
+except error.HTTPError as exc:
+    assert exc.code == 404
+print('XLSX project scope rejection PASS')

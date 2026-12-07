@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
+using ClosedXML.Excel;
 using EMG.Api.Modules.Security.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -37,6 +38,91 @@ public sealed partial class PartyAccountsController
     public Task<ActionResult<ProjectPartyAccount>> SupplierProject(int id, int projectId, [FromQuery] ProjectPartyQuery query, CancellationToken ct) => ProjectAccount(false,id,projectId,query,ct);
     [HttpGet("api/contractors/{id:int}/projects/{projectId:int}/account")]
     public Task<ActionResult<ProjectPartyAccount>> ContractorProject(int id, int projectId, [FromQuery] ProjectPartyQuery query, CancellationToken ct) => ProjectAccount(true,id,projectId,query,ct);
+
+    [HttpGet("api/suppliers/{id:int}/projects/{projectId:int}/account.xlsx")]
+    public Task<IActionResult> SupplierProjectXlsx(int id, int projectId, [FromQuery] ProjectPartyQuery query, CancellationToken ct) => ExportProject(false,id,projectId,query,ct);
+
+    [HttpGet("api/contractors/{id:int}/projects/{projectId:int}/account.xlsx")]
+    public Task<IActionResult> ContractorProjectXlsx(int id, int projectId, [FromQuery] ProjectPartyQuery query, CancellationToken ct) => ExportProject(true,id,projectId,query,ct);
+
+    private async Task<IActionResult> ExportProject(bool contractor,int id,int projectId,ProjectPartyQuery query,CancellationToken ct)
+    {
+        var all = new List<PartyTransactionRow>();
+        ProjectPartyAccount? account = null;
+        var page = 1;
+        do
+        {
+            var pageQuery = new ProjectPartyQuery
+            {
+                From = query.From, To = query.To, Currency = query.Currency, Category = query.Category,
+                Page = page++, PageSize = 100, Sort = query.Sort, Direction = query.Direction
+            };
+            var response = await ProjectAccount(contractor,id,projectId,pageQuery,ct);
+            if (response.Result is NotFoundResult) return NotFound();
+            if (response.Result is BadRequestObjectResult bad) return bad;
+            if (response.Result is not ObjectResult { Value: ProjectPartyAccount value }) return StatusCode(500);
+            account ??= value;
+            all.AddRange(value.Items);
+            if (value.Items.Count == 0 || all.Count >= value.TotalItems) break;
+        } while (true);
+        if (account is null) return NotFound();
+
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.Worksheets.Add(contractor ? "حساب المقاول" : "حساب المورد");
+        sheet.RightToLeft = true;
+        sheet.Style.Font.FontName = "Arial";
+        sheet.Style.Font.FontSize = 11;
+        sheet.Cell("A1").Value = contractor ? "كشف حساب مقاول" : "كشف حساب مورد";
+        sheet.Cell("A2").Value = "الطرف"; sheet.Cell("B2").Value = account.PartyName; sheet.Cell("C2").Value = "المعرف"; sheet.Cell("D2").Value = account.PartyId;
+        sheet.Cell("A3").Value = "المشروع"; sheet.Cell("B3").Value = account.ProjectName; sheet.Cell("C3").Value = "المعرف"; sheet.Cell("D3").Value = account.ProjectId;
+        sheet.Cell("A4").Value = "من"; if (query.From.HasValue) sheet.Cell("B4").Value = query.From.Value.ToDateTime(TimeOnly.MinValue);
+        sheet.Cell("C4").Value = "إلى"; if (query.To.HasValue) sheet.Cell("D4").Value = query.To.Value.ToDateTime(TimeOnly.MinValue);
+        sheet.Cell("A5").Value = "العملة"; sheet.Cell("B5").Value = query.Currency?.Trim().ToUpperInvariant() ?? "كل العملات";
+        sheet.Cell("C5").Value = "اكتمال التاريخ"; sheet.Cell("D5").Value = account.Completeness == "complete" ? "مكتمل" : "البيانات التاريخية غير مكتملة";
+        sheet.Range("A1:D1").Merge(); sheet.Range("A1:D1").Style.Font.Bold = true; sheet.Range("A1:D1").Style.Font.FontSize = 16;
+
+        var row = 7;
+        foreach (var current in account.Current)
+        {
+            var cash = account.Cash.FirstOrDefault(x => x.Currency == current.Currency);
+            var summary = new (string Label, decimal Value)[]
+            {
+                ($"العملة — {current.Currency} — إجمالي المستحق", current.Obligations), ($"العملة — {current.Currency} — إجمالي التسويات", current.EffectivePaid),
+                ($"العملة — {current.Currency} — الرصيد المتبقي", current.OutstandingLiability), ($"العملة — {current.Currency} — المدفوع النقدي الفعلي", cash?.ActualPaid ?? 0m),
+                ($"العملة — {current.Currency} — المبالغ المستردة", cash?.ActualRefunded ?? 0m), ($"العملة — {current.Currency} — صافي المدفوع النقدي", cash?.NetCashPaid ?? 0m),
+                ($"العملة — {current.Currency} — الرصيد الدائن المتاح", current.AvailableCredit), ($"العملة — {current.Currency} — علينا", current.OwedByCompany), ($"العملة — {current.Currency} — لينا", current.OwedToCompany)
+            };
+            foreach (var item in summary) { sheet.Cell(row,1).Value = item.Label; sheet.Cell(row,2).Value = item.Value; row++; }
+        }
+        row++;
+        foreach (var period in account.Period)
+        {
+            sheet.Cell(row,1).Value = $"العملة — {period.Currency} — الرصيد الافتتاحي"; if (period.OpeningBalance is decimal opening) sheet.Cell(row,2).Value = opening;
+            sheet.Cell(row+1,1).Value = $"العملة — {period.Currency} — مستحقات الفترة"; sheet.Cell(row+1,2).Value = period.PeriodObligations;
+            sheet.Cell(row+2,1).Value = $"العملة — {period.Currency} — تسويات الفترة"; sheet.Cell(row+2,2).Value = period.PeriodSettlements;
+            sheet.Cell(row+3,1).Value = $"العملة — {period.Currency} — الحركة النقدية للفترة"; sheet.Cell(row+3,2).Value = period.PeriodCash;
+            sheet.Cell(row+4,1).Value = $"العملة — {period.Currency} — الرصيد الختامي"; if (period.ClosingBalance is decimal closing) sheet.Cell(row+4,2).Value = closing;
+            row += 6;
+        }
+        if (account.Completeness != "complete") { sheet.Cell(row,1).Value = "البيانات التاريخية غير مكتملة"; sheet.Cell(row,2).Value = "الأرصدة الافتتاحية والختامية غير متاحة للتاريخ غير الموثق."; row += 2; }
+        var headers = new[] { "التاريخ", "الفئة", "المرجع", "نوع المصدر", "معرف المصدر", "العملة", "المبلغ", "أثر المستحق", "أثر التسوية", "أثر النقد", "الحالة" };
+        for (var i=0;i<headers.Length;i++) { sheet.Cell(row,i+1).Value = headers[i]; sheet.Cell(row,i+1).Style.Font.Bold = true; }
+        row++;
+        foreach (var item in all)
+        {
+            if (item.EffectiveDate.HasValue) sheet.Cell(row,1).Value = item.EffectiveDate.Value.ToDateTime(TimeOnly.MinValue);
+            sheet.Cell(row,2).Value = item.Category; sheet.Cell(row,3).Value = item.Reference ?? string.Empty; sheet.Cell(row,4).Value = item.SourceType;
+            sheet.Cell(row,5).Value = item.SourceId; sheet.Cell(row,6).Value = item.Currency; sheet.Cell(row,7).Value = item.Amount;
+            sheet.Cell(row,8).Value = item.ObligationEffect; sheet.Cell(row,9).Value = item.SettlementEffect; sheet.Cell(row,10).Value = item.CashEffect; sheet.Cell(row,11).Value = item.Status;
+            row++;
+        }
+        sheet.Column(1).Style.DateFormat.Format = "yyyy-mm-dd";
+        sheet.Columns(1,11).AdjustToContents();
+        foreach (var col in Enumerable.Range(1,11)) sheet.Column(col).Width = Math.Min(42,Math.Max(12,sheet.Column(col).Width));
+        sheet.SheetView.FreezeRows(1);
+        using var stream = new MemoryStream(); workbook.SaveAs(stream);
+        return File(stream.ToArray(),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",$"party-account-{id}-{projectId}.xlsx");
+    }
 
     private async Task<ActionResult<ProjectPartyAccount>> ProjectAccount(bool contractor,int id,int projectId,ProjectPartyQuery query,CancellationToken ct)
     {

@@ -59,6 +59,10 @@ Disposable PostgreSQL 16.16 on 55479, synthetic database `emg_pro071b_qa`, Relea
 
 Release build: PASS (four pre-existing compiler warnings). Focused relevant backend regressions: 45 passed, 0 failed, 0 skipped. Supplier concurrency/cancellation/credit and contractor lifecycle assertions passed unchanged. Existing supplier export regression also passed; no new XLSX implementation or C2 XLSX acceptance is claimed. Full repository regression is not claimed by this focused C2 result.
 
+### Final backend regression inventory
+
+At C3/C4, the Release build passed. The full `EMG.WebApi.Tests` run reported 324 passed, 10 failed and 12 skipped. The 10 failures were environment-gated original-workbook/isolated-QA tests that fail closed when their required variables are absent: `EMG_UNIVERSAL_IMPORT_SOURCE_DIR`, `EMG_UNIVERSAL_IMPORT_AUDIT_DIR`, and `EMG_HISTORICAL_QA_CONNECTION`. They did not exercise the party-account implementation. The 12 skips are existing fixture-gated tests, including private original-template parity and optional import/approval scenarios; they are not counted as passes. Focused PRO-03/PRO-04 and party-account regressions remained 45 passed, 0 failed, 0 skipped. No production data or original workbooks were used or modified.
+
 Sanitized real HTTP date-fixture financial payload (identity and transaction rows omitted):
 
 ```json
@@ -70,6 +74,23 @@ Sanitized real HTTP date-fixture financial payload (identity and transaction row
 Level 1 parties table → Level 2 consolidated account with paginated associated-project table → Level 3 selected project's transaction-category tabs and existing actions. Never use tabs/chips per project; no payments in Levels 1/2. Use existing Berry Arabic RTL presentation. Labels remain `إجمالي المستحق`, `إجمالي المدفوع`, `الرصيد المتبقي`, `علينا`, `لينا`, `الرصيد الدائن المتاح`; distinguish actual cash from settlement and incomplete history visibly.
 
 No complete original workbook-corpus parity claim. Existing operational supplier currency conventions remain unchanged. Source materialization/per-party reader costs remain a known performance limitation; 100-project functional tests are not a production latency benchmark. Project XLSX remains outside C2.
+
+## Slice C3/C4 — Project account XLSX contract
+
+Routes:
+
+- GET `/api/suppliers/{supplierId}/projects/{projectId}/account.xlsx`
+- GET `/api/contractors/{contractorId}/projects/{projectId}/account.xlsx`
+
+The export applies the same `from`, `to`, `currency`, and `category` filters and the same canonical project authorization as Level 3. `page`, `pageSize`, `sort`, and `direction` are ignored for workbook completeness: the server gathers the full authorized filtered dataset. No financial mutation occurs. Unauthorized party/project combinations return 404.
+
+The workbook uses an RTL Arabic worksheet (`حساب المورد` or `حساب المقاول`) with typed date and decimal cells. It contains party/project identity, selected filters, report status, current position, actual cash versus effective settlement, opening/period/closing values, and every filtered transaction row with date, category, reference, canonical source type/ID, currency, amount, obligation effect, settlement effect, cash effect and status. Invoice and component rows, contractor contract/statement/deduction rows, refunds, credits, applications, corrections and historical source references are represented through the same Level 3 rows. Display-only rows carry zero effects and are never summed as additional obligations.
+
+The current summary layout uses these deterministic cells: `B7` إجمالي المستحق, `B8` إجمالي التسويات, `B9` الرصيد المتبقي, `B10` المدفوع النقدي الفعلي, `B11` المبالغ المستردة, `B12` صافي المدفوع النقدي, `B13` الرصيد الدائن المتاح, `B14` علينا, and `B15` لينا. Period values follow below. Numeric values are stored as numeric Excel cells; dates are Excel date cells. The generated package contains no formulas, calculation chain or external workbook relationships, so it has no stale formula cache. Incomplete history displays `البيانات التاريخية غير مكتملة` and leaves unavailable opening/closing cells blank.
+
+### C3/C4 executed evidence
+
+On disposable PostgreSQL with authenticated HTTP, supplier and contractor exports both returned the approved XLSX content type. Supplier invoice fixture `400 + 600` reconciled to obligation cell `B7=1000` as a numeric value; the worksheet XML contained no `<f>` formula nodes and no `externalLinks` package entries. Contractor export passed the same package checks. An out-of-scope supplier/project export returned HTTP 404. Existing C2 PostgreSQL/API scenarios and the focused 45-test Release regression filter remained green. This acceptance does not claim complete parity with unavailable `191(2).xlsx`; existing template limitations and original workbook evidence limitations remain documented above.
 
 ## Earlier Slice C local checkpoint — superseded by C2 above
 
