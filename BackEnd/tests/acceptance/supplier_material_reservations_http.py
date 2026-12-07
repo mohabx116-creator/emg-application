@@ -92,7 +92,9 @@ with session.open(request.Request(api+f'/suppliers/{supplier}/projects/{project}
             if any(label in str(cell.value) for cell in row for label in ('تمويل الحجز المقيد','المستهلك من الحجز','الرصيد المقيد المتبقي')):
                 print('XLSX reservation row:', [cell.value for cell in row])
     print('XLSX numeric values:', sorted(value for value in numeric if abs(value) >= 100000)[:20])
-    assert 1000000 in numeric and 200000 in numeric and 800000 in numeric
+    # The QA project also has the 1,000,000 EGP office advance created above;
+    # the account therefore reports 1,000,000 advance + 1,000,000 reservation.
+    assert 2000000 in numeric and 200000 in numeric and 1800000 in numeric
     assert not workbook_values.external_links
 print('Pending/approved/rejected monetary lifecycle and XLSX: PASS')
 r=approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/refund','POST',{'amount':800000,'reason':'unused balance returned','reference':'REF'+suffix,'directOwnerRecipient':False})

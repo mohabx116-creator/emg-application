@@ -86,14 +86,15 @@ The authenticated oracle passed these persisted outcomes:
 |---|---:|---:|
 | Monetary receipt pending allocation | 200,000 EGP | 200,000 EGP |
 | Monetary approval consumed allocation | 200,000 EGP | 200,000 EGP |
-| Monetary remaining restricted funding | 800,000 EGP | 800,000 EGP |
+| Restricted funding in project account (1m advance + 1m reservation) | 1,800,000 EGP remaining | 1,800,000 EGP |
 | Refund of unused monetary balance | 800,000 EGP | 800,000 EGP |
 | Post-refund net cash paid | 200,000 EGP | 200,000 EGP |
 | Fixed-quantity approved delivery | 5 units / 200,000 EGP | 5 units / 200,000 EGP |
 | Fixed-quantity reversal | 0 received / 1,000,000 EGP remaining | matched |
 
 The XLSX check now loads the returned workbook with `openpyxl`, verifies stored
-numeric cells for 1,000,000, 200,000 and 800,000 EGP, checks that the workbook
+numeric cells for 2,000,000 total restricted funding, 200,000 consumed and
+1,800,000 remaining EGP, checks that the workbook
 has no external links, and retains the label/source assertions. It does not
 claim formula recalculation.
 
