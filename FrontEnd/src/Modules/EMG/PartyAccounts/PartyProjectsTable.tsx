@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
   Alert,
@@ -90,6 +90,17 @@ export default function PartyProjectsTable({ kind, partyId }: Props) {
   const [data, setData] = useState<EmgPartyProjectPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const requestSeq = useRef(0);
+
+  useEffect(() => {
+    requestSeq.current += 1;
+    setData(null);
+    setError('');
+    setSearchInput('');
+    setDebouncedSearch('');
+    setCurrency('');
+    setPage(0);
+  }, [kind, partyId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -100,7 +111,9 @@ export default function PartyProjectsTable({ kind, partyId }: Props) {
   }, [searchInput]);
 
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
     if (!Number.isInteger(partyId) || partyId <= 0) {
+      setData(null);
       setError('معرف الحساب غير صالح.');
       setLoading(false);
       return;
@@ -116,12 +129,14 @@ export default function PartyProjectsTable({ kind, partyId }: Props) {
         sort,
         direction
       });
+      if (seq !== requestSeq.current) return;
       setData(result);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setData(null);
       setError(getPartyErrorMessage(err, `تعذر تحميل حساب ${partyLabel}.`));
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }, [kind, partyId, debouncedSearch, currency, page, pageSize, sort, direction, partyLabel]);
 

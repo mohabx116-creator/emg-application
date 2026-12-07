@@ -66,6 +66,7 @@ type Props = {
   projectId: number;
   supplierName?: string;
   projectName?: string;
+  embedded?: boolean;
   onChanged?: () => void;
 };
 
@@ -79,6 +80,7 @@ export default function SupplierMaterialReservationsPanel({
   projectId,
   supplierName,
   projectName,
+  embedded = false,
   onChanged
 }: Props) {
   const { user } = useAuth();
@@ -90,6 +92,7 @@ export default function SupplierMaterialReservationsPanel({
   const canCancelOrRefund = hasPermission(user, 'transactions.cancel');
 
   const submitLock = useRef(false);
+  const requestSeq = useRef(0);
   const [reservations, setReservations] = useState<EmgSupplierMaterialReservation[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -141,16 +144,33 @@ export default function SupplierMaterialReservationsPanel({
   } | null>(null);
   const [reverseReason, setReverseReason] = useState('');
 
+  // Immediately clear stale data & close all dialogs when supplierId or projectId changes
+  useEffect(() => {
+    requestSeq.current += 1;
+    setReservations([]);
+    setError('');
+    setFeedback(null);
+    setCreateOpen(false);
+    setDeliverTarget(null);
+    setRefundTarget(null);
+    setCancelTarget(null);
+    setReverseTarget(null);
+  }, [supplierId, projectId]);
+
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError('');
     try {
       const allAuthorized = await getEmgSupplierReservations(supplierId);
+      if (seq !== requestSeq.current) return;
       setReservations(allAuthorized.filter((r) => r.projectId === projectId));
     } catch (err) {
+      if (seq !== requestSeq.current) return;
+      setReservations([]);
       setError(getPartyErrorMessage(err, 'تعذر تحميل حجوزات الخامات والدفعات المقدمة لهذا المشروع.'));
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }, [supplierId, projectId]);
 
@@ -195,10 +215,20 @@ export default function SupplierMaterialReservationsPanel({
       0
     );
     const totalRemaining = active.reduce((sum, r) => sum + r.remainingFundedAmount, 0);
-    const totalRemainingQty = active
-      .filter((r) => r.mode === 'fixed-quantity' && r.reservedQuantity != null)
-      .reduce((sum, r) => sum + Math.max(0, (r.reservedQuantity ?? 0) - r.receivedQuantity), 0);
-    return { totalFunded, totalDelivered, totalRemaining, totalRemainingQty };
+    // Group remaining quantities strictly by compatible (materialName, unit) — never sum incompatible units
+    const qtyMap = new Map<string, { materialName: string; unit: string; remainingQty: number }>();
+    for (const r of active) {
+      if (r.mode !== 'fixed-quantity' || r.reservedQuantity == null) continue;
+      const rem = Math.max(0, r.reservedQuantity - r.receivedQuantity);
+      if (rem <= 0) continue;
+      const mat = (r.materialName || '').trim();
+      const u = (r.unit || '').trim();
+      const key = `${mat.toLowerCase()}||${u.toLowerCase()}`;
+      const existing = qtyMap.get(key);
+      if (existing) existing.remainingQty += rem;
+      else qtyMap.set(key, { materialName: mat, unit: u, remainingQty: rem });
+    }
+    return { totalFunded, totalDelivered, totalRemaining, remainingByMaterialUnit: Array.from(qtyMap.entries()) };
   }, [reservations]);
 
   const notifyRefresh = async () => {
@@ -435,8 +465,8 @@ export default function SupplierMaterialReservationsPanel({
     }
   };
 
-  return (
-    <MainCard sx={{ borderRadius: 3, mb: 2.5 }}>
+  const content = (
+    <Box>
       <Stack
         direction={{ xs: 'column', sm: 'row' }}
         justifyContent="space-between"
@@ -498,7 +528,7 @@ export default function SupplierMaterialReservationsPanel({
       {/* Project-scoped restricted reservation KPI strip */}
       <Grid container spacing={1.5} sx={{ mb: 2 }}>
         <Grid size={{ xs: 6, md: 3 }}>
-          <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover' }}>
+          <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover', height: '100%' }}>
             <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block' }}>
               إجمالي تمويل الحجوزات
             </Typography>
@@ -508,7 +538,7 @@ export default function SupplierMaterialReservationsPanel({
           </Box>
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
-          <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover' }}>
+          <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover', height: '100%' }}>
             <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block' }}>
               المستهلك بالاستلامات
             </Typography>
@@ -518,7 +548,7 @@ export default function SupplierMaterialReservationsPanel({
           </Box>
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
-          <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'warning.lighter', border: '1px solid', borderColor: 'warning.main' }}>
+          <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'warning.lighter', border: '1px solid', borderColor: 'warning.main', height: '100%' }}>
             <Typography variant="caption" color="warning.dark" sx={{ fontWeight: 800, display: 'block' }}>
               الرصيد المقيد المتبقي
             </Typography>
@@ -528,13 +558,23 @@ export default function SupplierMaterialReservationsPanel({
           </Box>
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
-          <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover' }}>
-            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block' }}>
-              كمية محجوزة متبقية (سعر ثابت)
+          <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'action.hover', height: '100%' }}>
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block', mb: 0.5 }}>
+              الكميات المتبقية (حسب الخامة والوحدة)
             </Typography>
-            <Typography variant="h5" sx={{ fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
-              {formatPartyQty(projectSummary.totalRemainingQty)}
-            </Typography>
+            {projectSummary.remainingByMaterialUnit.length === 0 ? (
+              <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 700 }}>
+                —
+              </Typography>
+            ) : (
+              <Stack spacing={0.25}>
+                {projectSummary.remainingByMaterialUnit.map(([key, grp]) => (
+                  <Typography key={key} variant="body2" sx={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
+                    {grp.materialName}: {formatPartyQty(grp.remainingQty, grp.unit)}
+                  </Typography>
+                ))}
+              </Stack>
+            )}
           </Box>
         </Grid>
       </Grid>
@@ -1217,6 +1257,8 @@ export default function SupplierMaterialReservationsPanel({
           </Button>
         </DialogActions>
       </Dialog>
-    </MainCard>
+    </Box>
   );
+
+  return embedded ? content : <MainCard sx={{ borderRadius: 3, mb: 2.5 }}>{content}</MainCard>;
 }

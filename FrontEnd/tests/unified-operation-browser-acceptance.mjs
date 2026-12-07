@@ -269,8 +269,9 @@ try {
   assert.deepEqual([strFa.totalWorks, strFa.recognizedOwnerFunding, strFa.clientBalance], [70000, 200000, 130000]);
   console.log('PASS 4: Global "+" site movement + settlement -> works=70000, funding=200000, balance=130000 (0 duplicates)');
 
-  // 5. Specialized Supplier Partial + Full Payment via SupplierDetails UI (sourceEntityType='concrete')
-  await page.goto(`${origin}/emg/suppliers/${supplier.id}`, { waitUntil: 'networkidle' });
+  // 5. Specialized Supplier Partial + Full Payment via Level 3 Supplier Project Account UI (sourceEntityType='concrete')
+  await page.goto(`${origin}/emg/suppliers/${supplier.id}/projects/${structural.id}`, { waitUntil: 'networkidle' });
+  await page.getByRole('tab', { name: 'التوريدات' }).click();
   await page.getByText('صب قاعدة المحور A').first().waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('button', { name: 'سداد', exact: true }).first().click();
   await page.getByLabel(/قيمة الدفعة/).fill('20000');
@@ -281,9 +282,11 @@ try {
   assert.equal(obsAfterPart[0].remainingAmount, 30000);
   console.log('PASS 5: Supplier specialized partial payment 20,000 EGP -> paid=20000, remaining=30000');
 
-  // 6. Specialized Contractor Partial Payment via ContractorStatements UI (sourceEntityType='steel')
+  // 6. Specialized Contractor Partial Payment via 3-Level Contractor Account UI (sourceEntityType='steel')
   await page.goto(`${origin}/emg/contractor-statements`, { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'فتح حساب المقاول', exact: true }).first().click();
+  await page.getByRole('button', { name: 'فتح الحساب', exact: true }).first().click();
+  await page.getByRole('button', { name: 'فتح حساب المشروع', exact: true }).first().click();
+  await page.getByRole('tab', { name: 'نظرة عامة على الحساب' }).click();
   await page.getByText(/الحديد #/).first().waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('button', { name: 'سداد', exact: true }).first().click();
   const payDialog = page.getByRole('dialog');
@@ -344,8 +347,9 @@ try {
   lifecycle = await apiReq(`final-accounts/projects/${lifecycleProject.id}`);
   assert.deepEqual([lifecycle.totalWorks, lifecycle.recognizedOwnerFunding, lifecycle.officeCashBalance, lifecycle.supplierOutstanding], [30000, 200000, 175000, 5000]);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`${origin}/emg/suppliers/${lifecycleSupplier.id}`, { waitUntil: 'networkidle' });
-  await page.getByText('PRO-04A UI supplier').waitFor({ state: 'visible', timeout: 10000 });
+  await page.goto(`${origin}/emg/suppliers/${lifecycleSupplier.id}/projects/${lifecycleProject.id}`, { waitUntil: 'networkidle' });
+  await page.getByText(/PRO-04A UI supplier/).first().waitFor({ state: 'visible', timeout: 10000 });
+  await page.getByRole('tab', { name: 'التوريدات' }).click();
   await page.getByRole('button', { name: 'إلغاء مع حل مالي', exact: true }).last().waitFor({ state: 'visible', timeout: 10000 });
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 1, 'supplier mobile overflow');
@@ -367,10 +371,8 @@ try {
   await apiReq(`workflow/contractor-statement/${uiStatement.id}/ترحيل`, 'POST', { notes: 'UI contractor acceptance' });
   await apiReq(`contractors/${uiContractor.id}/payments`, 'POST', { projectId: contractorProject.id, contractorStatementId: uiStatement.id, amount: 40000, currency: 'EGP', paymentSource: 'مكتب', reference: 'PRO04A-C-P' });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${origin}/emg/contractor-statements`, { waitUntil: 'networkidle' });
-  const contractorCard = page.locator('div').filter({ hasText: 'ZZZ PRO-04A UI contractor' }).filter({ has: page.getByRole('button', { name: 'فتح حساب المقاول', exact: true }) }).last();
-  await contractorCard.getByRole('button', { name: 'فتح حساب المقاول', exact: true }).click();
-  await page.getByText('ZZZ PRO-04A UI contractor', { exact: true }).last().waitFor({ state: 'visible', timeout: 10000 });
+  await page.goto(`${origin}/emg/contractors/${uiContractor.id}/projects/${contractorProject.id}`, { waitUntil: 'networkidle' });
+  await page.getByText(/ZZZ PRO-04A UI contractor/).first().waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('tab', { name: /الكشوف/ }).click();
   await page.getByRole('button', { name: 'تصحيح الخصم', exact: true }).click();
   let resolutionDialog = page.getByRole('dialog').last();
@@ -405,9 +407,7 @@ try {
   await apiReq(`workflow/contractor-statement/${uiTarget.id}/اعتماد`, 'POST', { notes: 'UI contractor acceptance' });
   await apiReq(`workflow/contractor-statement/${uiTarget.id}/ترحيل`, 'POST', { notes: 'UI contractor acceptance' });
   await page.reload({ waitUntil: 'networkidle' });
-  const refreshedContractorCard = page.locator('div').filter({ hasText: 'ZZZ PRO-04A UI contractor' }).filter({ has: page.getByRole('button', { name: 'فتح حساب المقاول', exact: true }) }).last();
-  await refreshedContractorCard.getByRole('button', { name: 'فتح حساب المقاول', exact: true }).click();
-  await page.getByText('ZZZ PRO-04A UI contractor', { exact: true }).last().waitFor({ state: 'visible', timeout: 10000 });
+  await page.getByText(/ZZZ PRO-04A UI contractor/).first().waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('tab', { name: /الكشوف/ }).click();
   await page.getByText(new RegExp(`كشف #${uiTarget.id}`)).waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('tab', { name: /نظرة عامة/ }).click();

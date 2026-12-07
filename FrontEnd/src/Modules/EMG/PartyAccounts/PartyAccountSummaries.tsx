@@ -164,7 +164,7 @@ export default function PartyAccountSummaries({
                         </Typography>
                         {item.reservedQuantity > 0 && (
                           <Typography variant="caption" color="warning.dark" sx={{ fontWeight: 700, display: 'block' }}>
-                            كمية محجوزة متبقية: {formatPartyQty(item.reservedQuantity)}
+                            توجد كميات محجوزة — راجع التفاصيل حسب الخامة والوحدة
                           </Typography>
                         )}
                       </Box>

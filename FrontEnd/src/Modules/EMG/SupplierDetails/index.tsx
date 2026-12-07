@@ -73,10 +73,18 @@ type PaymentCorrectionFields = { amount: string; paymentDate: string; paymentMet
 type SupplierDetailsProps = {
   fixedSupplierId?: number;
   fixedProjectId?: number;
+  controlledTab?: number;
+  onTabChange?: (nextTab: number) => void;
   onFinancialMutation?: () => void;
 };
 
-export default function SupplierDetails({ fixedSupplierId, fixedProjectId, onFinancialMutation }: SupplierDetailsProps = {}) {
+export default function SupplierDetails({
+  fixedSupplierId,
+  fixedProjectId,
+  controlledTab,
+  onTabChange,
+  onFinancialMutation
+}: SupplierDetailsProps = {}) {
   const { supplierId } = useParams();
   const id = fixedSupplierId ?? Number(supplierId);
   const isEmbedded = Number.isInteger(fixedProjectId) && Number(fixedProjectId) > 0;
@@ -90,7 +98,12 @@ export default function SupplierDetails({ fixedSupplierId, fixedProjectId, onFin
   const [payments, setPayments] = useState<EmgSupplierPayment[]>([]);
   const { data: projects = [] } = useEmgProjectsCache();
   const sequence = useRef(0);
-  const [tab, setTab] = useState(0);
+  const [internalTab, setInternalTab] = useState(0);
+  const tab = controlledTab ?? internalTab;
+  const setTab = (next: number) => {
+    setInternalTab(next);
+    onTabChange?.(next);
+  };
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [workflowTarget, setWorkflowTarget] = useState<WorkflowTarget | null>(null);
@@ -135,9 +148,17 @@ export default function SupplierDetails({ fixedSupplierId, fixedProjectId, onFin
   useEffect(() => {
     if (!isEmbedded) return;
     const pid = String(fixedProjectId);
+    setSupplies([]);
+    setObligations([]);
+    setPayments([]);
+    setSupplierCredits([]);
+    setWorkflowTarget(null);
+    setResolutionTarget(null);
+    setCreditConsumeTarget(null);
+    setSupplyResolutionTarget(null);
     setSupply((prev) => ({ ...prev, projectId: pid }));
     setPayment((prev) => ({ ...prev, projectId: pid, supplyId: '', sourceKey: '' }));
-  }, [isEmbedded, fixedProjectId]);
+  }, [isEmbedded, fixedProjectId, id]);
 
   const load = useCallback((notifyParent = false) => {
     const request = ++sequence.current;
@@ -541,15 +562,18 @@ export default function SupplierDetails({ fixedSupplierId, fixedProjectId, onFin
           </Stack>
         </MainCard>
       )}
-      <MainCard>
-        <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="scrollable" allowScrollButtonsMobile>
-          <Tab label="التوريدات" />
-          <Tab label="المدفوعات" />
-          {(canSupply || canPay) && <Tab label="إضافة حركة" />}
-        </Tabs>
-      </MainCard>
+      {!isEmbedded && (
+        <MainCard>
+          <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="scrollable" allowScrollButtonsMobile>
+            <Tab label="التوريدات" />
+            <Tab label="المدفوعات" />
+            {(canSupply || canPay) && <Tab label="إضافة حركة" />}
+          </Tabs>
+        </MainCard>
+      )}
       {tab < 2 && (
-        <MainCard sx={{ mt: 2 }} title={tab === 0 ? 'تفاصيل التوريدات والالتزامات التخصصية' : 'تفاصيل المدفوعات'}>
+        <Box sx={{ mt: isEmbedded ? 0 : 2 }}>
+        <MainCard title={tab === 0 ? 'تفاصيل التوريدات والالتزامات التخصصية' : 'تفاصيل المدفوعات'}>
           {tab === 0 ? (
             <>
               {obligations.length > 0 && (
@@ -732,6 +756,7 @@ export default function SupplierDetails({ fixedSupplierId, fixedProjectId, onFin
           <HistoricalAccountDetails type="suppliers" id={id} projectId={isEmbedded ? fixedProjectId : undefined} kind={tab === 0 ? 'works' : 'settlements'}
             emptyText={tab === 0 && !supplies.length ? 'لا توجد توريدات.' : tab === 1 && !payments.length ? 'لا توجد مدفوعات.' : undefined} />
         </MainCard>
+        </Box>
       )}
       {tab === 2 && (
         <Grid container spacing={2} sx={{ mt: 0.5 }}>

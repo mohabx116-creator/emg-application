@@ -313,8 +313,8 @@ async function run() {
     await waitFor(`window.location.pathname !== '/login'`, 15000);
     log('Logged in successfully');
 
-    // 2. SupplierDetails: Payment resolution (reallocation with targetEntityType + targetEntityId) & credit consumption
-    await nav(`/emg/suppliers/${data.supplier.id}`);
+    // 2. Level 3 Supplier Project Account: Payment resolution (reallocation with targetEntityType + targetEntityId) & credit consumption
+    await nav(`/emg/suppliers/${data.supplier.id}/projects/${data.project.id}`);
     await waitFor(`document.body.innerText.includes('مورد اختبار PRO-04')`, 15000);
     // Switch to Payments tab
     await evalJs(`([...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.includes('المدفوعات')))?.click()`);
@@ -368,10 +368,9 @@ async function run() {
     results.supplierCreditConsume = 'PASS';
     log('Supplier credit consumption PASS');
 
-    // 3. ContractorStatements: verify shared FinancialResolutionDialog on posted contractor payment (no technical terms)
-    await nav('/emg/contractor-statements');
+    // 3. Level 3 Contractor Project Account: verify shared FinancialResolutionDialog on posted contractor payment (no technical terms)
+    await nav(`/emg/contractors/${data.contractor.id}/projects/${data.project.id}`);
     await waitFor(`document.body.innerText.includes('مقاول اختبار PRO-04')`, 15000);
-    await evalJs(`([...document.querySelectorAll('button,div,td,h4,h5,h6,p,span')].find(el => el.textContent?.trim() === 'مقاول اختبار PRO-04'))?.click()`);
     await waitFor(`document.body.innerText.includes('المدفوعات') || document.body.innerText.includes('السداد')`, 10000);
     await evalJs(`([...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.includes('المدفوعات') || t.textContent.includes('السداد')))?.click()`);
     await waitFor(`document.body.innerText.includes('معالجة الدفعة')`, 10000);

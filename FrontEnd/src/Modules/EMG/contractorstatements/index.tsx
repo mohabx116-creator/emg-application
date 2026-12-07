@@ -124,12 +124,14 @@ import PartiesAccountTable from '../PartyAccounts/PartiesAccountTable';
 type ContractorStatementsProps = {
   fixedContractorId?: number;
   fixedProjectId?: number;
+  controlledTab?: number;
   onFinancialMutation?: () => void;
 };
 
 export default function ContractorStatements({
   fixedContractorId,
   fixedProjectId,
+  controlledTab,
   onFinancialMutation
 }: ContractorStatementsProps = {}) {
   const isEmbedded = Number.isInteger(fixedContractorId) && Number(fixedContractorId) > 0 && Number.isInteger(fixedProjectId) && Number(fixedProjectId) > 0;
@@ -163,7 +165,8 @@ export default function ContractorStatements({
 
   // Selected contractor detail view
   const [selectedContractorId, setSelectedContractorId] = useState<number | null>(isEmbedded ? Number(fixedContractorId) : null);
-  const [detailTab, setDetailTab] = useState(0);
+  const [internalDetailTab, setDetailTab] = useState(0);
+  const detailTab = controlledTab ?? internalDetailTab;
 
   // Detail sub-data for selected contract
   const [selectedContractId, setSelectedContractId] = useState<number>(0);
@@ -251,6 +254,12 @@ export default function ContractorStatements({
     setSelectedContractorId(Number(fixedContractorId));
     setProjectFilter(Number(fixedProjectId));
     setNewContractProjectId(Number(fixedProjectId));
+    setPaymentOpen(false);
+    setAddContractOpen(false);
+    setCreateStmtOpen(false);
+    setResolutionPayment(null);
+    setResolutionStatement(null);
+    setResolutionPreview(null);
   }, [isEmbedded, fixedContractorId, fixedProjectId]);
 
   useEffect(() => {
@@ -962,8 +971,8 @@ export default function ContractorStatements({
 
     return (
       <Box sx={{ pb: isEmbedded ? 0 : 4 }}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', sm: 'center' }} spacing={1.5} sx={{ mb: 2.5 }}>
-          {!isEmbedded ? (
+        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent={isEmbedded ? 'flex-end' : 'space-between'} alignItems={{ xs: 'stretch', sm: 'center' }} spacing={1.5} sx={{ mb: 2 }}>
+          {!isEmbedded && (
             <Stack direction="row" spacing={1.5} alignItems="center">
               <Button
                 variant="outlined"
@@ -988,10 +997,6 @@ export default function ContractorStatements({
                 </Typography>
               </Box>
             </Stack>
-          ) : (
-            <Typography variant="h3" sx={{ fontWeight: 850 }}>
-              العمليات التشغيلية والكشوف والعقود
-            </Typography>
           )}
 
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -1061,22 +1066,24 @@ export default function ContractorStatements({
         </Grid>
         )}
 
-        {/* 4 Clean Tabs */}
-        <MainCard content={false} sx={{ borderRadius: 3, overflow: 'hidden' }}>
-          <Tabs
-            value={detailTab}
-            onChange={(_, v) => setDetailTab(v)}
-            variant="scrollable"
-            scrollButtons="auto"
-            sx={{ borderBottom: 1, borderColor: 'divider', px: 1.5 }}
-          >
-            <Tab label="نظرة عامة على الحساب" sx={{ fontWeight: 700 }} />
-            <Tab label={`الكشوف (${cStatements.length})`} sx={{ fontWeight: 700 }} />
-            <Tab label={`العقود وبنود الأعمال (${cContracts.length})`} sx={{ fontWeight: 700 }} />
-            <Tab label="المدفوعات" sx={{ fontWeight: 700 }} />
-          </Tabs>
+        {/* 4 Clean Tabs (hidden when embedded in unified Level 3 tabs) */}
+        <Box sx={isEmbedded ? undefined : { borderRadius: 3, overflow: 'hidden', border: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
+          {!isEmbedded && (
+            <Tabs
+              value={detailTab}
+              onChange={(_, v) => setDetailTab(v)}
+              variant="scrollable"
+              scrollButtons="auto"
+              sx={{ borderBottom: 1, borderColor: 'divider', px: 1.5 }}
+            >
+              <Tab label="نظرة عامة على الحساب" sx={{ fontWeight: 700 }} />
+              <Tab label={`الكشوف (${cStatements.length})`} sx={{ fontWeight: 700 }} />
+              <Tab label={`العقود وبنود الأعمال (${cContracts.length})`} sx={{ fontWeight: 700 }} />
+              <Tab label="المدفوعات" sx={{ fontWeight: 700 }} />
+            </Tabs>
+          )}
 
-          <Box sx={{ p: { xs: 2, sm: 2.5 } }}>
+          <Box sx={{ p: isEmbedded ? 0 : { xs: 2, sm: 2.5 } }}>
             {/* TAB 0: Account Overview */}
             {detailTab === 0 && (
               <Stack spacing={2}>
@@ -1427,14 +1434,14 @@ export default function ContractorStatements({
               </Stack>
             )}
           </Box>
-        </MainCard>
+        </Box>
 
       <Dialog open={paymentOpen} onClose={() => !paymentLock.current && setPaymentOpen(false)} fullWidth maxWidth="xs" fullScreen={downSM}>
         <DialogTitle>تسجيل دفعة مقاول</DialogTitle>
         <DialogContent dividers>
           {error && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
           <Stack spacing={2} sx={{ pt: 1 }}>
-            <FormControl fullWidth size="small">
+            <FormControl fullWidth size="small" disabled={isEmbedded}>
               <InputLabel>المشروع</InputLabel>
               <Select
                 value={paymentProjectId}

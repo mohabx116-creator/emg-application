@@ -17,7 +17,11 @@ async function main() {
         const page = await context.newPage();
         if (payment) {
           const { module, id, endpoint } = payment;
-          const route = {supplier:'suppliers/' + id, site:'site-movements/' + id, contractor:'contractor-statements'}[module];
+          const route = {
+            supplier: 'suppliers/' + id + '/projects/' + project,
+            site: 'site-movements/' + id,
+            contractor: 'contractors/' + id + '/projects/' + project
+          }[module];
           await page.goto(origin + '/emg/' + route);
           let form;
           async function select(combo, option) {
@@ -31,8 +35,7 @@ async function main() {
             await page.locator('li[role="option"][data-value^="source:supplier-supply:"]').filter({hasText:'Materials'}).click();
           } else {
             if (module === 'contractor') {
-              if (width === 390) await page.getByRole('button',{name:'فتح حساب المقاول'}).click();
-              else await page.getByText('Oracle B contractor',{exact:true}).first().click();
+              await page.getByRole('tab', { name: 'نظرة عامة على الحساب' }).click();
             }
             await page.getByRole('button',{name:module === 'contractor' ? 'تسجيل دفعة' : 'تسجيل تسوية',exact:true}).click();
             form = page.getByRole('dialog');
