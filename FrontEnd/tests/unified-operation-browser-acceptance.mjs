@@ -399,10 +399,7 @@ try {
   const uiTargetItem = await apiReq(`contractors/contracts/${uiContract.id}/items`, 'POST', { description: 'UI contractor replacement', unit: 'm', approvedQuantity: 1, unitRate: 30000 });
   const uiTargetEligible = (await apiReq(`contractors/contracts/${uiContract.id}/eligible-work`)).find((row) => row.sourceEntityType === 'site-movement' && row.sourceEntityId === uiTargetWork.id && !row.alreadyUsed);
   assert.ok(uiTargetEligible, 'replacement contractor work must be eligible before credit target creation');
-  const uiTarget = await apiReq('contractors/statements/draft', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiTargetItem.id, sourceEntityType: uiTargetEligible.sourceEntityType, sourceEntityId: uiTargetEligible.sourceEntityId, quantity: uiTargetEligible.quantity, unitRate: uiTargetEligible.unitRate, sourceReference: uiTargetEligible.sourceReference }] });
-  await apiReq(`workflow/contractor-statement/${uiTarget.id}/إرسال`, 'POST', { notes: 'UI contractor acceptance' });
-  await apiReq(`workflow/contractor-statement/${uiTarget.id}/اعتماد`, 'POST', { notes: 'UI contractor acceptance' });
-  await apiReq(`workflow/contractor-statement/${uiTarget.id}/ترحيل`, 'POST', { notes: 'UI contractor acceptance' });
+  const uiTarget = await apiReq('contractors/statements', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiTargetItem.id, sourceEntityType: uiTargetEligible.sourceEntityType, sourceEntityId: uiTargetEligible.sourceEntityId, quantity: uiTargetEligible.quantity, unitRate: uiTargetEligible.unitRate, sourceReference: uiTargetEligible.sourceReference }] });
   await page.reload({ waitUntil: 'networkidle' });
   await page.getByText(/ZZZ PRO-04A UI contractor/).first().waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('tab', { name: /الكشوف/ }).click();
