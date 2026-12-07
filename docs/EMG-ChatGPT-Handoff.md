@@ -309,3 +309,12 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - Extended `AdvanceLedger.Totals[*]` with additive `Liquidity` details sourced from existing final-account, confirmed-custody, allocation and reservation readers. Added optional `currency` filtering to the ledger while preserving existing endpoint response fields.
 - The available workbook was identified by its full filename and matched the audited Q315 controls: `دفعات تحت الحساب!J148=9,936,400`, `K151=10,300,020`, `O150=7,985,420`, `Q150=18,056 USD`.
 - Focused allocation tests remain 3/3 PASS; full PostgreSQL PRO-08 numerical/concurrency and XLSX export acceptance are still required before claiming complete PRO-08 acceptance.
+
+## 2026-12-08 — PRO-08.3 correction slice
+
+- Fixed portfolio ledger aggregation so serialized portfolio responses retain populated `Liquidity` objects and nullable unknown values.
+- Separated effective settlements from actual outgoing custody payments; reservation deliveries count as effective settlement while reservation funding remains physical outgoing cash.
+- Restricted unallocated receipt capacity to posted `AdvancePayment` receipts minus active allocations, excluding direct-owner settlements and historical schedules.
+- Added allocation precision/decimal(18,2) and persisted-limit checks, posted-source eligibility for correction, and immutable creation audit attribution.
+- Disposable PostgreSQL concurrency allocation test: 1/1 PASS. Focused allocation suite: 3/3 PASS. Release build: PASS.
+- Full PRO-08 numerical HTTP/XLSX campaign remains pending; no acceptance claim is made for skipped PostgreSQL HTTP or XLSX gates.
