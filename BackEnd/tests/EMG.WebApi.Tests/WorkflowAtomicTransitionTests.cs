@@ -38,6 +38,7 @@ public sealed class WorkflowAtomicTransitionTests
             await setup.SaveChangesAsync();
             var contract = new ContractorContract { ProjectId = project.Id, ContractorId = contractor.Id, ContractNumber = "QA-C-1", Currency = "EGP" };
             setup.ContractorContracts.Add(contract);
+            setup.UserProjectAssignments.Add(new EMG.Domain.Security.UserProjectAssignment { UserId = custodian.Id, ProjectId = project.Id, IsActive = true });
             await setup.SaveChangesAsync();
             AddEntities(setup, project.Id, supplier.Id, contractor.Id, contract.Id, custodian.Id);
             await setup.SaveChangesAsync();
@@ -115,7 +116,7 @@ public sealed class WorkflowAtomicTransitionTests
         db.SiteMovements.Add(new SiteMovement { ProjectId = projectId, Description = "حركة QA", MovementType = "مصروفات", ExpenseCategory = "الموقع", TotalAmount = 10, Status = "للمراجعة" });
         db.AdvancePayments.Add(new AdvancePayment { ProjectId = projectId, ClientName = "عميل QA", PayerName = "دافع QA", Amount = 100, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل" });
         db.ContractorStatements.Add(new ContractorStatement { ProjectId = projectId, ContractorId = contractorId, ContractId = contractId, Currency = "EGP", PeriodFrom = DateTime.UtcNow.Date, PeriodTo = DateTime.UtcNow.Date, GrossAmount = 50, NetAmount = 50, Status = "مرحّل" });
-        db.CustodyTransfers.Add(new CustodyTransfer { ProjectId = projectId, Currency = "EGP", Amount = 10, FromCustodianId = null, ToCustodianId = custodianId, Reference = "QA-TR-1", TransferDate = DateTime.UtcNow.Date, Status = "للمراجعة" });
+        db.CustodyTransfers.Add(new CustodyTransfer { ProjectId = projectId, Currency = "EGP", Amount = 10, FromCustodianId = null, ToCustodianId = custodianId, CreatedByUserId = custodianId, Reference = "QA-TR-1", TransferDate = DateTime.UtcNow.Date, Status = "للمراجعة" });
     }
 
     private static async Task<IReadOnlyList<(string EntityType, int EntityId)>> GetActiveCancellationEntityIds(string connectionString)
