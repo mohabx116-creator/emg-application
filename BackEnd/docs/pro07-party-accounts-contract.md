@@ -213,6 +213,15 @@ Release `dotnet test` filtered to `PartyAccountProjectionTests`: 2 passed, 0 fai
 
 This checkpoint does not include frontend changes, production access or deployment. The reservation endpoints and additive migration are implemented locally; acceptance remains required before frontend integration.
 
+## PRO-07.1-D reservation account fields
+
+Level 3 supplier accounts include reservation funding and delivery rows. The
+XLSX export labels `تمويل الحجز المقيد`, `المستهلك من الحجز` and
+`الرصيد المقيد المتبقي` separately from ordinary available credit, liabilities,
+receivables and cash payments. Reservation funding is actual cash once;
+deliveries settle linked obligations without additional cash. Level 1 and Level
+2 remain read-only and do not expose funding or consumption actions.
+
 ## Supplier material reservations
 
 Supplier account readers expose reservation funding separately from effective

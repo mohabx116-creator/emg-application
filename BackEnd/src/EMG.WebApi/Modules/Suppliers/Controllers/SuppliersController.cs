@@ -212,6 +212,18 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
         catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
     }
 
+    [HttpPost("{supplierId:int}/reservations/{reservationId:int}/deliveries/{deliveryId:int}/reverse")]
+    [PermissionAuthorize("transactions.cancel")]
+    public async Task<IActionResult> ReverseReservationDelivery(int supplierId, int reservationId, int deliveryId, [FromBody] CancelReservationRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var value = await ReservationService.ReverseDeliveryAsync(supplierId, reservationId, deliveryId, request.Reason, CurrentUserId() ?? 0, await HasGlobalProjectAccess("transactions.cancel", ct), ct);
+            return value is null ? NotFound() : Ok(value);
+        }
+        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+    }
+
     [HttpPost("{supplierId:int}/reservations/{reservationId:int}/cancel")]
     [PermissionAuthorize("transactions.cancel")]
     public async Task<IActionResult> CancelReservation(int supplierId, int reservationId, [FromBody] CancelReservationRequest request, CancellationToken ct)

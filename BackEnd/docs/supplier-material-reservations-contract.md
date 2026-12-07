@@ -14,6 +14,7 @@ Endpoints (all require authentication and effective project scope):
 - `POST /api/suppliers/{supplierId}/reservations/{reservationId}/deliveries` (`suppliers.supplies-create`)
 - `POST /api/suppliers/{supplierId}/reservations/{reservationId}/refund` (`transactions.cancel`)
 - `POST /api/suppliers/{supplierId}/reservations/{reservationId}/cancel` (`transactions.cancel`)
+- `POST /api/suppliers/{supplierId}/reservations/{reservationId}/deliveries/{deliveryId}/reverse` (`transactions.cancel`)
 
 The current supplier payment contract supports EGP. Fixed-quantity reservations
 must retain their original unit price. Unused balance must be refunded before a
@@ -35,3 +36,19 @@ actual recipient through the canonical financial-resolution model.
 `remainingFundedAmount` and `reservedQuantity` are restricted reservation
 balances, not unrestricted credit, receivables, owner funding or additional cash.
 Historical records are not inferred or reclassified by this feature.
+
+Delivery reversal is an audited status transition. It restores the restricted
+reservation balance and quantity, cancels the linked supply, and creates no cash
+refund or new payment. Repeated reversal is rejected. Funding and consumption
+actions are available only in the project-specific supplier account; Level 1 and
+Level 2 account views are read-only.
+
+## Acceptance evidence
+
+`BackEnd/tests/acceptance/supplier_material_reservations_http.py` was executed
+against a fresh disposable PostgreSQL database and the Release API with real
+CSRF/session authentication. It passed monetary funding and two deliveries,
+unused refund, fixed-price enforcement, delivery reversal and the project XLSX
+reservation-field check. The temporary database, API process and container were
+removed after execution. The four required GitHub workflows also passed on the
+implementation SHA before this final D2 documentation/fix commit.

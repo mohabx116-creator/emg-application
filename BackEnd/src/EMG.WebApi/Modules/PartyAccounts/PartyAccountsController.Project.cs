@@ -92,6 +92,10 @@ public sealed partial class PartyAccountsController
                 ($"العملة — {current.Currency} — المبالغ المستردة", cash?.ActualRefunded ?? 0m), ($"العملة — {current.Currency} — صافي المدفوع النقدي", cash?.NetCashPaid ?? 0m),
                 ($"العملة — {current.Currency} — الرصيد الدائن المتاح", current.AvailableCredit), ($"العملة — {current.Currency} — علينا", current.OwedByCompany), ($"العملة — {current.Currency} — لينا", current.OwedToCompany)
             };
+            var reservationPosition = account.Items.Where(i => (i.Category is "reservations" or "reservation-deliveries") && i.Currency == current.Currency).ToArray();
+            var funded = reservationPosition.Where(i => i.Category == "reservations").Sum(i => i.Amount);
+            var consumed = reservationPosition.Where(i => i.Category == "reservation-deliveries").Sum(i => i.Amount);
+            summary = [..summary, ($"العملة — {current.Currency} — تمويل الحجز المقيد", funded), ($"العملة — {current.Currency} — المستهلك من الحجز", consumed), ($"العملة — {current.Currency} — الرصيد المقيد المتبقي", funded - consumed)];
             foreach (var item in summary) { sheet.Cell(row,1).Value = item.Label; sheet.Cell(row,2).Value = item.Value; row++; }
         }
         row++;

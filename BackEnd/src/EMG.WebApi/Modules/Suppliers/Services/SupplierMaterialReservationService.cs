@@ -113,6 +113,26 @@ public sealed class SupplierMaterialReservationService(EmgDbContext db)
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return ToDto(r);
     }
 
+    public async Task<SupplierMaterialReservationDto?> ReverseDeliveryAsync(int supplierId, int reservationId, int deliveryId, string reason, int userId, bool global, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("سبب عكس الاستلام مطلوب.");
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var reservation = await db.SupplierMaterialReservations.Include(r => r.Deliveries).SingleOrDefaultAsync(r => r.Id == reservationId && r.SupplierId == supplierId, ct);
+        var delivery = reservation?.Deliveries.SingleOrDefault(d => d.Id == deliveryId);
+        if (reservation is null || delivery is null) return null;
+        if (!global && !await db.GrantedAsync(userId, "transactions.cancel", reservation.ProjectId, ct, delivery.Amount)) return null;
+        await CustodyAssignmentGuard.LockProjectAsync(db, reservation.ProjectId, ct);
+        if (delivery.Status == "ملغى") throw new InvalidOperationException("تم عكس هذا الاستلام من قبل.");
+        var supply = await db.SupplierSupplies.SingleAsync(s => s.Id == delivery.SupplierSupplyId, ct);
+        if (supply.Status == "ملغى") throw new InvalidOperationException("التوريدة المرتبطة ملغاة بالفعل.");
+        supply.Status = "ملغى"; delivery.Status = "ملغى";
+        reservation.RemainingFundedAmount += delivery.Amount; reservation.ReceivedQuantity -= delivery.Quantity;
+        if (reservation.Status == "مغلق") reservation.Status = "فعّال";
+        db.SupplierMaterialReservationEvents.Add(new SupplierMaterialReservationEvent { ReservationId = reservationId, EventType = "delivery-reversed", Amount = delivery.Amount, Quantity = delivery.Quantity, Notes = reason.Trim(), CreatedByUserId = userId });
+        db.WorkflowActions.Add(new WorkflowAction { EntityType = "supplier-material-reservation-delivery", EntityId = deliveryId, Action = "عكس استلام حجز خامة", FromStatus = "مرحّل", ToStatus = "ملغى", UserId = userId, Notes = reason.Trim() });
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return ToDto(reservation);
+    }
+
     public async Task<bool> CancelAsync(int supplierId, int id, string reason, int userId, bool global, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("سبب الإلغاء مطلوب.");
