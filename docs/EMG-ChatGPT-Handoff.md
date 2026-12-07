@@ -250,3 +250,8 @@ evidence are complete.
 ## 2026-12-07 — PRO-07.3-E Linux browser checkpoint
 
 Independent guarded browser acceptance passed 9/9 on `efaf957650786d5113eb4d032b96228014b0a1f6`, all four workflows green. Permanent Ubuntu QA job replaces the Windows file-lock blocker. See `docs/PRO-07-Integrated-Acceptance.md` for exact logs, artifacts and remaining evidence limitations. Browser gate closed; do not claim unconditional integrated acceptance until remaining mandatory evidence is closed or explicitly deferred by owner. No deployment. Deployed roadmap remains 7/14 (50%). Next: close missing evidence, then authorized PRO-07.4 deployment, then PRO-08.
+
+
+## Owner-approved direct execution rule (2026-12-07)
+
+ChatGPT must execute tasks directly whenever its available tools, access and permissions allow safe completion, including repository edits, tests, CI diagnosis, documentation and verification. Do not delegate to Codex or Antigravity merely by convention or require the owner to relay prompts. Delegate only when a concrete capability/access limitation makes direct execution impractical; explain that limitation. Preserve all existing acceptance, scope, security, concurrency and explicit production authorization requirements. Coordinate to avoid concurrent conflicting edits. Report actual evidence and remaining blockers, never assumed success.
