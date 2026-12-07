@@ -12,7 +12,7 @@ public static class AuthRateLimiting
             context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             _ => new FixedWindowRateLimiterOptions
             {
-                PermitLimit = context.RequestServices.GetRequiredService<IConfiguration>().GetValue("Security:AuthRateLimit", 5),
+                PermitLimit = context.RequestServices.GetService<IConfiguration>()?.GetValue("Security:AuthRateLimit", 5) ?? 5,
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0,
                 AutoReplenishment = true
