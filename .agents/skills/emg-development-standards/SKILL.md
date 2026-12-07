@@ -55,3 +55,8 @@ Before writing a task prompt or changing code:
 ## Owner-approved direct execution rule (2026-12-07)
 
 ChatGPT must execute tasks directly whenever its available tools, access and permissions allow safe completion, including repository edits, tests, CI diagnosis, documentation and verification. Do not delegate to Codex or Antigravity merely by convention or require the owner to relay prompts. Delegate only when a concrete capability/access limitation makes direct execution impractical; explain that limitation. Preserve all existing acceptance, scope, security, concurrency and explicit production authorization requirements. Coordinate to avoid concurrent conflicting edits. Report actual evidence and remaining blockers, never assumed success.
+
+
+## Owner decision — 2026-12-07 (supersedes conflicting earlier workflow rules)
+
+EMG uses direct action permissions and authorized project scope. No financial amount caps, mandatory manager approvals, review queues, or approval steps anywhere in the system. Authorized operations post directly, with atomic accounting, custody validation, audit attribution, concurrency protection and correction/cancellation permissions preserved. Reservation deliveries must recognize obligations and consume restricted funding atomically upon authorized submission, without separate approval. Audit existing approval-dependent paths across all modules; remove obsolete approval UI and enforcement safely, preserve historical audit records, and explicitly reconcile legacy pending records without silently posting them. Update contracts and acceptance tests to this policy. Do not deploy without owner authorization. This decision supersedes prior approval/cap acceptance requirements.
