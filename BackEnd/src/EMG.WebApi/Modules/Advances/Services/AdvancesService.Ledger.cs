@@ -75,8 +75,42 @@ public sealed partial class AdvancesService
             {
                 var allocated = currencyTotal.Currency == "EGP" ? account.IncomingByCategory.Values.Sum()
                     : account.Sections.Where(s => s.Currency == currencyTotal.Currency).Sum(s => s.AllocatedFunding) + currencyTotal.OfficePayments;
-                totals.Add(new(currencyTotal.Currency,currencyTotal.Works,currencyTotal.Payments,
-                    currencyTotal.Currency == "EGP" && account.Sections.Any(s => s.FundingUnknown) ? null : allocated,currencyTotal.CashBalance));
+                var cash = account.ConfirmedCashMovements.SingleOrDefault(item => item.Currency == currencyTotal.Currency);
+                var activeAllocated = await db.AdvanceAllocations.AsNoTracking()
+                    .Where(item => item.Status == "فعّال" && item.AdvancePayment.ProjectId == id && item.AdvancePayment.Currency == currencyTotal.Currency &&
+                        (item.AdvancePayment.Status == "مرحّل" || item.AdvancePayment.Status == "معتمد"))
+                    .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
+                var directOwnerSettlements = directFunding.Where(item => item.ProjectId == id && item.Currency == currencyTotal.Currency).Sum(item => item.Amount);
+                var restrictedReservation = currencyTotal.Currency == "EGP"
+                    ? await db.SupplierMaterialReservations.AsNoTracking().Where(item => item.ProjectId == id && item.Currency == currencyTotal.Currency && item.Status == "فعّال")
+                        .SumAsync(item => (decimal?)item.RemainingFundedAmount, ct) ?? 0m
+                    : 0m;
+                var liquidity = new AdvanceLiquidityDetail(
+                    currencyTotal.Payments,
+                    cash?.OfficeReceipts ?? 0m,
+                    cash?.EngineerReceipts ?? 0m,
+                    cash?.UnattributedReceipts ?? 0m,
+                    directOwnerSettlements,
+                    activeAllocated,
+                    currencyTotal.Payments is decimal funding ? funding - activeAllocated : null,
+                    currencyTotal.Works,
+                    cash is null ? 0m : cash.RecordedExternalPayments + cash.EngineerPayments,
+                    cash is null ? 0m : cash.RecordedExternalPayments + cash.EngineerPayments,
+                    cash?.ActualRefundsToOffice ?? 0m,
+                    restrictedReservation,
+                    cash?.ConfirmedOfficePosition ?? 0m,
+                    cash?.ConfirmedEngineerPosition ?? 0m,
+                    cash is null ? 0m : cash.ConfirmedOfficePosition + cash.ConfirmedEngineerPosition,
+                    currencyTotal.CashBalance,
+                    currencyTotal.OfficeFee,
+                    currencyTotal.OfficePayments,
+                    account.HistoricalFundingUnknown,
+                    account.FinancialWarnings);
+                totals.Add(new AdvanceCurrencyTotal(currencyTotal.Currency,currencyTotal.Works,currencyTotal.Payments,
+                    currencyTotal.Currency == "EGP" && account.Sections.Any(s => s.FundingUnknown) ? null : allocated,currencyTotal.CashBalance)
+                {
+                    Liquidity = liquidity
+                });
             }
         }
         var portfolio = totals.GroupBy(t => t.Currency).Select(g => new AdvanceCurrencyTotal(g.Key,g.Sum(t => t.Works),

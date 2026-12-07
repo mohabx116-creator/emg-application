@@ -303,3 +303,9 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - Focused `AdvanceAllocationIntegrityTests`: 3 passed, 0 failed, 0 skipped. The PostgreSQL concurrency case remains environment-gated and is not claimed as passed.
 - Added the backend/frontend contract at `BackEnd/docs/pro08-funding-liquidity-contract.md` and the Excel evidence record at `docs/PRO-08-Excel-Evidence-and-Acceptance.md`.
 - Only one original workbook is available locally; `191.xlsx`, `Q315` and `عرابي.xlsx` are unavailable, so complete workbook parity is not certified.
+
+## 2026-12-08 — PRO-08.2 liquidity projection
+
+- Extended `AdvanceLedger.Totals[*]` with additive `Liquidity` details sourced from existing final-account, confirmed-custody, allocation and reservation readers. Added optional `currency` filtering to the ledger while preserving existing endpoint response fields.
+- The available workbook was identified by its full filename and matched the audited Q315 controls: `دفعات تحت الحساب!J148=9,936,400`, `K151=10,300,020`, `O150=7,985,420`, `Q150=18,056 USD`.
+- Focused allocation tests remain 3/3 PASS; full PostgreSQL PRO-08 numerical/concurrency and XLSX export acceptance are still required before claiming complete PRO-08 acceptance.

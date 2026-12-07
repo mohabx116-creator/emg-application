@@ -18,6 +18,8 @@ The existing funding ledger is the authoritative read model; no second ledger is
 
 `currency` is optional and currently accepts `EGP` or `USD`. Invalid values return `404` from the ledger action without exposing project data. Project scope is enforced before data is returned. A missing project assignment does not authorize access through a direct ID.
 
+`AdvanceLedger.Totals[*].Liquidity` is the additive canonical liquidity projection. It contains `recognizedOwnerFunding`, `officeReceipts`, `engineerReceipts`, `unattributedReceipts`, `directOwnerSettlements`, `activeAllocations`, `unallocatedReceiptCapacity`, `recognizedWorks`, `effectiveSettlements`, `actualOutgoingPayments`, `actualRefundsToOffice`, `restrictedMaterialReservationBalance`, `officeCash`, `engineerCash`, `combinedConfirmedCustody`, `clientAccountingBalance`, `officeFeeEntitlement`, `officeFeePayments`, `historicalFundingUnknown` and `warnings`. `officeCash`/`engineerCash` come from `ConfirmedCashMovements`; `clientAccountingBalance` is the existing accounting balance and must not be presented as physical cash.
+
 ## Financial semantics
 
 - `AdvanceSummary.Amount` is recognized receipt funding.

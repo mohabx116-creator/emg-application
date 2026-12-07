@@ -37,3 +37,5 @@ The API ledger and all allocation summaries count only active (`فعّال`) all
 ## Acceptance status
 
 Focused backend test: `AdvanceAllocationIntegrityTests` — 3 passed, 0 failed, 0 skipped. The disposable PostgreSQL concurrency test remains environment-gated when `EMG_P0_TEST_POSTGRES` is absent and is not counted as passed here. Full PRO-08 funding/custody/reservation acceptance and new Excel exports require a dedicated disposable PostgreSQL campaign and are not claimed by this document.
+
+The backend ledger now exposes additive per-currency liquidity details from the existing final-account and confirmed-custody readers, including active allocations, unallocated capacity, office/engineer cash, restricted reservation balance and historical warnings. No workbook cell meaning was changed.
