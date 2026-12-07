@@ -365,10 +365,7 @@ try {
   const uiEligible = await apiReq(`contractors/contracts/${uiContract.id}/eligible-work`);
   const uiEligibleWork = uiEligible.find((row) => row.sourceEntityType === 'site-movement' && row.sourceEntityId === uiWork.id && !row.alreadyUsed);
   assert.ok(uiEligibleWork, 'contractor source work must be eligible before UI statement creation');
-  const uiStatement = await apiReq('contractors/statements/draft', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: uiEligibleWork.sourceEntityType, sourceEntityId: uiEligibleWork.sourceEntityId, quantity: uiEligibleWork.quantity, unitRate: uiEligibleWork.unitRate, sourceReference: uiEligibleWork.sourceReference }] });
-  await apiReq(`workflow/contractor-statement/${uiStatement.id}/إرسال`, 'POST', { notes: 'UI contractor acceptance' });
-  await apiReq(`workflow/contractor-statement/${uiStatement.id}/اعتماد`, 'POST', { notes: 'UI contractor acceptance' });
-  await apiReq(`workflow/contractor-statement/${uiStatement.id}/ترحيل`, 'POST', { notes: 'UI contractor acceptance' });
+  const uiStatement = await apiReq('contractors/statements', 'POST', { projectId: contractorProject.id, contractorId: uiContractor.id, contractId: uiContract.id, periodFrom: '2026-12-01', periodTo: '2026-12-31', currency: 'EGP', lines: [{ contractItemId: uiItem.id, sourceEntityType: uiEligibleWork.sourceEntityType, sourceEntityId: uiEligibleWork.sourceEntityId, quantity: uiEligibleWork.quantity, unitRate: uiEligibleWork.unitRate, sourceReference: uiEligibleWork.sourceReference }] });
   await apiReq(`contractors/${uiContractor.id}/payments`, 'POST', { projectId: contractorProject.id, contractorStatementId: uiStatement.id, amount: 40000, currency: 'EGP', paymentSource: 'مكتب', reference: 'PRO04A-C-P' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/emg/contractors/${uiContractor.id}/projects/${contractorProject.id}`, { waitUntil: 'networkidle' });

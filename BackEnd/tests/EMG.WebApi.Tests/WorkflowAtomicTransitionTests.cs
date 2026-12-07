@@ -29,60 +29,44 @@ public sealed class WorkflowAtomicTransitionTests
             await setup.Database.EnsureCreatedAsync();
             var project = new Project { Name = "QA Workflow", Code = $"QA-WF-{Guid.NewGuid():N}", OfficeSharePercentage = 10 };
             var supplier = new Supplier { Name = $"QA Supplier {Guid.NewGuid():N}", SupplierType = "مورد" };
+            var contractor = new Contractor { Name = $"QA Contractor {Guid.NewGuid():N}" };
             setup.Projects.Add(project);
             setup.Suppliers.Add(supplier);
+            setup.Contractors.Add(contractor);
             await setup.SaveChangesAsync();
-            AddEntities(setup, project.Id, supplier.Id);
+            var contract = new ContractorContract { ProjectId = project.Id, ContractorId = contractor.Id, ContractNumber = "QA-C-1", Currency = "EGP" };
+            setup.ContractorContracts.Add(contract);
+            await setup.SaveChangesAsync();
+            AddEntities(setup, project.Id, supplier.Id, contractor.Id, contract.Id);
             await setup.SaveChangesAsync();
         }
 
         try
         {
-            foreach (var (entityType, entityId) in await GetEntityIds(connectionString))
+            foreach (var (entityType, entityId) in await GetActiveCancellationEntityIds(connectionString))
             {
                 var gate = new StatusReadGate(entityType);
-                var action = entityType == "supplier-supply" ? "قبول فني" : "اعتماد";
-                var expectedStatus = entityType == "supplier-supply" ? "مقبول فنياً" : "معتمد";
                 var results = await Task.WhenAll(
-                    Execute(connectionString, notificationSpy, gate, entityType, entityId, action),
-                    Execute(connectionString, notificationSpy, gate, entityType, entityId, action));
+                    Execute(connectionString, notificationSpy, gate, entityType, entityId, "إلغاء"),
+                    Execute(connectionString, notificationSpy, gate, entityType, entityId, "إلغاء"));
 
                 Assert.Equal(1, results.Count(result => result.Success));
                 Assert.True(results.Count(result => result.ConcurrencyConflict) == 1,
                     $"{entityType}/{entityId}: {string.Join(", ", results)}");
                 await using var verify = CreateContext(connectionString);
-                Assert.Equal(expectedStatus, await ReadStatus(verify, entityType, entityId));
-                Assert.Equal(1, await verify.WorkflowActions.CountAsync(item => item.EntityType == entityType && item.EntityId == entityId && item.Action == action));
+                Assert.Equal("ملغى", await ReadStatus(verify, entityType, entityId));
+                Assert.Equal(1, await verify.WorkflowActions.CountAsync(item => item.EntityType == entityType && item.EntityId == entityId && item.Action == "إلغاء"));
             }
 
-            var posting = await GetEntityIds(connectionString);
-            var siteMovementId = posting.Single(item => item.EntityType == "site-movement").EntityId;
-            await using (var reset = CreateContext(connectionString))
-            {
-                await reset.SiteMovements.Where(item => item.Id == siteMovementId).ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, "معتمد"));
-                await reset.WorkflowActions.Where(item => item.EntityType == "site-movement" && item.EntityId == siteMovementId).ExecuteDeleteAsync();
-            }
-
-            var postGate = new StatusReadGate("site-movement");
-            var postResults = await Task.WhenAll(
-                Execute(connectionString, notificationSpy, postGate, "site-movement", siteMovementId, "ترحيل"),
-                Execute(connectionString, notificationSpy, postGate, "site-movement", siteMovementId, "ترحيل"));
-            Assert.Equal(1, postResults.Count(result => result.Success));
-            Assert.Equal(1, postResults.Count(result => result.ConcurrencyConflict));
-            await using (var verifyPost = CreateContext(connectionString))
-            {
-                Assert.Equal("مرحّل", await ReadStatus(verifyPost, "site-movement", siteMovementId));
-                Assert.Equal(1, await verifyPost.WorkflowActions.CountAsync(item => item.EntityType == "site-movement" && item.EntityId == siteMovementId && item.Action == "ترحيل"));
-            }
-
+            var siteMovementId = (await GetEntityIds(connectionString)).Single(item => item.EntityType == "site-movement").EntityId;
             await using (var invalid = CreateContext(connectionString))
             {
-                await invalid.SiteMovements.Where(item => item.Id == siteMovementId).ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, "مرحّل"));
                 var service = new WorkflowService(invalid, notificationSpy);
                 Assert.Null(await service.ExecuteAsync("site-movement", siteMovementId, "اعتماد", null, 1, true, CancellationToken.None));
+                Assert.Null(await service.ExecuteAsync("site-movement", siteMovementId, "ترحيل", null, 1, true, CancellationToken.None));
             }
 
-            Assert.Equal(9, notificationSpy.Count);
+            Assert.Equal(2, notificationSpy.Count);
         }
         finally
         {
@@ -124,16 +108,22 @@ public sealed class WorkflowAtomicTransitionTests
         return new EmgDbContext(options.Options);
     }
 
-    private static void AddEntities(EmgDbContext db, int projectId, int supplierId)
+    private static void AddEntities(EmgDbContext db, int projectId, int supplierId, int contractorId, int contractId)
     {
         db.SiteMovements.Add(new SiteMovement { ProjectId = projectId, Description = "حركة QA", MovementType = "مصروفات", ExpenseCategory = "الموقع", TotalAmount = 10, Status = "للمراجعة" });
-        db.ExcavationRecords.Add(new ExcavationRecord { ProjectId = projectId, Description = "حفر QA", AccountCategory = "العرب", CalculationMethod = "كمية مباشرة", CalculatedQuantity = 1, Unit = "م3", UnitPrice = 10, TotalAmount = 10, Status = "للمراجعة" });
-        db.ConcreteRecords.Add(new ConcreteRecord { ProjectId = projectId, Description = "خرسانة QA", ConcreteType = "مسلحة", ElementType = "قاعدة", Quantity = 1, Unit = "م3", UnitPrice = 10, TotalAmount = 10, Status = "للمراجعة" });
-        db.SteelRecords.Add(new SteelRecord { ProjectId = projectId, Description = "حديد QA", OperationType = "توريد حديد", AccountCategory = "الحديد", Quantity = 1, Unit = "طن", UnitPrice = 10, TotalAmount = 10, Status = "للمراجعة" });
-        db.FinishingRecords.Add(new FinishingRecord { ProjectId = projectId, Description = "مباني QA", WorkType = "مباني", AccountCategory = "المباني", Quantity = 1, Unit = "م2", UnitPrice = 10, TotalAmount = 10, Status = "للمراجعة" });
-        db.AdvancePayments.Add(new AdvancePayment { ProjectId = projectId, ClientName = "عميل QA", PayerName = "دافع QA", Amount = 10, Status = "للمراجعة" });
-        db.SupplierSupplies.Add(new SupplierSupply { ProjectId = projectId, SupplierId = supplierId, ItemName = "خامة QA", SupplyType = "خامات", Unit = "وحدة", Quantity = 1, UnitPrice = 10, TotalAmount = 10, Status = "للمراجعة" });
-        db.SupplierPayments.Add(new SupplierPayment { ProjectId = projectId, SupplierId = supplierId, Amount = 10, PaymentMethod = "نقدي", Status = "للمراجعة" });
+        db.AdvancePayments.Add(new AdvancePayment { ProjectId = projectId, ClientName = "عميل QA", PayerName = "دافع QA", Amount = 100, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل" });
+        db.ContractorStatements.Add(new ContractorStatement { ProjectId = projectId, ContractorId = contractorId, ContractId = contractId, Currency = "EGP", PeriodFrom = DateTime.UtcNow.Date, PeriodTo = DateTime.UtcNow.Date, GrossAmount = 50, NetAmount = 50, Status = "مرحّل" });
+        db.CustodyTransfers.Add(new CustodyTransfer { ProjectId = projectId, Currency = "EGP", Amount = 10, Reference = "QA-TR-1", TransferDate = DateTime.UtcNow.Date, Status = "للمراجعة" });
+    }
+
+    private static async Task<IReadOnlyList<(string EntityType, int EntityId)>> GetActiveCancellationEntityIds(string connectionString)
+    {
+        await using var db = CreateContext(connectionString);
+        return new[]
+        {
+            ("contractor-statement", await db.ContractorStatements.Select(item => item.Id).SingleAsync()),
+            ("custody-transfer", await db.CustodyTransfers.Select(item => item.Id).SingleAsync())
+        };
     }
 
     private static async Task<IReadOnlyList<(string EntityType, int EntityId)>> GetEntityIds(string connectionString)
@@ -141,27 +131,15 @@ public sealed class WorkflowAtomicTransitionTests
         await using var db = CreateContext(connectionString);
         return new[]
         {
-            ("site-movement", await db.SiteMovements.Select(item => item.Id).SingleAsync()),
-            ("excavation", await db.ExcavationRecords.Select(item => item.Id).SingleAsync()),
-            ("concrete", await db.ConcreteRecords.Select(item => item.Id).SingleAsync()),
-            ("steel", await db.SteelRecords.Select(item => item.Id).SingleAsync()),
-            ("finishing", await db.FinishingRecords.Select(item => item.Id).SingleAsync()),
-            ("advance-payment", await db.AdvancePayments.Select(item => item.Id).SingleAsync()),
-            ("supplier-supply", await db.SupplierSupplies.Select(item => item.Id).SingleAsync()),
-            ("supplier-payment", await db.SupplierPayments.Select(item => item.Id).SingleAsync())
+            ("site-movement", await db.SiteMovements.Select(item => item.Id).SingleAsync())
         };
     }
 
     private static async Task<string?> ReadStatus(EmgDbContext db, string entityType, int id) => entityType switch
     {
         "site-movement" => await db.SiteMovements.Where(item => item.Id == id).Select(item => item.Status).SingleAsync(),
-        "excavation" => await db.ExcavationRecords.Where(item => item.Id == id).Select(item => item.Status).SingleAsync(),
-        "concrete" => await db.ConcreteRecords.Where(item => item.Id == id).Select(item => item.Status).SingleAsync(),
-        "steel" => await db.SteelRecords.Where(item => item.Id == id).Select(item => item.Status).SingleAsync(),
-        "finishing" => await db.FinishingRecords.Where(item => item.Id == id).Select(item => item.Status).SingleAsync(),
-        "advance-payment" => await db.AdvancePayments.Where(item => item.Id == id).Select(item => item.Status).SingleAsync(),
-        "supplier-supply" => await db.SupplierSupplies.Where(item => item.Id == id).Select(item => item.Status).SingleAsync(),
-        "supplier-payment" => await db.SupplierPayments.Where(item => item.Id == id).Select(item => item.Status).SingleAsync(),
+        "contractor-statement" => await db.ContractorStatements.Where(item => item.Id == id).Select(item => item.Status).SingleAsync(),
+        "custody-transfer" => await db.CustodyTransfers.Where(item => item.Id == id).Select(item => item.Status).SingleAsync(),
         _ => null
     };
 
@@ -258,13 +236,8 @@ public sealed class WorkflowAtomicTransitionTests
         private static string Table(string type) => type switch
         {
             "site-movement" => "site_movements",
-            "excavation" => "excavation_records",
-            "concrete" => "concrete_records",
-            "steel" => "steel_records",
-            "finishing" => "finishing_records",
-            "advance-payment" => "advance_payments",
-            "supplier-supply" => "supplier_supplies",
-            "supplier-payment" => "supplier_payments",
+            "contractor-statement" => "contractor_statements",
+            "custody-transfer" => "custody_transfers",
             _ => string.Empty
         };
 

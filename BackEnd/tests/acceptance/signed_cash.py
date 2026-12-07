@@ -283,11 +283,9 @@ def verify(api, container, database, browser):
     assert any(r["sourceEntityId"] == work and r["sourceEntityType"] == "site-movement" and not r["alreadyUsed"]
                for r in get(f"/contractors/contracts/{contract}/eligible-work"))
     line = dict(contractItemId=item, sourceEntityType="site-movement", sourceEntityId=work, quantity=1, unitRate=5000, sourceReference="B-install")
-    statement = post("/contractors/statements/draft", projectId=project, contractorId=contractor, contractId=contract,
+    statement = post("/contractors/statements", projectId=project, contractorId=contractor, contractId=contract,
                      periodFrom="2026-11-01", periodTo="2026-11-30", currency="EGP", lines=[line])
     sid = statement["id"]
-    for actor, action in [(post,"إرسال"), (reviewer_post,"اعتماد"), (reviewer_post,"ترحيل")]:
-        actor(f"/workflow/contractor-statement/{sid}/{action}", notes="Oracle B")
     assert statement["grossAmount"] == statement["netAmount"] == 5000
     balances(35000, 100000, 45000, 25000)
     engineer_payment("contractor", contractor, f"/contractors/{contractor}/payments", projectId=project,
