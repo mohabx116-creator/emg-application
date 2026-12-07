@@ -79,6 +79,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [ "${{ inputs.force_rebuild }}" = "true" ]; then
+            printf 'backend_exists=false\nfrontend_exists=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           tag="sha-${SOURCE_REF}"
           inspect_image() {
             image="$1"
