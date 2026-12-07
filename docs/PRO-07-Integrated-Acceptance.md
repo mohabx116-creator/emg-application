@@ -61,3 +61,57 @@ the synthetic project, and then exercises independent sessions for the
 monetary and fixed-quantity oracles, pending allocation fields, approval,
 rejection, refund, reversal and XLSX checks. Generated passwords exist only in
 process memory and are never committed.
+
+## PRO-07.3-C3 executed evidence
+
+The self-contained acceptance was executed on disposable PostgreSQL with a
+Release API on commit `cb898214429c65d7ce74c3a0be6fb9a6dee76961` using:
+
+```text
+python3 -m pip install --disable-pip-version-check --quiet openpyxl
+python3 tests/acceptance/supplier_material_reservations_http.py
+```
+
+The three synthetic identities were created through the supported administrator
+API, assigned to the synthetic project, and authenticated in independent cookie
+sessions. The creator created receipts, the separate accountant approver made
+financial decisions, and the restricted user was rejected with HTTP 403 for
+approval. Self-approval was exercised with the creator’s otherwise valid
+workflow and was rejected by the server; missing approval permission was tested
+separately with the restricted user.
+
+The authenticated oracle passed these persisted outcomes:
+
+| Check | Expected | Actual |
+|---|---:|---:|
+| Monetary receipt pending allocation | 200,000 EGP | 200,000 EGP |
+| Monetary approval consumed allocation | 200,000 EGP | 200,000 EGP |
+| Monetary remaining restricted funding | 800,000 EGP | 800,000 EGP |
+| Refund of unused monetary balance | 800,000 EGP | 800,000 EGP |
+| Post-refund net cash paid | 200,000 EGP | 200,000 EGP |
+| Fixed-quantity approved delivery | 5 units / 200,000 EGP | 5 units / 200,000 EGP |
+| Fixed-quantity reversal | 0 received / 1,000,000 EGP remaining | matched |
+
+The XLSX check now loads the returned workbook with `openpyxl`, verifies stored
+numeric cells for 1,000,000, 200,000 and 800,000 EGP, checks that the workbook
+has no external links, and retains the label/source assertions. It does not
+claim formula recalculation.
+
+The test also executed two independent concurrent monetary receipt requests;
+exactly one was accepted and the other returned a controlled 409/422 conflict.
+Duplicate approval and repeated reversal returned controlled 409 responses;
+pending cleanup and refund were completed only after pending rows were rejected.
+The persisted reservation/account responses confirmed pending rows did not post
+financial effects before approval.
+
+Final workflow evidence for this checkpoint (all on the exact same SHA) was:
+
+* [EMG CI](https://github.com/mohabx116-creator/emg-application/actions/runs/47829008297) — PASS
+* [Project Execution Monitoring Acceptance](https://github.com/mohabx116-creator/emg-application/actions/runs/47829008398) — PASS
+* [EMG Reporting Acceptance](https://github.com/mohabx116-creator/emg-application/actions/runs/47829008417) — PASS
+* [Unified Operation Entry PostgreSQL Acceptance](https://github.com/mohabx116-creator/emg-application/actions/runs/47829008457) — PASS, including the dedicated PRO-07.3-C job
+
+The acceptance remains limited to the disposable QA project. Production data,
+production credentials and original workbooks were not accessed. The original
+workbook corpus remains incomplete, so no complete historical workbook-parity
+claim is made.

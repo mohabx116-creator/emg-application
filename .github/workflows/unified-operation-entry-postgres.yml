@@ -440,6 +440,7 @@ jobs:
           nohup dotnet src/EMG.WebApi/bin/Release/net10.0/EMG.WebApi.dll >/tmp/emg-pro073c-api.log 2>&1 &
           for i in $(seq 1 60); do curl --fail --silent http://127.0.0.1:5139/api/health >/dev/null && break; sleep 1; done
           curl --fail --silent http://127.0.0.1:5139/api/health >/dev/null
+          python3 -m pip install --disable-pip-version-check --quiet openpyxl
           python3 tests/acceptance/supplier_material_reservations_http.py
       - name: Upload reservation API log
         if: always()

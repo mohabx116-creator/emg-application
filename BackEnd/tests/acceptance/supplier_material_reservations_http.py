@@ -69,6 +69,8 @@ assert r['remainingFundedAmount']==1000000
 pending=call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries','POST',{'quantity':200,'unitPrice':1000,'amount':200000,'reference':'D200000'+suffix})
 assert pending['remainingFundedAmount']==1000000 and pending['pendingAllocatedAmount']==200000 and pending['availableFundedAmount']==800000
 assert pending['deliveries'][0]['status']=='للمراجعة'
+# The creator has the create grant but must not approve their own receipt.
+assert call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{pending["deliveries"][0]["id"]}/approve','POST',{'notes':'self approval must be rejected'},expected=403) is None
 assert restricted_call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{pending["deliveries"][0]["id"]}/approve','POST',{'notes':'unauthorized QA attempt'},expected=403) is None
 approved=approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{pending["deliveries"][0]["id"]}/approve','POST',{'notes':'approved QA receipt'})
 assert approved['remainingFundedAmount']==800000 and approved['pendingAllocatedAmount']==0 and approved['deliveries'][0]['status']=='مرحّل'
@@ -79,8 +81,14 @@ rejected=approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries
 assert rejected['remainingFundedAmount']==800000 and rejected['pendingAllocatedAmount']==0 and rejected['deliveries'][-1]['status']=='مرفوض'
 account=call(f'/suppliers/{supplier}/projects/{project}/account'); assert account['current'][0]['obligations']==200000 and account['current'][0]['effectivePaid']==200000 and account['cash'][0]['actualPaid']==1000000
 with session.open(request.Request(api+f'/suppliers/{supplier}/projects/{project}/account.xlsx')) as response:
-    workbook=zipfile.ZipFile(io.BytesIO(response.read())); xml=''.join(workbook.read(n).decode('utf-8','ignore') for n in workbook.namelist() if n.startswith('xl/'))
+    xlsx_bytes=response.read(); workbook=zipfile.ZipFile(io.BytesIO(xlsx_bytes)); xml=''.join(workbook.read(n).decode('utf-8','ignore') for n in workbook.namelist() if n.startswith('xl/'))
     assert 'تمويل الحجز المقيد' in xml and 'الرصيد المقيد المتبقي' in xml and 'supplier-reservation' in xml
+    # Validate stored numeric cells, not only worksheet labels/XML presence.
+    import openpyxl
+    workbook_values=openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=False, read_only=True)
+    numeric={cell.value for sheet in workbook_values.worksheets for row in sheet.iter_rows() for cell in row if isinstance(cell.value,(int,float))}
+    assert 1000000 in numeric and 200000 in numeric and 800000 in numeric
+    assert not workbook_values.external_links
 print('Pending/approved/rejected monetary lifecycle and XLSX: PASS')
 r=approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/refund','POST',{'amount':800000,'reason':'unused balance returned','reference':'REF'+suffix,'directOwnerRecipient':False})
 assert r['remainingFundedAmount']==0
