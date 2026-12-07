@@ -110,7 +110,7 @@ public sealed class AdvanceAllocationTargetsTests
             CapturedGlobalAccess = isAdmin;
             return Task.FromResult<AdvanceSummary?>(null);
         }
-        public Task<AdvanceLedger?> GetLedgerAsync(int? projectId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<AdvanceLedger?>(null);
+        public Task<AdvanceLedger?> GetLedgerAsync(int? projectId, string? currency, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<AdvanceLedger?>(null);
         public Task<IReadOnlyList<AdvanceSummary>> GetAsync(int? projectId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AdvanceSummary>>([]);
         public Task<IReadOnlyList<AllocationSummary>> GetAllocationsAsync(int advanceId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AllocationSummary>>([]);
         public Task<IReadOnlyList<AllocationTarget>?> GetAllocationTargetsAsync(int advanceId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AllocationTarget>?>([]);

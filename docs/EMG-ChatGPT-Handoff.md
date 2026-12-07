@@ -295,3 +295,11 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - The migration invocation changed the PostgreSQL container ID but reused `emg-dep03b_emg_postgres_data`; the container was healthy afterward and control counts remained 41 projects, 16 users, 4 supplier payments and 1 contractor payment. This procedural deviation is retained as evidence; future migrations require an isolated migration invocation that does not recreate managed services.
 - Verified SSH/SCP uses port `2222` with `HostKeyAlias=2.24.154.82`; port 22 remains unavailable.
 - CI results for documentation SHA `15b776eda8d963ad0c84a24ed1ac0daf849089c9`: EMG CI, Reporting Acceptance and Execution Monitoring Acceptance passed; Unified Operation Entry PostgreSQL Acceptance was still running at closure. No duplicate workflow was launched.
+
+## 2026-12-08 — PRO-08 backend started
+
+- Starting checkpoint: `18908ccff1984be0d7a8fd8402d7868055405e59`. No production access or deployment was performed.
+- Fixed allocation summaries and import validation to exclude cancelled allocations consistently. Added optional currency filtering to the existing `/api/advances/ledger` read model without changing existing response shapes.
+- Focused `AdvanceAllocationIntegrityTests`: 3 passed, 0 failed, 0 skipped. The PostgreSQL concurrency case remains environment-gated and is not claimed as passed.
+- Added the backend/frontend contract at `BackEnd/docs/pro08-funding-liquidity-contract.md` and the Excel evidence record at `docs/PRO-08-Excel-Evidence-and-Acceptance.md`.
+- Only one original workbook is available locally; `191.xlsx`, `Q315` and `عرابي.xlsx` are unavailable, so complete workbook parity is not certified.

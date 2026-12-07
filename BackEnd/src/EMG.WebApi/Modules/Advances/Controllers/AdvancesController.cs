@@ -21,9 +21,9 @@ public sealed class AdvancesController(IAdvancesService advancesService, EmgDbCo
 
     [HttpGet("ledger")]
     [PermissionAuthorize("advances.view")]
-    public async Task<ActionResult<AdvanceLedger>> Ledger(int? projectId, CancellationToken cancellationToken)
+    public async Task<ActionResult<AdvanceLedger>> Ledger(int? projectId, string? currency, CancellationToken cancellationToken)
     {
-        var ledger = await advancesService.GetLedgerAsync(projectId,CurrentUserId(),await HasGlobalProjectAccess("advances.view", cancellationToken),cancellationToken);
+        var ledger = await advancesService.GetLedgerAsync(projectId, currency, CurrentUserId(), await HasGlobalProjectAccess("advances.view", cancellationToken), cancellationToken);
         return ledger is null ? NotFound() : Ok(ledger);
     }
 

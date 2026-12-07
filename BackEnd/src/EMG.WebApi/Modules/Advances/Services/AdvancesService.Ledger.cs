@@ -7,8 +7,10 @@ namespace EMG.Api.Modules.Advances.Services;
 
 public sealed partial class AdvancesService
 {
-    public async Task<AdvanceLedger?> GetLedgerAsync(int? projectId, int? userId, bool isAdmin, CancellationToken ct)
+    public async Task<AdvanceLedger?> GetLedgerAsync(int? projectId, string? currency, int? userId, bool isAdmin, CancellationToken ct)
     {
+        var normalizedCurrency = string.IsNullOrWhiteSpace(currency) ? null : currency.Trim().ToUpperInvariant();
+        if (normalizedCurrency is not null and not ("EGP" or "USD")) return null;
         await using var snapshot = db.Database.CurrentTransaction == null
             ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct) : null;
         var projects = db.Projects.AsNoTracking().Where(p => projectId == null || p.Id == projectId);
@@ -16,7 +18,7 @@ public sealed partial class AdvancesService
         var accessible = await projects.Select(p => new { p.Id,p.Name }).ToDictionaryAsync(p => p.Id,p => p.Name,ct);
         if (projectId != null && accessible.Count == 0) return null;
         var ids = accessible.Keys.ToArray();
-        var original = await db.HistoricalFundingLines.AsNoTracking().Where(f => ids.Contains(f.Batch.ProjectId))
+        var original = await db.HistoricalFundingLines.AsNoTracking().Where(f => ids.Contains(f.Batch.ProjectId) && (normalizedCurrency == null || f.Currency == normalizedCurrency))
             .OrderBy(f => f.Batch.ProjectId).ThenBy(f => f.SourceRow).ThenBy(f => f.Id)
             .Select(f => new { Line = f, f.Batch.ProjectId, Workbook = f.Batch.SourceFileName }).ToListAsync(ct);
         var links = new Dictionary<long,int>();
@@ -30,6 +32,7 @@ public sealed partial class AdvancesService
             links = linked.ToDictionary(r => r.LineId,r => r.ReceiptId);
         }
         var receipts = await GetAsync(projectId,userId,isAdmin,ct);
+        if (normalizedCurrency is not null) receipts = receipts.Where(r => r.Currency == normalizedCurrency).ToList();
         var linkedIds = links.Values.ToHashSet();
         var postedIds = receipts.Where(r => r.Status is "مرحّل" or "معتمد").Select(r => r.Id).ToHashSet();
         var components = new List<HistoricalAdvanceRow>();
@@ -44,17 +47,19 @@ public sealed partial class AdvancesService
                 basis.Allocates(f),hasReceipt ? receipt : null));
         }
         var directFunding = await db.SiteMovements.AsNoTracking().Where(p => ids.Contains(p.ProjectId) &&
+                (normalizedCurrency == null || p.Currency == normalizedCurrency) &&
                 p.MovementType == "وارد" && (p.Status == "مرحّل" || p.Status == "معتمد"))
             .Select(p => new DirectFundingRow(p.Id,p.ProjectId,p.Project.Name,"وارد الموقع",p.PaidTo ?? "",p.MovementDate,
                 p.TotalAmount,p.Currency,p.Reference ?? "")).ToListAsync(ct);
         directFunding.AddRange(await db.SupplierPayments.AsNoTracking().Where(p => p.ProjectId.HasValue && ids.Contains(p.ProjectId.Value) &&
+                (normalizedCurrency == null || normalizedCurrency == "EGP") &&
                 p.PaymentSource == "مالك مباشر" && (p.Status == "مرحّل" || p.Status == "معتمد"))
             .Select(p => new DirectFundingRow(p.Id,p.ProjectId!.Value,p.Project!.Name,"سداد المالك للمورد",p.Supplier.Name,p.PaymentDate,
                 p.Amount,"EGP",p.Reference ?? "")).ToListAsync(ct));
-        directFunding.AddRange(await db.ContractorPayments.AsNoTracking().Where(p => ids.Contains(p.ProjectId) && p.Status != "ملغى" && p.PaymentSource == "مالك مباشر")
+        directFunding.AddRange(await db.ContractorPayments.AsNoTracking().Where(p => ids.Contains(p.ProjectId) && (normalizedCurrency == null || p.Currency == normalizedCurrency) && p.Status != "ملغى" && p.PaymentSource == "مالك مباشر")
             .Select(p => new DirectFundingRow(p.Id,p.ProjectId,p.Project.Name,"سداد المالك للمقاول",p.Contractor.Name,p.PaymentDate,
                 p.Amount,p.Currency,p.Reference ?? "")).ToListAsync(ct));
-        directFunding.AddRange(await db.SiteMovementSettlements.AsNoTracking().Where(p => ids.Contains(p.ProjectId) &&
+        directFunding.AddRange(await db.SiteMovementSettlements.AsNoTracking().Where(p => ids.Contains(p.ProjectId) && (normalizedCurrency == null || p.Currency == normalizedCurrency) &&
                 p.PaymentSource == "مالك مباشر" && (p.Status == "مرحّل" || p.Status == "معتمد"))
             .Select(p => new DirectFundingRow(p.Id,p.ProjectId,p.Project.Name,"سداد المالك لحركة الموقع",p.PaymentSource,p.PaymentDate,
                 p.Amount,p.Currency,p.Reference ?? "")).ToListAsync(ct));
@@ -66,12 +71,12 @@ public sealed partial class AdvancesService
             var account = await accounts.GetAsync(id,userId,isAdmin,ct);
             if (account == null) continue;
             warnings.AddRange(account.FinancialWarnings.Select(w => $"{name} — {w}"));
-            foreach (var currency in account.Currencies)
+            foreach (var currencyTotal in account.Currencies.Where(item => normalizedCurrency == null || item.Currency == normalizedCurrency))
             {
-                var allocated = currency.Currency == "EGP" ? account.IncomingByCategory.Values.Sum()
-                    : account.Sections.Where(s => s.Currency == currency.Currency).Sum(s => s.AllocatedFunding) + currency.OfficePayments;
-                totals.Add(new(currency.Currency,currency.Works,currency.Payments,
-                    currency.Currency == "EGP" && account.Sections.Any(s => s.FundingUnknown) ? null : allocated,currency.CashBalance));
+                var allocated = currencyTotal.Currency == "EGP" ? account.IncomingByCategory.Values.Sum()
+                    : account.Sections.Where(s => s.Currency == currencyTotal.Currency).Sum(s => s.AllocatedFunding) + currencyTotal.OfficePayments;
+                totals.Add(new(currencyTotal.Currency,currencyTotal.Works,currencyTotal.Payments,
+                    currencyTotal.Currency == "EGP" && account.Sections.Any(s => s.FundingUnknown) ? null : allocated,currencyTotal.CashBalance));
             }
         }
         var portfolio = totals.GroupBy(t => t.Currency).Select(g => new AdvanceCurrencyTotal(g.Key,g.Sum(t => t.Works),
@@ -86,7 +91,7 @@ public sealed partial class AdvancesService
             .OrderByDescending(r => r.Advance?.PaymentDate ?? r.Historical?.Date ?? r.Direct?.Date)
             .ToList();
         var allocations = await db.AdvanceAllocations.AsNoTracking()
-            .Where(a => a.Status == "فعّال" && ids.Contains(a.AdvancePayment.ProjectId) &&
+            .Where(a => a.Status == "فعّال" && ids.Contains(a.AdvancePayment.ProjectId) && (normalizedCurrency == null || a.AdvancePayment.Currency == normalizedCurrency) &&
                 (a.AdvancePayment.Status == "مرحّل" || a.AdvancePayment.Status == "معتمد"))
             .OrderBy(a => a.Id)
             .Select(a => new ProjectAllocationEntry(a.AdvancePayment.ProjectId, a.AdvancePayment.Currency,

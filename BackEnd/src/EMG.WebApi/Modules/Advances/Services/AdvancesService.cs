@@ -198,10 +198,10 @@ public sealed partial class AdvancesService(EmgDbContext db) : IAdvancesService
 
     private static Expression<Func<AdvancePayment, AdvanceSummary>> ToSummary() => item => new AdvanceSummary(
         item.Id, item.ProjectId, item.Project.Name, item.ClientName, item.PayerName, item.Amount, item.Currency,
-        item.Allocations.Sum(allocation => allocation.Amount), item.Amount - item.Allocations.Sum(allocation => allocation.Amount),
-        item.Amount - item.Allocations.Sum(allocation => allocation.Amount) > 0 ? item.Amount - item.Allocations.Sum(allocation => allocation.Amount) : 0,
-        item.Allocations.Sum(allocation => allocation.Amount) - item.Amount > 0 ? item.Allocations.Sum(allocation => allocation.Amount) - item.Amount : 0,
-        item.Amount - item.Allocations.Sum(allocation => allocation.Amount) < 0 ? "تجاوز التخصيص" : "مسجلة",
+        item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount), item.Amount - item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount),
+        item.Amount - item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) > 0 ? item.Amount - item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) : 0,
+        item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) - item.Amount > 0 ? item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) - item.Amount : 0,
+        item.Amount - item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) < 0 ? "تجاوز التخصيص" : "مسجلة",
         item.PaymentDate, item.PaymentMethod, item.Reference ?? string.Empty, item.Status, item.Notes ?? string.Empty)
         { ReceivingCustody = item.ReceivingCustody, ReceivingCustodianId = item.ReceivingCustodianId, ReceivingCustodyBasis = item.ReceivingCustodyBasis };
 }

@@ -105,7 +105,7 @@ internal static class PrimaryReportChecks
 
             // Cross-check chronology and traceability against the operational ledger, independently
             // of sorting and placement of the two independent printed schedules.
-            var ledger = (await new EMG.Api.Modules.Advances.Services.AdvancesService(db).GetLedgerAsync(project, null, true, default))!;
+            var ledger = (await new EMG.Api.Modules.Advances.Services.AdvancesService(db).GetLedgerAsync(project, null, null, true, default))!;
             var printedAllocations = rows.Select(r => new { Row = r, Text = Cell("M" + r) })
                 .Where(x => x.Text.Contains('!')).ToLookup(x => x.Text.Split(" — ").Last());
             var printedFunding = rows.Select(r => new { Row = r, Text = Cell("P" + r) })

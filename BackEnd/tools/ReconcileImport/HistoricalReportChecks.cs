@@ -41,7 +41,7 @@ internal static class HistoricalReportChecks
             var batch = batches[project.GetProperty("sha256").GetString()!];
             var report = await reports.GetProjectReportAsync(batch.ProjectId,null,true,ct) ?? throw new InvalidDataException();
             var account = report.FinalAccount;
-            var ledger = await new EMG.Api.Modules.Advances.Services.AdvancesService(db).GetLedgerAsync(batch.ProjectId,null,true,ct)
+            var ledger = await new EMG.Api.Modules.Advances.Services.AdvancesService(db).GetLedgerAsync(batch.ProjectId,null,null,true,ct)
                 ?? throw new InvalidDataException("Missing advances ledger");
             var egp = ledger.Totals.Single(t => t.Currency == "EGP");
             var historicalReceipts = ledger.Historical.Where(l => l.Currency == "EGP" && l.FundsProject).Sum(l => l.Amount);
@@ -137,7 +137,7 @@ internal static class HistoricalReportChecks
         {
             var accounts = new FinalAccountsService(db);
             var account = (await accounts.GetAsync(receipt.ProjectId,null,true,ct))!;
-            var ledger = (await new EMG.Api.Modules.Advances.Services.AdvancesService(db).GetLedgerAsync(receipt.ProjectId,null,true,ct))!;
+            var ledger = (await new EMG.Api.Modules.Advances.Services.AdvancesService(db).GetLedgerAsync(receipt.ProjectId,null,null,true,ct))!;
             var projects = new EMG.Api.Modules.Projects.Services.ProjectsService(new EMG.Api.Modules.Projects.Repositories.EfProjectsRepository(db),accounts);
             var card = (await projects.GetProjectAsync(receipt.ProjectId,null,true,ct))!;
             var total = ledger.Totals.Single(t => t.Currency == "EGP");
