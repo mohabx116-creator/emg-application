@@ -50,3 +50,8 @@ Before writing a task prompt or changing code:
 - Keep implementation acceptance separate from production deployment and owner live acceptance. No production access, database mutation, historical import, destructive migration or deployment without explicit owner authorization. For authorized deployment, load the existing production deployment skill and runbook; do not create a parallel procedure.
 
 **Core rule: Excel is the accounting reference; simplicity is the design reference; verified current code is the technical reference.**
+
+
+## Owner-approved direct execution rule (2026-12-07)
+
+ChatGPT must execute tasks directly whenever its available tools, access and permissions allow safe completion, including repository edits, tests, CI diagnosis, documentation and verification. Do not delegate to Codex or Antigravity merely by convention or require the owner to relay prompts. Delegate only when a concrete capability/access limitation makes direct execution impractical; explain that limitation. Preserve all existing acceptance, scope, security, concurrency and explicit production authorization requirements. Coordinate to avoid concurrent conflicting edits. Report actual evidence and remaining blockers, never assumed success.
