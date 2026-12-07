@@ -33,6 +33,10 @@ The runbook is the single source of truth for environment discovery, accepted re
 - Optional strict automated authentication: use the existing helper without weakening or bypassing it and only when the owner specifically authorizes it and protected credentials are available.
 - Migration deployment: separate owner authorization and procedure; never enable migrations as part of routine deployment.
 
+## SSH connectivity recovery
+
+Follow the **SSH connectivity recovery** section in [`docs/DEP-08.3-Deployment-Runbook.md`](../../../docs/DEP-08.3-Deployment-Runbook.md): use the native Windows PowerShell SSH mechanism with the workstation-specific identity and strict host-key verification, distinguish TCP vs. SSH key-exchange vs. authentication failures, reuse historical deployment evidence without repeating eliminated diagnostics, run a single bounded retry policy with per-attempt timeouts, and escalate to authorized read-only server-console inspection or owner intervention rather than modifying SSH, firewall, or network/VPN settings without authorization.
+
 ## Scope boundary
 
 This skill governs operational deployment only. It does not authorize production access, deployment, migrations, credential collection, source changes, or release approval by itself; those remain explicit owner decisions governed by the canonical runbook.

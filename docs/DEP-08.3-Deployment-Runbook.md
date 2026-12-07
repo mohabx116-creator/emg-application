@@ -35,6 +35,22 @@ Detect the active workstation and verify its paths before using them:
 
 GitHub `main` is the source of truth. Do not create another checkout, worktree, branch, or independent deployment procedure.
 
+## SSH connectivity recovery
+
+Use the established native Windows PowerShell SSH/SCP mechanism and workstation-specific identity (`%USERPROFILE%\.ssh\emg_hostinger` on Main PC; `%USERPROFILE%\.ssh\emg_hostinger_laptop` on Laptop) with strict host-key verification (`-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$env:USERPROFILE\.ssh\known_hosts" -o IdentitiesOnly=yes -o BatchMode=yes`) and an explicit per-attempt timeout (`-o ConnectTimeout=15` plus an overall process timeout):
+
+```powershell
+ssh -i "$env:USERPROFILE\.ssh\emg_hostinger" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$env:USERPROFILE\.ssh\known_hosts" -o ConnectTimeout=15 root@2.24.154.82 "whoami && hostname"
+```
+
+When SSH fails before preflight completes:
+
+- **Distinguish protocol stages:** separate TCP port 22 reachability, SSH banner/key exchange (`SSH2_MSG_KEXINIT` / `SSH2_MSG_KEX_ECDH_REPLY`), and public-key authentication. A timeout during key exchange (`ssh_dispatch_run_fatal: Connection timed out` before `userauth`) is not an authentication or `ssh-agent` failure and cannot be resolved by regenerating keys or disabling host-key verification.
+- **Reuse historical evidence and avoid redundant diagnostics:** check previous successful deployment records on the same workstation before repeating eliminated local checks. Do not run parallel/duplicate retry loops, rebuild published images, or speculate on unverified network/ISP causes.
+- **Bounded retry policy:** because transient KEX timeouts on this host have historically resolved without configuration changes (e.g., 2026-12-05), run one single bounded retry loop (e.g., every 60 seconds for up to 15 minutes with strict host-key verification and per-attempt timeouts). Stop the retry loop immediately if SSH succeeds.
+- **Authorized escalation:** if SSH remains unavailable after the bounded retry window and no authorized Hostinger management CLI/API or secondary authorized workstation is available locally, do not alter SSH config, ports, firewall rules, or VPN/tunnel settings, and do not restart SSH or reboot production without explicit authorization.
+- **Owner intervention conditions:** stop with `DEPLOYMENT BLOCKED — NO PRODUCTION MUTATION` and request one concrete owner action: verify SSH connectivity from an interactive workstation session or inspect `srv2193601` read-only via the authorized Hostinger hPanel browser console (`systemctl status ssh`, `journalctl -u ssh -n 50`, system resources, and active connection limits) before authorizing any server-side change or retrying deployment.
+
 ## Deployment modes
 
 ### Routine application deployment — manual owner acceptance
