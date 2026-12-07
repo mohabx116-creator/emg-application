@@ -161,3 +161,26 @@ ENVIRONMENT BLOCKED rather than PASS.
 
 Deployment remains outside this acceptance task. PRO-07.4 requires separate owner
 authorization and the canonical deployment runbook.
+
+## PRO-07.3-E independent Linux browser execution — 2026-12-07
+
+Executed revision: `efaf957650786d5113eb4d032b96228014b0a1f6`.
+The permanent Ubuntu job provisioned disposable PostgreSQL 16.16, applied migrations, built Release API and production frontend, generated synthetic credentials, seeded 105 projects, and executed the guarded browser harness. This supersedes the local environment blocker for browser reproducibility.
+
+[Job logs](https://github.com/mohabx116-creator/emg-application/actions/runs/47853442969/job/146747922595) record all nine gates passing and `ALL_PRO07_ACCEPTANCE_PASSED=true`. [Evidence artifact](https://github.com/mohabx116-creator/emg-application/actions/runs/47853442969/artifacts/16075736083) contains seven files (seven-day retention). Screenshots were uploaded; this documentation review did not independently inspect their pixels.
+
+| Gate | Observed result |
+|---|---|
+| Login | Dashboard reached |
+| Supplier L1/L2 | 105 projects, EGP/USD, pagination, gear, no L1 payment action |
+| Supplier L3 | Single tab bar, ordinary payment 1,000 EGP net cash, XLSX HTTP 200 ZIP |
+| Pending receipt | 20,000 remaining, 2,000 pending, 18,000 available; 2 units pending, zero received |
+| Approval controls | Self-approval rejected; refund max 1,000 while pending |
+| Separate approver | Monetary remaining 2,000; posted/rejected; fixed delivery reversal restores 20,000 and zero received |
+| Contractor L1/L2/L3 | Navigation and XLSX HTTP 200 ZIP |
+| Restricted user | No stale project/action leakage; direct approval HTTP 403 |
+| Stability | Zero page errors and HTTP 500s; no horizontal overflow at 390/768 |
+
+All four workflows passed on the executed revision: [CI](https://github.com/mohabx116-creator/emg-application/actions/runs/47853442712), [Execution](https://github.com/mohabx116-creator/emg-application/actions/runs/47853442720), [Reporting](https://github.com/mohabx116-creator/emg-application/actions/runs/47853442870), [Unified PostgreSQL](https://github.com/mohabx116-creator/emg-application/actions/runs/47853442969).
+
+Browser reproducibility: PASS. Remaining evidence limitations: browser XLSX checks are ZIP/download checks, not complete exact-cell parity; contractor ordinary payment is not exercised by browser gate 7; four-project aggregate projection and historical period unit tests are not equivalent to full persisted multi-project reconciliation; additional concurrency/cap/month-lock/bypass and populated migration preservation gates require explicit evidence before unconditional integrated acceptance. Private original workbook parity remains limited. No production access or deployment. Use the canonical deployment runbook only after acceptance and owner authorization.
