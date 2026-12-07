@@ -54,3 +54,9 @@ The existing D2 script must be run with two eligible authenticated users for
 the approval phase because self-approval is rejected. Its earlier immediate-
 posting assertions are no longer valid and are intentionally not reused as
 PRO-07.3-C acceptance evidence.
+
+The C2 acceptance script now exercises the two-user monetary and fixed-quantity
+oracles, pending allocation fields, approval, rejection, refund, reversal and
+XLSX checks. It fails closed when the separate approver credentials are not
+provided; credentials are supplied only by the disposable QA/CI environment
+and are never committed.
