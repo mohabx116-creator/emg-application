@@ -450,3 +450,146 @@ jobs:
           path: /tmp/emg-pro073c-api.log
           if-no-files-found: warn
           retention-days: 7
+
+  pro07-browser-acceptance:
+    name: PRO-07 integrated party accounts browser acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16.16
+        env:
+          POSTGRES_DB: emg_pro07_browser_ci
+          POSTGRES_USER: emg_pro07_browser_ci
+          POSTGRES_PASSWORD: emg_pro07_browser_ci_password
+        ports:
+          - 55440:5432
+        options: >-
+          --health-cmd "pg_isready -U emg_pro07_browser_ci -d emg_pro07_browser_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      ConnectionStrings__EmgDb: Host=127.0.0.1;Port=55440;Database=emg_pro07_browser_ci;Username=emg_pro07_browser_ci;Password=emg_pro07_browser_ci_password
+      EMG_MIGRATION_HOST: 127.0.0.1
+      EMG_MIGRATION_PORT: 55440
+      EMG_MIGRATION_DATABASE: emg_pro07_browser_ci
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: FrontEnd/package-lock.json
+      - name: Build and migrate
+        run: |
+          dotnet build BackEnd/EMG.slnx --configuration Release
+          dotnet tool install --global dotnet-ef --version 10.0.4 --add-source https://api.nuget.org/v3/index.json
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          dotnet ef database update --project BackEnd/src/EMG.Infrastructure/EMG.Infrastructure.csproj --startup-project BackEnd/src/EMG.WebApi/EMG.WebApi.csproj --configuration Release --no-build
+          cd FrontEnd
+          npm ci --ignore-scripts
+          npm run build
+      - name: Install Chromium
+        run: |
+          npm install --no-save playwright@1.50.1
+          npx playwright install --with-deps chromium
+      - name: Run isolated PRO-07 browser acceptance
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+          ASPNETCORE_URLS: http://127.0.0.1:5189
+          Database__ApplyMigrations: 'false'
+          Security__BootstrapAdmin__Enabled: 'true'
+          Security__BootstrapAdmin__Email: pro07admin@example.test
+          Security__BootstrapAdmin__UserName: pro07admin
+          Security__BootstrapAdmin__DisplayName: PRO07 QA
+          Security__AuthRateLimit: '100'
+          PGPASSWORD: emg_pro07_browser_ci_password
+        run: |
+          set -euo pipefail
+          export Security__BootstrapAdmin__Password="Qa-$(openssl rand -hex 16)-A1!"
+          export PRO07_ADMIN_USER=pro07admin@example.test
+          export PRO07_ADMIN_PASS="${Security__BootstrapAdmin__Password}R1!"
+          export PRO07_APPROVER_USER=pro07approver@example.test
+          export PRO07_APPROVER_PASS="Qa-$(openssl rand -hex 16)-A1!R1!"
+          export PRO07_LIMITED_USER=pro07limited@example.test
+          export PRO07_LIMITED_PASS="Qa-$(openssl rand -hex 16)-A1!R1!"
+          for secret in "$Security__BootstrapAdmin__Password" "$PRO07_ADMIN_PASS" "$PRO07_APPROVER_PASS" "$PRO07_LIMITED_PASS"; do echo "::add-mask::$secret"; done
+          out="$RUNNER_TEMP/pro07-evidence"
+          mkdir -p "$out"
+          dotnet BackEnd/src/EMG.WebApi/bin/Release/net10.0/EMG.WebApi.dll >"$out/api.log" 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" "${preview_pid:-}" 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do curl -fsS http://127.0.0.1:5189/api/health >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:5189/api/health >/dev/null
+          python3 - <<'PY'
+          import os, json, subprocess, hashlib, time
+          from urllib import request
+          from http.cookiejar import CookieJar
+          api='http://127.0.0.1:5189/api'
+          def session():
+              jar=CookieJar()
+              opener=request.build_opener(request.ProxyHandler({}),request.HTTPCookieProcessor(jar))
+              def call(path, method='GET', body=None):
+                  headers={}
+                  if method!='GET': headers['X-CSRF-TOKEN']=next(c.value for c in jar if c.name=='emg_csrf')
+                  if body is not None: headers['Content-Type']='application/json'
+                  with opener.open(request.Request(api+path,None if body is None else json.dumps(body).encode(),headers,method=method),timeout=60) as resp:
+                      raw=resp.read()
+                      return json.loads(raw) if raw else None
+              call('/account/csrf')
+              return call
+          def rotate(email, initial, final):
+              call=session()
+              call('/account/login','POST',{'email':email,'password':initial})
+              call('/account/change-password','POST',{'currentPassword':initial,'newPassword':final})
+              time.sleep(2)
+              call('/account/login','POST',{'email':email,'password':final})
+              return call
+          admin=rotate(os.environ['PRO07_ADMIN_USER'],os.environ['Security__BootstrapAdmin__Password'],os.environ['PRO07_ADMIN_PASS'])
+          supplier=admin('/suppliers','POST',{'name':'مورد النيل للخامات'})['id']
+          contractor=admin('/contractors','POST',{'name':'مقاول الأهلي للتنفيذ'})['id']
+          assert supplier==contractor==1
+          projects=[]
+          for i in range(1,106):
+              project=admin('/projects','POST',{'name':f'مشروع اختبار {i:03d}','code':f'PRO07-QA-{i:03d}','clientName':'Synthetic QA','projectType':'Structural','officeSharePercentage':0})['id']
+              assert project==i
+              projects.append(project)
+          admin('/advances','POST',{'projectId':1,'amount':200000,'currency':'EGP','reference':'PRO07-QA-FUND'})
+          admin('/contractors/1/contracts','POST',{'projectId':1,'contractNumber':'PRO07-QA-CONTRACT','currency':'EGP'})
+          for kind,role,project in [('APPROVER','accountant',1),('LIMITED','engineer',2)]:
+              email=os.environ[f'PRO07_{kind}_USER']
+              final=os.environ[f'PRO07_{kind}_PASS']
+              user=admin('/users','POST',{'userName':email.split('@')[0],'email':email,'displayName':kind+' QA','password':final[:-3],'role':role})
+              admin(f'/users/{user["id"]}/projects/{project}','POST')
+              rotate(email,final[:-3],final)
+          # Synthetic historical fixtures only, on the dedicated disposable DB.
+          sql=[]
+          for i in projects:
+              sha=hashlib.sha256(f'pro07-fixture-{i}'.encode()).hexdigest()
+              currency='USD' if i==2 else 'EGP'
+              sql.append(f"""WITH b AS (INSERT INTO historical_import_batches ("ProjectId","SourceSha256","SourceFileName","MappingVersion","Status","CreatedByUserId","CreatedAtUtc","Version") VALUES ({i},'{sha}','synthetic-ci.xlsx','qa','POSTED',1,now(),1) RETURNING "Id") INSERT INTO historical_work_lines ("BatchId","Sheet","Cell","SourceRow","Family","Category","Basis","Amount","Currency","Description","Unit","Party","SupplierId","SourceJson") SELECT "Id",'QA','A1',1,'supplier','materials','amount',1000,'{currency}','Synthetic QA','unit','QA',1,'{{}}' FROM b;""")
+          subprocess.run(['psql','-X','-v','ON_ERROR_STOP=1','-h','127.0.0.1','-p','55440','-U','emg_pro07_browser_ci','-d','emg_pro07_browser_ci'],input='\n'.join(sql),text=True,check=True)
+          account=admin('/suppliers/1/account')
+          assert account['totalItems']==105, account['totalItems']
+          assert {x['currency'] for x in account['summary']}=={'EGP','USD'}
+          assert admin('/suppliers/1/projects/1/account')['completeness']=='incomplete_history'
+          print('Synthetic fixture preflight PASS')
+          PY
+          export VITE_APP_BACKEND_URL=http://127.0.0.1:5189
+          (cd FrontEnd && exec node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4179 --strictPort) >"$out/frontend.log" 2>&1 &
+          preview_pid=$!
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:4179/api/health >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:4179/api/health >/dev/null
+          export CHROME_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          node FrontEnd/tests/pro07-party-accounts-browser-acceptance.mjs http://127.0.0.1:4179 http://127.0.0.1:5189 "$out" | tee "$out/browser.log"
+          grep -Fx 'ALL_PRO07_ACCEPTANCE_PASSED=true' "$out/browser.log"
+      - name: Upload PRO-07 browser evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pro07-browser-acceptance-${{ github.sha }}
+          path: ${{ runner.temp }}/pro07-evidence/
+          if-no-files-found: warn
+          retention-days: 7
