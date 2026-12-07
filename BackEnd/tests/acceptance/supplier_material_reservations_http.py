@@ -87,6 +87,11 @@ with session.open(request.Request(api+f'/suppliers/{supplier}/projects/{project}
     import openpyxl
     workbook_values=openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=False, read_only=True)
     numeric={cell.value for sheet in workbook_values.worksheets for row in sheet.iter_rows() for cell in row if isinstance(cell.value,(int,float))}
+    for sheet in workbook_values.worksheets:
+        for row in sheet.iter_rows():
+            if any(label in str(cell.value) for cell in row for label in ('تمويل الحجز المقيد','المستهلك من الحجز','الرصيد المقيد المتبقي')):
+                print('XLSX reservation row:', [cell.value for cell in row])
+    print('XLSX numeric values:', sorted(value for value in numeric if abs(value) >= 100000)[:20])
     assert 1000000 in numeric and 200000 in numeric and 800000 in numeric
     assert not workbook_values.external_links
 print('Pending/approved/rejected monetary lifecycle and XLSX: PASS')
