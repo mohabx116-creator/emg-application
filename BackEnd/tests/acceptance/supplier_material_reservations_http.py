@@ -95,7 +95,7 @@ with session.open(request.Request(api+f'/suppliers/{supplier}/projects/{project}
     # The QA project also has the 1,000,000 EGP office advance created above;
     # the account therefore reports 1,000,000 advance + 1,000,000 reservation.
     assert 2000000 in numeric and 200000 in numeric and 1800000 in numeric
-    assert not workbook_values.external_links
+    assert not workbook_values._external_links
 print('Pending/approved/rejected monetary lifecycle and XLSX: PASS')
 r=approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/refund','POST',{'amount':800000,'reason':'unused balance returned','reference':'REF'+suffix,'directOwnerRecipient':False})
 assert r['remainingFundedAmount']==0
