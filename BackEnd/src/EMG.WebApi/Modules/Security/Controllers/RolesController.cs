@@ -18,21 +18,35 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
 {
     [HttpGet]
     [PermissionAuthorize("roles.view")]
-    public async Task<ActionResult<IReadOnlyList<RolePermissionSummary>>> Get(CancellationToken cancellationToken) =>
-        Ok(await db.Roles.AsNoTracking().Include(role => role.RolePermissions).ThenInclude(item => item.Permission).OrderBy(role => role.Name).Select(role => new RolePermissionSummary(
-            role.Id, role.Name, role.DisplayName, role.RolePermissions.OrderBy(item => item.Permission.DisplayName).Select(item => new RolePermissionGrantSummary(item.Permission.Id, item.Permission.Code, item.Permission.DisplayName, item.Scope, item.AmountLimit)).ToArray())).ToListAsync(cancellationToken));
+    public async Task<ActionResult<IReadOnlyList<RolePermissionSummary>>> Get(CancellationToken cancellationToken)
+    {
+        var roles = await db.Roles.AsNoTracking().Include(role => role.RolePermissions).ThenInclude(item => item.Permission).OrderBy(role => role.Name).ToListAsync(cancellationToken);
+        return Ok(roles.Select(role => new RolePermissionSummary(
+            role.Id,
+            role.Name,
+            role.DisplayName,
+            role.RolePermissions
+                .Where(item => !IsObsoleteApprovalPermission(item.Permission.Code))
+                .OrderBy(item => item.Permission.DisplayName)
+                .Select(item => new RolePermissionGrantSummary(item.Permission.Id, item.Permission.Code, item.Permission.DisplayName, item.Scope, null))
+                .ToArray())).ToList());
+    }
 
     [HttpGet("permissions")]
     [PermissionAuthorize("roles.view")]
-    public async Task<ActionResult<IReadOnlyList<PermissionSummary>>> Permissions(CancellationToken cancellationToken) =>
-        Ok(await db.Permissions.AsNoTracking().OrderBy(item => item.DisplayName).Select(item => new PermissionSummary(item.Id, item.Code, item.DisplayName)).ToListAsync(cancellationToken));
+    public async Task<ActionResult<IReadOnlyList<PermissionSummary>>> Permissions(CancellationToken cancellationToken)
+    {
+        var all = await db.Permissions.AsNoTracking().OrderBy(item => item.DisplayName).ToListAsync(cancellationToken);
+        return Ok(all.Where(item => !IsObsoleteApprovalPermission(item.Code))
+            .Select(item => new PermissionSummary(item.Id, item.Code, item.DisplayName)).ToList());
+    }
 
     [HttpPut("{roleId:int}/permissions")]
     [PermissionAuthorize("roles.update")]
     public async Task<IActionResult> Update(int roleId, UpdateRolePermissionsRequest request, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-        var role = await db.Roles.Include(item => item.RolePermissions).FirstOrDefaultAsync(item => item.Id == roleId, cancellationToken);
+        var role = await db.Roles.Include(item => item.RolePermissions).ThenInclude(item => item.Permission).FirstOrDefaultAsync(item => item.Id == roleId, cancellationToken);
         if (role is null) return NotFound();
         // The built-in administrator role is the last-resort recovery role. It must not
         // be emptied or weakened by an ordinary role manager, even if that user has
@@ -40,54 +54,48 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
         if (role.Name.Equals("admin", StringComparison.OrdinalIgnoreCase) && !User.IsInRole("admin"))
             return Forbid();
 
-        var existing = role.RolePermissions.ToDictionary(grant => grant.PermissionId);
+        var existing = role.RolePermissions.Where(grant => !IsObsoleteApprovalPermission(grant.Permission.Code)).ToDictionary(grant => grant.PermissionId);
         var requestedGrants = (request.Grants ?? request.PermissionIds
                 .Select(permissionId => existing.TryGetValue(permissionId, out var current)
-                    ? new RolePermissionGrantRequest(permissionId, current.Scope, current.AmountLimit)
+                    ? new RolePermissionGrantRequest(permissionId, current.Scope, null)
                     : new RolePermissionGrantRequest(permissionId)))
             .Select(grant => new RolePermissionGrantRequest(
                 grant.PermissionId,
                 NormalizeScope(grant.Scope),
-                grant.AmountLimit))
+                null))
             .ToArray();
         if (requestedGrants.Any(grant => grant.Scope is null))
             return BadRequest(new { code = "INVALID_PERMISSION_SCOPE", message = "نطاق الصلاحية غير صالح." });
-        if (requestedGrants.Any(grant => grant.AmountLimit < 0))
-            return BadRequest(new { message = "حد الصلاحية يجب أن يكون صفراً أو أكبر." });
         if (requestedGrants.GroupBy(grant => grant.PermissionId).Any(group => group.Count() > 1))
-            return BadRequest(new { message = "لا يجوز تكرار الصلاحية نفسها بأكثر من نطاق أو حد مالي." });
+            return BadRequest(new { message = "لا يجوز تكرار الصلاحية نفسها بأكثر من نطاق." });
 
+        var requestedIds = requestedGrants.Select(grant => grant.PermissionId).ToArray();
         var validPermissions = await db.Permissions
-            .Where(item => requestedGrants.Select(grant => grant.PermissionId).Contains(item.Id))
-            .Select(item => item.Id)
+            .Where(item => requestedIds.Contains(item.Id))
+            .Select(item => new { item.Id, item.Code })
             .ToListAsync(cancellationToken);
         if (validPermissions.Count != requestedGrants.Length)
             return BadRequest(new { message = "تتضمن القائمة صلاحية غير معروفة." });
-
-        var custodyPermissionIds = await db.Permissions
-            .Where(permission => validPermissions.Contains(permission.Id) && permission.Code.StartsWith("custody."))
-            .Select(permission => permission.Id).ToHashSetAsync(cancellationToken);
-        requestedGrants = requestedGrants.Select(grant => custodyPermissionIds.Contains(grant.PermissionId)
-            ? grant with { AmountLimit = null } : grant).ToArray();
+        if (validPermissions.Any(item => IsObsoleteApprovalPermission(item.Code)))
+            return BadRequest(new { message = "لا يمكن منح صلاحيات اعتماد ملغاة في وضع الترحيل المباشر." });
 
         var requestedPermissionIds = requestedGrants.Select(grant => grant.PermissionId).ToHashSet();
         if (role.Name.Equals("admin", StringComparison.OrdinalIgnoreCase) &&
-            (requestedPermissionIds.Count == 0 || role.RolePermissions.Any(grant => !requestedPermissionIds.Contains(grant.PermissionId))))
+            (requestedPermissionIds.Count == 0 || existing.Values.Any(grant => !requestedPermissionIds.Contains(grant.PermissionId))))
             return BadRequest(new { message = "لا يمكن إضعاف صلاحيات مسؤول النظام أو إفراغها." });
 
-        if (role.Name.Equals("admin", StringComparison.OrdinalIgnoreCase) && role.RolePermissions.Any(existing =>
-            desiredGrantIsNarrower(existing, requestedGrants)))
-            return BadRequest(new { message = "لا يمكن تضييق نطاق أو فرض حد مالي أكثر تقييداً على صلاحيات مسؤول النظام." });
+        if (role.Name.Equals("admin", StringComparison.OrdinalIgnoreCase) && existing.Values.Any(grant =>
+            desiredGrantIsNarrower(grant, requestedGrants)))
+            return BadRequest(new { message = "لا يمكن تضييق نطاق صلاحيات مسؤول النظام." });
 
         if (!User.IsInRole("admin"))
         {
             if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var managerId)) return Forbid();
             var managerGrants = await db.UserRoles.Where(link => link.UserId == managerId && link.User.IsActive)
-                .SelectMany(link => link.Role.RolePermissions.Select(grant => new { grant.PermissionId, grant.Scope, grant.AmountLimit }))
+                .SelectMany(link => link.Role.RolePermissions.Select(grant => new { grant.PermissionId, grant.Scope }))
                 .ToListAsync(cancellationToken);
             if (requestedGrants.Any(requested => !managerGrants.Any(grant =>
-                grant.PermissionId == requested.PermissionId && grant.Scope == NormalizeScope(requested.Scope) &&
-                (grant.AmountLimit == null || requested.AmountLimit <= grant.AmountLimit)))) return Forbid();
+                grant.PermissionId == requested.PermissionId && grant.Scope == NormalizeScope(requested.Scope)))) return Forbid();
         }
 
         var desired = requestedGrants.ToDictionary(grant => grant.PermissionId);
@@ -138,10 +146,20 @@ public sealed class RolesController(EmgDbContext db) : ControllerBase
         static bool desiredGrantIsNarrower(RolePermission existing, IReadOnlyCollection<RolePermissionGrantRequest> requested)
         {
             var desired = requested.Single(grant => grant.PermissionId == existing.PermissionId);
-            return ScopeRank(desired.Scope) < ScopeRank(existing.Scope) ||
-                (existing.AmountLimit is null ? desired.AmountLimit is not null : desired.AmountLimit is not null && desired.AmountLimit < existing.AmountLimit);
+            return ScopeRank(desired.Scope) < ScopeRank(existing.Scope);
         }
     }
+
+    internal static bool IsObsoleteApprovalPermission(string code) =>
+        code is "workflow.execute" or "suppliers.supplies-accept-technical" or "suppliers.supplies-approve-financial" or "work-items.approve" or "final-accounts.approve"
+        || (!code.StartsWith("project-imports.", StringComparison.OrdinalIgnoreCase)
+            && !code.StartsWith("suppliers.post", StringComparison.OrdinalIgnoreCase)
+            && (code.EndsWith(".submit", StringComparison.OrdinalIgnoreCase)
+                || code.EndsWith(".approve", StringComparison.OrdinalIgnoreCase)
+                || code.Contains(".approve.", StringComparison.OrdinalIgnoreCase)
+                || code.EndsWith(".reject", StringComparison.OrdinalIgnoreCase)
+                || code.EndsWith(".post", StringComparison.OrdinalIgnoreCase)
+                || code.Contains(".post.", StringComparison.OrdinalIgnoreCase)));
 
     [HttpGet("audit")]
     [PermissionAuthorize("roles.view")]

@@ -22,6 +22,12 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         var normalizedAction = Normalize(action);
         if (normalizedType is "supplier-material-reservation" or "supplier-material-reservation-delivery")
             throw new WorkflowForbiddenException("حجوزات الخامات تُرحّل من خلال مسار الحجز المخصص فقط.");
+        if (normalizedType == "supplier-supply" &&
+            await db.SupplierSupplies.AnyAsync(s => s.Id == entityId && s.ReservationId != null, cancellationToken))
+            throw new WorkflowForbiddenException("توريدة حجز الخامة تُدار من خلال مسار الحجز المخصص فقط.");
+        if (normalizedType == "supplier-payment" &&
+            await db.SupplierPayments.AnyAsync(p => p.Id == entityId && p.SourceEntityType == "supplier-reservation", cancellationToken))
+            throw new WorkflowForbiddenException("دفعة تمويل حجز الخامة تُدار من خلال مسار الحجز المخصص فقط.");
         var current = await GetRecordAsync(normalizedType, entityId, cancellationToken);
         if (current is null && isCanonicalAdmin) return null;
         var access = await LoadAccessAsync(userId.Value, isCanonicalAdmin, cancellationToken);
@@ -113,6 +119,8 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
     public async Task<bool> CorrectSupplyAsync(int entityId, CorrectSupplyRequest request, int? userId, bool isCanonicalAdmin, CancellationToken cancellationToken)
     {
         if (userId is null) throw new WorkflowForbiddenException("لا تملك صلاحية تصحيح هذه التوريدة.");
+        if (await db.SupplierSupplies.AnyAsync(s => s.Id == entityId && s.ReservationId != null, cancellationToken))
+            throw new WorkflowForbiddenException("توريدة حجز الخامة تُدار من خلال مسار الحجز المخصص فقط.");
         var access = await LoadAccessAsync(userId.Value, isCanonicalAdmin, cancellationToken);
         var current = await GetRecordAsync("supplier-supply", entityId, cancellationToken);
         if (current is null || !CanView(access, current, "supplier-supply") || !CanCorrectSupply(access, current, current.Amount))
@@ -168,102 +176,25 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         var warnings = new List<string>();
         if (attachmentCount == 0) warnings.Add("لا يوجد مرفق مؤيد للحركة حتى الآن.");
         if (status == "مرفوض") warnings.Add("الحركة مرفوضة وتحتاج تعديلًا ثم إعادة إرسال للمراجعة.");
-        // The audit result drives the action buttons in the review center.  It
-        // must therefore include both data validation and the current user's
-        // permission; otherwise an engineer could see a post/approve button
-        // that the command endpoint would reject.
-        var canApprove = CanTransition(type, status, "اعتماد") && blockingChecks.Count == 0 && CanPerformAction(access, record, type, "اعتماد");
-        var canPost = CanTransition(type, status, "ترحيل") && blockingChecks.Count == 0 && CanPerformAction(access, record, type, "ترحيل");
-        var canAcceptTechnically = CanTransition(type, status, AcceptTechnically) && blockingChecks.Count == 0 &&
-            CanPerformAction(access, record, type, AcceptTechnically);
-        var canApproveFinancially = false;
-        if (CanTransition(type, status, ApproveFinancially) && blockingChecks.Count == 0 &&
-            CanPerformAction(access, record, type, ApproveFinancially))
+        // Direct posting is active: obsolete review/approval actions are disabled while
+        // read-only audit, historical status visibility, and legacy rejected supply correction remain.
+        var isReservationSupply = type == "supplier-supply" &&
+            await db.SupplierSupplies.AsNoTracking().AnyAsync(s => s.Id == entityId && s.ReservationId != null, cancellationToken);
+        return new WorkflowAuditResult(type, entityId, status, false, false, blockingChecks, warnings)
         {
-            var acceptance = await ReadSupplyActionAsync(record, cancellationToken);
-            canApproveFinancially = IsTechnicalAcceptance(acceptance) && acceptance!.UserId != access.UserId;
-            if (!canApproveFinancially)
-                warnings.Add("يتطلب الاعتماد المالي قبولاً فنياً مسجلاً بواسطة مستخدم آخر.");
-        }
-        return new WorkflowAuditResult(type, entityId, status, canApprove, canPost, blockingChecks, warnings)
-        {
-            CanSubmit = CanTransition(type, status, "إرسال") && CanPerformAction(access, record, type, "إرسال"),
-            CanAcceptTechnically = canAcceptTechnically,
-            CanApproveFinancially = canApproveFinancially,
-            CanReject = type == "supplier-supply" && CanTransition(type, status, "رفض") && CanPerformAction(access, record, type, "رفض"),
-            CanCorrectSupply = type == "supplier-supply" && status == "مرفوض" && CanCorrectSupply(access, record, record.Amount),
+            CanSubmit = false,
+            CanAcceptTechnically = false,
+            CanApproveFinancially = false,
+            CanReject = false,
+            CanCorrectSupply = type == "supplier-supply" && !isReservationSupply && status == "مرفوض" && CanCorrectSupply(access, record, record.Amount),
             RejectionReason = type == "supplier-supply" && status == "مرفوض"
                 ? await SupplyHistory(entityId).Where(item => item.Action == "رفض").Select(item => item.Notes).FirstOrDefaultAsync(cancellationToken)
                 : null
         };
     }
 
-    public async Task<IReadOnlyList<WorkflowReviewItem>> GetReviewQueueAsync(int userId, bool isCanonicalAdmin, CancellationToken cancellationToken)
-    {
-        var rows = new List<(string Type, int Id, int ProjectId, string ProjectName, string Description, decimal Amount, string Status, DateTime? Date)>();
-        var access = await LoadAccessAsync(userId, isCanonicalAdmin, cancellationToken);
-        var assignedProjectIds = access.AssignedProjectIds;
-        // This bounds the candidate query. Audit still checks the specific record's read grant.
-        var includeUnassignedProjects = access.IsCanonicalAdmin || access.Grants.Any(grant =>
-            grant.Scope == "all" && grant.Code.EndsWith(".view", StringComparison.Ordinal) && RoleReachesAllProjects(grant.Role));
-
-        var projects = db.Projects.AsNoTracking();
-        var site = await db.SiteMovements.AsNoTracking().Where(item => item.Status == "للمراجعة" || item.Status == "معتمد")
-            .Join(projects, item => item.ProjectId, project => project.Id, (item, project) => new { item, project })
-            .Where(row => includeUnassignedProjects || assignedProjectIds.Contains(row.item.ProjectId))
-            .Select(row => new { Type = "site-movement", row.item.Id, row.item.ProjectId, ProjectName = row.project.Name, Description = row.item.Description, Amount = row.item.TotalAmount, row.item.Status, Date = row.item.MovementDate })
-            .ToListAsync(cancellationToken);
-        rows.AddRange(site.Select(item => (item.Type, item.Id, item.ProjectId, item.ProjectName, item.Description, item.Amount, item.Status, (DateTime?)item.Date)));
-
-        var advances = await db.AdvancePayments.AsNoTracking().Where(item => item.Status == "للمراجعة" || item.Status == "معتمد")
-            .Join(projects, item => item.ProjectId, project => project.Id, (item, project) => new { item, project })
-            .Where(row => includeUnassignedProjects || assignedProjectIds.Contains(row.item.ProjectId))
-            .Select(row => new { Type = "advance-payment", row.item.Id, row.item.ProjectId, ProjectName = row.project.Name, Description = $"دفعة تحت الحساب - {row.item.ClientName}", Amount = row.item.Amount, row.item.Status, Date = row.item.PaymentDate })
-            .ToListAsync(cancellationToken);
-        rows.AddRange(advances.Select(item => (item.Type, item.Id, item.ProjectId, item.ProjectName, item.Description, item.Amount, item.Status, item.Date)));
-
-        var supplies = await db.SupplierSupplies.AsNoTracking().Where(item => item.Status == "للمراجعة" || item.Status == TechnicallyAccepted || item.Status == "معتمد")
-            .Join(projects, item => item.ProjectId, project => project.Id, (item, project) => new { item, project })
-            .Where(row => includeUnassignedProjects || assignedProjectIds.Contains(row.item.ProjectId))
-            .Select(row => new { Type = "supplier-supply", row.item.Id, row.item.ProjectId, ProjectName = row.project.Name, Description = $"توريد {row.item.ItemName} - {row.item.Supplier.Name}", Amount = row.item.TotalAmount, row.item.Status, Date = row.item.SupplyDate })
-            .ToListAsync(cancellationToken);
-        rows.AddRange(supplies.Select(item => (item.Type, item.Id, item.ProjectId, item.ProjectName, item.Description, item.Amount, item.Status, (DateTime?)item.Date)));
-
-        var payments = await db.SupplierPayments.AsNoTracking().Where(item => item.ProjectId != null && (item.Status == "للمراجعة" || item.Status == "معتمد"))
-            .Join(projects, item => item.ProjectId!.Value, project => project.Id, (item, project) => new { item, project })
-            .Where(row => includeUnassignedProjects || assignedProjectIds.Contains(row.item.ProjectId!.Value))
-            .Select(row => new { Type = "supplier-payment", row.item.Id, ProjectId = row.item.ProjectId!.Value, ProjectName = row.project.Name, Description = $"دفعة للمورد {row.item.Supplier.Name}", Amount = row.item.Amount, row.item.Status, Date = row.item.PaymentDate })
-            .ToListAsync(cancellationToken);
-        rows.AddRange(payments.Select(item => (item.Type, item.Id, item.ProjectId, item.ProjectName, item.Description, item.Amount, item.Status, (DateTime?)item.Date)));
-
-        var contractorStatements = await db.ContractorStatements.AsNoTracking().Where(item => item.Status == "للمراجعة" || item.Status == "معتمد")
-            .Join(projects, item => item.ProjectId, project => project.Id, (item, project) => new { item, project })
-            .Where(row => includeUnassignedProjects || assignedProjectIds.Contains(row.item.ProjectId))
-            .Select(row => new { Type = "contractor-statement", row.item.Id, row.item.ProjectId, ProjectName = row.project.Name, Description = $"كشف المقاول {row.item.Contractor.Name}", Amount = row.item.NetAmount, row.item.Status, Date = row.item.PeriodTo })
-            .ToListAsync(cancellationToken);
-        rows.AddRange(contractorStatements.Select(item => (item.Type, item.Id, item.ProjectId, item.ProjectName, item.Description, item.Amount, item.Status, (DateTime?)item.Date)));
-
-        var transfers = await db.CustodyTransfers.Where(t => t.Status == "للمراجعة" &&
-                (access.IsCanonicalAdmin || assignedProjectIds.Contains(t.ProjectId)))
-            .Select(t => new { t.Id, t.ProjectId, t.Project.Name, t.Reference, t.Amount, t.Status, t.TransferDate }).ToListAsync(cancellationToken);
-        rows.AddRange(transfers.Select(t => ("custody-transfer", t.Id, t.ProjectId, t.Name, t.Reference, t.Amount, t.Status, (DateTime?)t.TransferDate)));
-        await AddSpecializedRowsAsync(rows, assignedProjectIds, includeUnassignedProjects, cancellationToken);
-
-        var result = new List<WorkflowReviewItem>();
-        foreach (var row in rows.OrderByDescending(item => item.Date).ThenBy(item => item.ProjectName))
-        {
-            var audit = await AuditAsync(row.Type, row.Id, access, cancellationToken);
-            if (audit is null) continue;
-            var hasAttachment = await db.Attachments.AsNoTracking().AnyAsync(item => item.EntityType == row.Type && item.EntityId == row.Id, cancellationToken);
-            result.Add(new WorkflowReviewItem(row.Type, row.Id, row.ProjectId, row.ProjectName, row.Description, row.Amount, audit.Status, row.Date, hasAttachment, audit.CanApprove, audit.CanPost, audit.BlockingChecks, audit.Warnings)
-            {
-                CanAcceptTechnically = audit.CanAcceptTechnically,
-                CanApproveFinancially = audit.CanApproveFinancially,
-                CanReject = audit.CanReject
-            });
-        }
-        return result;
-    }
+    public Task<IReadOnlyList<WorkflowReviewItem>> GetReviewQueueAsync(int userId, bool isCanonicalAdmin, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<WorkflowReviewItem>>([]);
 
     private async Task AddSpecializedRowsAsync(List<(string Type, int Id, int ProjectId, string ProjectName, string Description, decimal Amount, string Status, DateTime? Date)> rows, IReadOnlyList<int> assignedProjectIds, bool includeUnassignedProjects, CancellationToken cancellationToken)
     {
@@ -623,13 +554,7 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
     private static bool CanTransition(string type, string current, string action) => action switch
     {
         "إلغاء" when type == "custody-transfer" => current is "للمراجعة" or "معتمد" or "مرحّل",
-        "إرسال" => current is "مسودة" or "مرفوض",
-        "اعتماد" => type != "supplier-supply" && current == "للمراجعة",
-        AcceptTechnically => type == "supplier-supply" && current == "للمراجعة",
-        ApproveFinancially => type == "supplier-supply" && current == TechnicallyAccepted,
-        "رفض" => current == "للمراجعة" || (type == "supplier-supply" && current == TechnicallyAccepted),
-        "ترحيل" => current == "معتمد",
-        "إلغاء" => type == "contractor-statement" && current is "مسودة" or "للمراجعة" or "معتمد" or "مرحّل",
+        "إلغاء" when type == "contractor-statement" => current is "مسودة" or "للمراجعة" or "معتمد" or "مرحّل",
         _ => false
     };
 

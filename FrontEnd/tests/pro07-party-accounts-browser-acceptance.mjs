@@ -391,7 +391,7 @@ async function main() {
       };
     `);
 
-    // 5b. Register pending delivery (2 طن @ locked 1000 = 2000) on RES-STEEL-20
+    // 5b. Register direct delivery (2 طن @ locked 1000 = 2000) on RES-STEEL-20
     await page.clickInReservationCard('RES-STEEL-20', 'تسجيل استلام');
     const lockedPrice = await page.eval(`
       const dialog = Array.from(document.querySelectorAll('[role="dialog"]')).filter(d => d.offsetParent !== null).at(-1);
@@ -401,30 +401,23 @@ async function main() {
     `);
     await page.fillInputByLabel('الكمية المستلمة', '2', true);
     await page.clickByRoleOrText('تأكيد الاستلام', true);
-    await page.waitForText('تم تسجيل استلام الخامة وإرساله للمراجعة. لم تُسجل تكلفة أو تسوية مالية بعد.');
+    await page.waitForText('تم تسجيل استلام الخامة وخصم قيمتها من رصيد الحجز بنجاح.');
     await sleep(500);
 
-    const pendingSteelDto = await page.eval(`
+    const postedSteelDto = await page.eval(`
       const r = await fetch('/api/suppliers/1/reservations?projectId=1', { credentials: 'include' });
       return (await r.json()).find(x => x.reservationNumber === 'RES-STEEL-20');
     `);
 
-    // 5c. Self-approval rejection check (creator attempts to approve own pending delivery -> rejected by server!)
-    await page.clickInReservationCard('RES-STEEL-20', 'اعتماد');
-    await page.waitForText('تأكيد الاعتماد');
-    await page.clickByRoleOrText('تأكيد الاعتماد', true);
-    await sleep(800);
-    const selfApproveCheck = await page.eval(`
-      const r = await fetch('/api/suppliers/1/reservations?projectId=1', { credentials: 'include' });
-      const dto = (await r.json()).find(x => x.reservationNumber === 'RES-STEEL-20');
+    const noApprovalButtonsCheck = await page.eval(`
+      const btns = Array.from(document.querySelectorAll('button')).map(b => (b.innerText || '').trim());
       return {
-        stillPending: dto?.deliveries?.[0]?.status === 'للمراجعة',
-        stillZeroReceived: dto?.receivedQuantity === 0,
-        hasErrorAlert: !!document.querySelector('.MuiAlert-standardError, .MuiAlert-colorError')
+        hasObsoleteApprove: btns.some(t => t === 'اعتماد'),
+        hasObsoleteReject: btns.some(t => t === 'رفض')
       };
     `);
 
-    // 5d. Monetary reservation RES-MON-D (4000 EGP) + 2 pending deliveries (2000 + 1000) -> refund protection check
+    // 5c. Monetary reservation RES-MON-D (4000 EGP) + 2 direct deliveries (2000 + 1000) -> immediate consumption & refund limit check
     await page.clickByRoleOrText('حجز / دفعة مقدمة جديدة');
     await page.fillInputByLabel('رقم الحجز', 'RES-MON-D', true);
     await page.fillInputByLabel('اسم الخامة', 'أسمنت', true);
@@ -432,68 +425,67 @@ async function main() {
     await page.clickByRoleOrText('حفظ وتمويل الحجز', true);
     await page.waitForText('حجز #RES-MON-D');
 
-    // Pending delivery #1: 2000 EGP
+    // Direct delivery #1: 2000 EGP
     await page.clickInReservationCard('RES-MON-D', 'تسجيل استلام');
     await page.fillInputByLabel('الكمية المستلمة', '2', true);
     await page.fillInputByLabel('سعر الوحدة عند الاستلام', '1000', true);
     await page.clickByRoleOrText('تأكيد الاستلام', true);
-    await page.waitForText('تم تسجيل استلام الخامة وإرساله للمراجعة');
+    await page.waitForText('تم تسجيل استلام الخامة وخصم قيمتها من رصيد الحجز بنجاح.');
     await sleep(500);
 
-    // Pending delivery #2: 1000 EGP
+    // Direct delivery #2: 1000 EGP
     await page.clickInReservationCard('RES-MON-D', 'تسجيل استلام');
     await page.fillInputByLabel('الكمية المستلمة', '1', true);
     await page.fillInputByLabel('سعر الوحدة عند الاستلام', '1000', true);
     await page.clickByRoleOrText('تأكيد الاستلام', true);
-    await page.waitForText('تم تسجيل استلام الخامة وإرساله للمراجعة');
+    await page.waitForText('تم تسجيل استلام الخامة وخصم قيمتها من رصيد الحجز بنجاح.');
     await sleep(500);
 
-    // Verify refund dialog enforces availableFundedAmount (1000), not remainingFundedAmount (4000)
+    // Verify refund dialog enforces remainingFundedAmount (1000)
     await page.clickInReservationCard('RES-MON-D', 'استرداد غير مستخدم');
     const refundGuardCheck = await page.eval(`
       const dialog = Array.from(document.querySelectorAll('[role="dialog"]')).filter(d => d.offsetParent !== null).at(-1);
       const lbl = Array.from(dialog.querySelectorAll('label')).find(l => l.innerText.includes('قيمة الاسترداد'));
       const inp = lbl ? (document.getElementById(lbl.htmlFor) || lbl.closest('.MuiFormControl-root')?.querySelector('input')) : null;
-      return { prefilledValue: inp?.value, maxAttr: inp?.max, hasPendingWarn: dialog.innerText.includes('محجوز لاستلامات قيد المراجعة') };
+      return { prefilledValue: inp?.value, maxAttr: inp?.max };
     `);
     await page.clickByRoleOrText('إلغاء', true);
-    await page.screenshot('pro07d_pending_allocations_1440.png');
+    await page.screenshot('pro07d_direct_posting_1440.png');
 
-    report.pendingAndSelfApproval = {
+    report.directPostingAndRefundGuard = {
       pass:
         mixedQtyCheck.hasSteel20 &&
         mixedQtyCheck.hasSand50 &&
         !mixedQtyCheck.hasInvalidSum70 &&
         lockedPrice.readOnly &&
         lockedPrice.value === '1000' &&
-        pendingSteelDto.remainingFundedAmount === 20000 &&
-        pendingSteelDto.pendingAllocatedAmount === 2000 &&
-        pendingSteelDto.availableFundedAmount === 18000 &&
-        pendingSteelDto.receivedQuantity === 0 &&
-        pendingSteelDto.pendingAllocatedQuantity === 2 &&
-        pendingSteelDto.availableQuantity === 18 &&
-        selfApproveCheck.stillPending &&
-        selfApproveCheck.stillZeroReceived &&
-        selfApproveCheck.hasErrorAlert &&
+        postedSteelDto.remainingFundedAmount === 18000 &&
+        postedSteelDto.pendingAllocatedAmount === 0 &&
+        postedSteelDto.availableFundedAmount === 18000 &&
+        postedSteelDto.receivedQuantity === 2 &&
+        postedSteelDto.pendingAllocatedQuantity === 0 &&
+        postedSteelDto.availableQuantity === 18 &&
+        postedSteelDto.deliveries?.[0]?.status === 'مرحّل' &&
+        !noApprovalButtonsCheck.hasObsoleteApprove &&
+        !noApprovalButtonsCheck.hasObsoleteReject &&
         refundGuardCheck.prefilledValue === '1000' &&
-        refundGuardCheck.maxAttr === '1000' &&
-        refundGuardCheck.hasPendingWarn,
+        refundGuardCheck.maxAttr === '1000',
       mixedQtyCheck,
       lockedPrice,
-      pendingSteelDto: {
-        remaining: pendingSteelDto.remainingFundedAmount,
-        pendingAmt: pendingSteelDto.pendingAllocatedAmount,
-        availAmt: pendingSteelDto.availableFundedAmount,
-        receivedQty: pendingSteelDto.receivedQuantity,
-        pendingQty: pendingSteelDto.pendingAllocatedQuantity,
-        availQty: pendingSteelDto.availableQuantity
+      postedSteelDto: {
+        remaining: postedSteelDto.remainingFundedAmount,
+        pendingAmt: postedSteelDto.pendingAllocatedAmount,
+        availAmt: postedSteelDto.availableFundedAmount,
+        receivedQty: postedSteelDto.receivedQuantity,
+        pendingQty: postedSteelDto.pendingAllocatedQuantity,
+        availQty: postedSteelDto.availableQuantity
       },
-      selfApproveCheck,
+      noApprovalButtonsCheck,
       refundGuardCheck
     };
-    console.log('5. PENDING, SELF-APPROVAL & REFUND GUARD:', JSON.stringify(report.pendingAndSelfApproval));
+    console.log('5. DIRECT POSTING, MIXED UNITS & REFUND GUARD:', JSON.stringify(report.directPostingAndRefundGuard));
 
-    // 6. Separate Authorized Approver: Approve #1, Reject #2, Refund Unused, Approve & Reverse Fixed-Price Delivery
+    // 6. Authorized Cancellation/Refund User: Refund Unused 1000 EGP, Reverse Fixed-Price Delivery & Responsive Layout
     await page.send('Network.clearBrowserCookies');
     await page.eval(`localStorage.clear(); sessionStorage.clear();`);
     await loginAs(page, APPROVER_USER, APPROVER_PASS);
@@ -502,46 +494,22 @@ async function main() {
     await page.clickByRoleOrText('الحجوزات والدفعات المقدمة', false, '[role="tab"]');
     await page.waitForText('حجز #RES-MON-D');
 
-    // Approve pending delivery #1 (2000 EGP) on RES-MON-D
-    await page.clickInReservationCard('RES-MON-D', 'اعتماد', 0);
-    await page.fillInputByLabel('ملاحظات الاعتماد', 'اعتماد مالي بعد المراجعة', true);
-    await page.clickByRoleOrText('تأكيد الاعتماد', true);
-    await page.waitForText('تم اعتماد الاستلام وترحيل التوريدة');
-    await sleep(600);
-
-    // Reject pending delivery #2 (1000 EGP) on RES-MON-D
-    await page.clickInReservationCard('RES-MON-D', 'رفض', 0);
-    await page.fillInputByLabel('سبب الرفض', 'كمية غير مطابقة للمواصفات', true);
-    await page.clickByRoleOrText('تأكيد الرفض', true);
-    await page.waitForText('تم رفض الاستلام وتحرير الرصيد');
-    await sleep(600);
-
-    const monAfterApproveReject = await page.eval(`
-      const r = await fetch('/api/suppliers/1/reservations?projectId=1', { credentials: 'include' });
-      return (await r.json()).find(x => x.reservationNumber === 'RES-MON-D');
-    `);
-
-    // Refund remaining unused 2000 EGP on RES-MON-D
+    // Refund remaining unused 1000 EGP on RES-MON-D
     await page.clickInReservationCard('RES-MON-D', 'استرداد غير مستخدم');
-    await page.fillInputByLabel('قيمة الاسترداد', '2000', true);
-    await page.fillInputByLabel('سبب الاسترداد', 'استرداد المتبقي بعد الاعتماد والرفض', true);
+    await page.fillInputByLabel('قيمة الاسترداد', '1000', true);
+    await page.fillInputByLabel('سبب الاسترداد', 'استرداد المتبقي بعد الاستلام المباشر', true);
     await page.clickByRoleOrText('تأكيد الاسترداد', true);
     await page.waitForText('تم تسجيل استرداد الرصيد غير المستخدم');
     await sleep(600);
 
-    // Approve fixed-price delivery (2 طن, 2000 EGP) on RES-STEEL-20 then Reverse it!
-    await page.clickInReservationCard('RES-STEEL-20', 'اعتماد', 0);
-    await page.clickByRoleOrText('تأكيد الاعتماد', true);
-    await page.waitForText('تم اعتماد الاستلام وترحيل التوريدة');
-    await sleep(600);
-
-    const steelAfterApprove = await page.eval(`
+    const monAfterRefund = await page.eval(`
       const r = await fetch('/api/suppliers/1/reservations?projectId=1', { credentials: 'include' });
-      return (await r.json()).find(x => x.reservationNumber === 'RES-STEEL-20');
+      return (await r.json()).find(x => x.reservationNumber === 'RES-MON-D');
     `);
 
+    // Reverse posted fixed-price delivery (2 طن, 2000 EGP) on RES-STEEL-20
     await page.clickInReservationCard('RES-STEEL-20', 'عكس الاستلام', 0);
-    await page.fillInputByLabel('سبب عكس الاستلام', 'عكس استلام معتمد للاختبار', true);
+    await page.fillInputByLabel('سبب عكس الاستلام', 'عكس استلام مرحّل للاختبار', true);
     await page.clickByRoleOrText('تأكيد عكس الاستلام', true);
     await page.waitForText('تم عكس الاستلام وإعادة الرصيد والكمية إلى الحجز');
     await sleep(600);
@@ -551,7 +519,7 @@ async function main() {
       return (await r.json()).find(x => x.reservationNumber === 'RES-STEEL-20');
     `);
 
-    await page.screenshot('pro07d_after_approve_reject_reverse_1440.png');
+    await page.screenshot('pro07d_after_refund_reverse_1440.png');
     await page.setViewport(768, 1024);
     const overflow768 = await page.eval(`return document.documentElement.scrollWidth - window.innerWidth;`);
     await page.setViewport(390, 844);
@@ -559,31 +527,27 @@ async function main() {
     await page.screenshot('pro07d_reservations_390.png');
     await page.setViewport(1440, 900);
 
-    report.approverApproveRejectReverse = {
+    report.refundReverseAndResponsive = {
       pass:
-        monAfterApproveReject.remainingFundedAmount === 2000 &&
-        monAfterApproveReject.pendingAllocatedAmount === 0 &&
-        monAfterApproveReject.availableFundedAmount === 2000 &&
-        monAfterApproveReject.deliveries.some((d) => d.status === 'مرحّل') &&
-        monAfterApproveReject.deliveries.some((d) => d.status === 'مرفوض') &&
-        steelAfterApprove.receivedQuantity === 2 &&
-        steelAfterApprove.remainingFundedAmount === 18000 &&
+        monAfterRefund.remainingFundedAmount === 0 &&
+        monAfterRefund.pendingAllocatedAmount === 0 &&
+        monAfterRefund.availableFundedAmount === 0 &&
+        monAfterRefund.deliveries.every((d) => d.status === 'مرحّل') &&
         steelAfterReverse.receivedQuantity === 0 &&
         steelAfterReverse.remainingFundedAmount === 20000 &&
         overflow768 <= 2 &&
         overflow390 <= 2,
-      monAfterApproveReject: {
-        remaining: monAfterApproveReject.remainingFundedAmount,
-        pending: monAfterApproveReject.pendingAllocatedAmount,
-        avail: monAfterApproveReject.availableFundedAmount,
-        statuses: monAfterApproveReject.deliveries.map((d) => d.status)
+      monAfterRefund: {
+        remaining: monAfterRefund.remainingFundedAmount,
+        pending: monAfterRefund.pendingAllocatedAmount,
+        avail: monAfterRefund.availableFundedAmount,
+        statuses: monAfterRefund.deliveries.map((d) => d.status)
       },
-      steelAfterApprove: { receivedQty: steelAfterApprove.receivedQuantity, remaining: steelAfterApprove.remainingFundedAmount },
       steelAfterReverse: { receivedQty: steelAfterReverse.receivedQuantity, remaining: steelAfterReverse.remainingFundedAmount },
       overflow768,
       overflow390
     };
-    console.log('6. APPROVER APPROVE/REJECT/REVERSE + RESPONSIVE:', JSON.stringify(report.approverApproveRejectReverse));
+    console.log('6. REFUND, REVERSAL & RESPONSIVE:', JSON.stringify(report.refundReverseAndResponsive));
 
     // 7. Contractors Level 1 -> Level 2 -> Level 3 + XLSX
     await page.goto(`${BASE}/emg/contractor-statements`);
@@ -600,7 +564,7 @@ async function main() {
     report.contractorsThreeLevel = { pass: conXlsx.status === 200 && conXlsx.isZip, conXlsx };
     console.log('7. CONTRACTORS 3-LEVEL + XLSX:', JSON.stringify(report.contractorsThreeLevel));
 
-    // 8. Restricted User: Authorized Project 2 -> Unauthorized Project 1 (no stale leak) + 403 approval denial
+    // 8. Restricted User: Authorized Project 2 -> Unauthorized Project 1 (no stale leak) + 403 unauthorized delivery + 404 obsolete approval
     await page.send('Network.clearBrowserCookies');
     await page.eval(`localStorage.clear(); sessionStorage.clear();`);
     await loginAs(page, LIMITED_USER, LIMITED_PASS);
@@ -615,20 +579,32 @@ async function main() {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': decodeURIComponent(csrf) },
-        body: JSON.stringify({ notes: 'unauthorized' })
+        body: JSON.stringify({ notes: 'obsolete' })
+      });
+      const deliverRes = await fetch('/api/suppliers/1/reservations/1/deliveries', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': decodeURIComponent(csrf) },
+        body: JSON.stringify({ quantity: 1, unitPrice: 1000, amount: 1000 })
       });
       return {
         hasErrorAlert: txt.includes('الحساب أو المشروع المطلوب غير موجود') || txt.includes('ليست لديك صلاحية'),
         leakedProject2Name: txt.includes('مشروع اختبار 002'),
         leakedActionButtons: txt.includes('حجز / دفعة مقدمة جديدة') || txt.includes('تأكيد الاعتماد'),
-        directApproveStatus: approveRes.status
+        obsoleteApproveStatus: approveRes.status,
+        unauthorizedDeliverStatus: deliverRes.status
       };
     `);
     report.restrictedUserSafety = {
-      pass: restrictedCheck.hasErrorAlert && !restrictedCheck.leakedProject2Name && !restrictedCheck.leakedActionButtons && restrictedCheck.directApproveStatus === 403,
+      pass:
+        restrictedCheck.hasErrorAlert &&
+        !restrictedCheck.leakedProject2Name &&
+        !restrictedCheck.leakedActionButtons &&
+        restrictedCheck.obsoleteApproveStatus === 404 &&
+        restrictedCheck.unauthorizedDeliverStatus === 403,
       ...restrictedCheck
     };
-    console.log('8. RESTRICTED USER SAFETY & 403 DENIAL:', JSON.stringify(report.restrictedUserSafety));
+    console.log('8. RESTRICTED USER SAFETY & 403/404 DENIAL:', JSON.stringify(report.restrictedUserSafety));
 
     const server500s = page.networkResponses.filter((r) => r.status >= 500);
     report.stability = { pass: page.pageErrors.length === 0 && server500s.length === 0, pageErrors: page.pageErrors, server500s: server500s.length };

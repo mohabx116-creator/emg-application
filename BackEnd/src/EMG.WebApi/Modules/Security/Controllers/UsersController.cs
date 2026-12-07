@@ -167,15 +167,18 @@ public sealed class UsersController(IUsersService usersService, EmgDbContext db)
         if (names.Contains("admin") || !int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var caller)) return false;
         var roles = await db.Roles.Where(role => names.Contains(role.Name)).CountAsync(ct);
         if (roles != names.Length) return false;
-        var callerGrants = await db.UserRoles.Where(link => link.UserId == caller && link.User.IsActive)
-            .SelectMany(link => link.Role.RolePermissions.Select(grant => new { grant.PermissionId, grant.Scope, grant.AmountLimit }))
-            .ToListAsync(ct);
-        var requestedGrants = await db.Roles.Where(role => names.Contains(role.Name))
-            .SelectMany(role => role.RolePermissions.Select(grant => new { grant.PermissionId, grant.Scope, grant.AmountLimit }))
-            .ToListAsync(ct);
+        var callerGrants = (await db.UserRoles.Where(link => link.UserId == caller && link.User.IsActive)
+            .SelectMany(link => link.Role.RolePermissions.Select(grant => new { grant.PermissionId, grant.Scope, grant.Permission.Code }))
+            .ToListAsync(ct))
+            .Where(grant => !RolesController.IsObsoleteApprovalPermission(grant.Code))
+            .ToList();
+        var requestedGrants = (await db.Roles.Where(role => names.Contains(role.Name))
+            .SelectMany(role => role.RolePermissions.Select(grant => new { grant.PermissionId, grant.Scope, grant.Permission.Code }))
+            .ToListAsync(ct))
+            .Where(grant => !RolesController.IsObsoleteApprovalPermission(grant.Code))
+            .ToList();
         return requestedGrants.All(requested => callerGrants.Any(grant => grant.PermissionId == requested.PermissionId &&
-            grant.Scope == requested.Scope && (grant.AmountLimit is null ||
-                requested.AmountLimit is not null && grant.AmountLimit >= requested.AmountLimit)));
+            grant.Scope == requested.Scope));
     }
 
     private static string[] RoleNames(string? role, IReadOnlyList<string>? roles)

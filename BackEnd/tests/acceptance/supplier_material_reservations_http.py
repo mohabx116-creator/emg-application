@@ -69,12 +69,19 @@ assert r['remainingFundedAmount']==1000000
 posted=call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries','POST',{'quantity':200,'unitPrice':1000,'amount':200000,'reference':'D200000'+suffix})
 assert posted['remainingFundedAmount']==800000 and posted['pendingAllocatedAmount']==0
 assert posted['deliveries'][0]['status']=='مرحّل'
-# Approval and rejection are obsolete routes; delivery is posted by the scoped creator.
+# Approval, rejection, and review-queue are obsolete routes; delivery is posted by the scoped creator.
 assert call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{posted["deliveries"][0]["id"]}/approve','POST',{'notes':'obsolete'},expected=404) is None
+assert call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{posted["deliveries"][0]["id"]}/reject','POST',{'notes':'obsolete'},expected=404) is None
+assert call('/workflow/review-queue','GET',expected=404) is None
+# Generic workflow and financial-resolution endpoints must not mutate reservation-linked supplies.
+res_supply_id=posted['deliveries'][0]['supplierSupplyId']
+assert approver_call(f'/workflow/supplier-supply/{res_supply_id}/%D8%A5%D9%84%D8%BA%D8%A7%D8%A1','POST',{'notes':'bypass'},expected=403) is None
+assert approver_call(f'/transactions/supplier-supply/{res_supply_id}/cancel-with-resolution','POST',{'reason':'bypass','resolutions':[{'resolutionType':'refund','amount':200000,'currency':'EGP','reason':'bypass'}]},expected=422) is None
 assert restricted_call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries','POST',{'quantity':500,'unitPrice':1000,'amount':500000,'reference':'UNAUTH'+suffix},expected=403) is None
 posted_two=call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries','POST',{'quantity':500,'unitPrice':1000,'amount':500000,'reference':'D500000'+suffix})
 assert posted_two['remainingFundedAmount']==300000 and posted_two['pendingAllocatedAmount']==0 and posted_two['deliveries'][-1]['status']=='مرحّل'
-account=call(f'/suppliers/{supplier}/projects/{project}/account'); assert account['current'][0]['obligations']==200000 and account['current'][0]['effectivePaid']==200000 and account['cash'][0]['actualPaid']==1000000
+account=call(f'/suppliers/{supplier}/projects/{project}/account')
+assert account['current'][0]['obligations']==700000 and account['current'][0]['effectivePaid']==700000 and account['cash'][0]['actualPaid']==1000000
 with session.open(request.Request(api+f'/suppliers/{supplier}/projects/{project}/account.xlsx')) as response:
     xlsx_bytes=response.read(); workbook=zipfile.ZipFile(io.BytesIO(xlsx_bytes)); xml=''.join(workbook.read(n).decode('utf-8','ignore') for n in workbook.namelist() if n.startswith('xl/'))
     assert 'تمويل الحجز المقيد' in xml and 'الرصيد المقيد المتبقي' in xml and 'supplier-reservation' in xml
@@ -88,14 +95,14 @@ with session.open(request.Request(api+f'/suppliers/{supplier}/projects/{project}
                 print('XLSX reservation row:', [cell.value for cell in row])
     print('XLSX numeric values:', sorted(value for value in numeric if abs(value) >= 100000)[:20])
     # The QA project also has the 1,000,000 EGP office advance created above;
-    # the account therefore reports 1,000,000 advance + 1,000,000 reservation.
-    assert 2000000 in numeric and 200000 in numeric and 1800000 in numeric
+    # total restricted funding = 2,000,000, consumed = 700,000, remaining = 1,300,000.
+    assert 2000000 in numeric and 700000 in numeric and 1300000 in numeric
     assert not workbook_values._external_links
-print('Pending/approved/rejected monetary lifecycle and XLSX: PASS')
-r=approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/refund','POST',{'amount':800000,'reason':'unused balance returned','reference':'REF'+suffix,'directOwnerRecipient':False})
+print('Direct-posting monetary lifecycle and XLSX: PASS')
+r=approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/refund','POST',{'amount':300000,'reason':'unused balance returned','reference':'REF'+suffix,'directOwnerRecipient':False})
 assert r['remainingFundedAmount']==0
-account=call(f'/suppliers/{supplier}/projects/{project}/account'); assert account['cash'][0]['actualRefunded']==800000 and account['cash'][0]['netCashPaid']==200000
-print('Oracle A monetary approval/refund: PASS')
+account=call(f'/suppliers/{supplier}/projects/{project}/account'); assert account['cash'][0]['actualRefunded']==300000 and account['cash'][0]['netCashPaid']==700000
+print('Oracle A monetary direct-posting/refund: PASS')
 f=call(f'/suppliers/{supplier}/reservations','POST',{'projectId':project,'currency':'EGP','mode':'fixed-quantity','reservationNumber':'F'+suffix,'materialName':'QA steel','unit':'ton','fundedAmount':1000000,'reservedQuantity':25,'fixedUnitPrice':40000,'paymentSource':'مكتب'})
 assert call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries','POST',{'quantity':5,'unitPrice':50000,'amount':250000,'reference':'BAD'+suffix},expected=409) is None
 d=call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries','POST',{'quantity':5,'unitPrice':40000,'amount':200000,'reference':'GOOD'+suffix}); assert d['remainingFundedAmount']==800000 and d['receivedQuantity']==5
@@ -104,8 +111,8 @@ assert approver_call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries/{
 print('Fixed quantity direct posting, scoped capability and reversal: PASS')
 
 # Serializable project locking: two independent sessions cannot over-commit a
-# one-million reservation. One request may remain pending; the other must be a
-# controlled conflict, never a second successful allocation.
+# one-million reservation. Exactly one delivery posts; the other must be a
+# controlled conflict, never a second successful consumption.
 c=call(f'/suppliers/{supplier}/reservations','POST',{'projectId':project,'currency':'EGP','mode':'monetary','reservationNumber':'C'+suffix,'materialName':'QA cement','unit':'ton','fundedAmount':1000000,'paymentSource':'مكتب'})
 def compete(fn, reference):
     try:
@@ -116,8 +123,9 @@ def compete(fn, reference):
 with ThreadPoolExecutor(max_workers=2) as pool:
     outcomes=list(pool.map(lambda item: compete(item[0], item[1]), [(creator_call,'C1'+suffix),(approver_call,'C2'+suffix)]))
 assert sum(1 for outcome,_ in outcomes if outcome=='ok') == 1 and sum(1 for outcome,value in outcomes if outcome=='error' and value in (409,422)) == 1
-pending_rows=[delivery for delivery in call(f'/suppliers/{supplier}/reservations/{c["id"]}')['deliveries'] if delivery['status']=='للمراجعة']
-for delivery in pending_rows: approver_call(f'/suppliers/{supplier}/reservations/{c["id"]}/deliveries/{delivery["id"]}/reject','POST',{'notes':'concurrency cleanup'})
+posted_rows=[delivery for delivery in call(f'/suppliers/{supplier}/reservations/{c["id"]}')['deliveries'] if delivery['status']=='مرحّل']
+assert len(posted_rows)==1
+for delivery in posted_rows: approver_call(f'/suppliers/{supplier}/reservations/{c["id"]}/deliveries/{delivery["id"]}/reverse','POST',{'reason':'concurrency cleanup'})
 assert approver_call(f'/suppliers/{supplier}/reservations/{c["id"]}/refund','POST',{'amount':1000000,'reason':'concurrency cleanup','reference':'CR'+suffix,'directOwnerRecipient':False})['remainingFundedAmount']==0
-print('Concurrent competing receipts and persisted pending allocation: PASS')
-print('Authenticated PostgreSQL reservation approval oracle: PASS')
+print('Concurrent competing receipts and direct consumption lock: PASS')
+print('Authenticated PostgreSQL direct-posting reservation oracle: PASS')

@@ -189,3 +189,21 @@ Browser reproducibility: PASS. Remaining evidence limitations: browser XLSX chec
 ## Persisted four-project reconciliation — PASS
 
 Executed SHA `735edb3fa1e6f85502d40721a023ff9349fa92eb`. [Actual job logs](https://github.com/mohabx116-creator/emg-application/actions/runs/47868966030/job/146803128730) show `PRO07_MULTIPROJECT_RECONCILIATION_PASS` for both suppliers and contractors: obligations 100000, settlements 45000, liability 55000; after additional 5000 payment, obligations 100000, settlements 50000, liability 50000. L1/L2/L3, per-project net cash, exact numeric XLSX B7:B12, no external links, custody reduction and unchanged other projects passed. All four workflows passed on this SHA. This closes the persisted four-project oracle, not the remaining historical period, full concurrency/cap/month-lock/bypass and populated migration preservation gates. No production deployment.
+
+## PRO-07.3-G — Complete Direct Posting Integration (2026-12-07)
+
+Implements the authoritative owner decision (no approvals, no review queues, no financial permission caps; direct posting with action-specific permissions and authorized project scope) on top of Codex baseline `4e880fc96685f766ca5c155d4b1b78da8f3b315e`:
+
+- **Backend fixes:**
+  - Removed `GET /api/workflow/review-queue` from `WorkflowController.cs` and disabled obsolete approval, rejection, technical acceptance, financial approval, submit, and post transitions in `WorkflowService.cs` while preserving read-only audit/history and cancellation (`custody-transfer`, `contractor-statement`).
+  - Blocked generic `WorkflowService` and `FinancialResolutionService` mutations on reservation-linked supplies (`ReservationId != null`) and reservation funding payments (`SourceEntityType == "supplier-reservation"`).
+  - Removed obsolete approval permissions and `AmountLimit` financial-cap configuration from active role/permission management (`RolesController.cs`, `UsersController.cs`) without destructive migrations; legacy pending records remain unposted and readable.
+  - Removed dead `DecideDeliveryAsync` from `SupplierMaterialReservationService.cs`.
+- **Frontend cleanup:**
+  - Removed obsolete `approveEmgSupplierReservationDelivery`, `rejectEmgSupplierReservationDelivery`, `getEmgWorkflowReviewQueue`, and `amountLimit` types from `FrontEnd/src/api/emg.ts`.
+  - Updated `SupplierMaterialReservationsPanel.tsx` to direct receipt submission with immediate refresh and exact Arabic confirmation `"تم تسجيل استلام الخامة وخصم قيمتها من رصيد الحجز بنجاح."`, removed approve/reject buttons and dialogs, rendered legacy pending records as historical unposted rows without approval actions, and preserved refund/reversal/cancellation protections.
+  - Removed financial-cap (`الحد المالي`) inputs and obsolete approval permission noise from `FrontEnd/src/Modules/EMG/Roles/index.tsx` and updated `roleAccess.ts`.
+- **Verification:**
+  - Focused backend unit suite (`WorkflowAuthorizationTests`, `AuthSecurityRegressionTests`, `DirectPostingTests`, `ContractorStatementTests`, `PartyAccount*`): **52/52 PASS**.
+  - Updated `BackEnd/tests/acceptance/supplier_material_reservations_http.py` (verifying 200,000 + 500,000 direct deliveries -> 700,000 obligations / 700,000 effective settlements / 300,000 remaining restricted balance / 1,000,000 actual cash, XLSX numeric cells `2,000,000` / `700,000` / `1,300,000`, `404` on obsolete `/approve`, `/reject`, `/workflow/review-queue`, `403`/`422` generic bypass rejection, `300,000` refund, fixed-price delivery + reversal, and concurrent consumption lock) and `FrontEnd/tests/pro07-party-accounts-browser-acceptance.mjs` (direct posting UI, zero obsolete approval buttons, refund/reversal, restricted user `403`/`404`, responsive `1440`/`768`/`390`).
+  - Final integrated 4-workflow CI cycle verified on the pushed revision. No production access or deployment.

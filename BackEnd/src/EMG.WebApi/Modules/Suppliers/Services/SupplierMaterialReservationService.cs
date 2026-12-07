@@ -100,32 +100,6 @@ public sealed class SupplierMaterialReservationService(EmgDbContext db)
     }
 
     /* Legacy approval records remain readable; new deliveries are posted atomically on submission. */
-    private async Task<SupplierMaterialReservationDto?> DecideDeliveryAsync(int supplierId, int reservationId, int deliveryId, bool approve, string? notes, int userId, bool global, CancellationToken ct)
-    {
-        if (!approve && string.IsNullOrWhiteSpace(notes)) throw new InvalidOperationException("سبب رفض الاستلام مطلوب.");
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-        var reservation = await db.SupplierMaterialReservations.Include(r => r.Deliveries).SingleOrDefaultAsync(r => r.Id == reservationId && r.SupplierId == supplierId, ct);
-        var delivery = reservation?.Deliveries.SingleOrDefault(d => d.Id == deliveryId);
-        if (reservation is null || delivery is null) return null;
-        if (!global && !await db.GrantedAsync(userId, "suppliers.supplies-approve-financial", reservation.ProjectId, ct, delivery.Amount)) return null;
-        await CustodyAssignmentGuard.LockProjectAsync(db, reservation.ProjectId, ct);
-        if (delivery.Status != "للمراجعة") throw new InvalidOperationException("تم اتخاذ قرار بشأن هذا الاستلام من قبل.");
-        if (approve && delivery.CreatedByUserId == userId) throw new InvalidOperationException("يجب أن يعتمد الاستلام مستخدم مختلف عن مسجله.");
-        var supply = await db.SupplierSupplies.SingleAsync(s => s.Id == delivery.SupplierSupplyId, ct);
-        var pendingAmount = reservation.Deliveries.Where(d => d.Status == "للمراجعة" && d.Id != deliveryId).Sum(d => d.Amount);
-        var pendingQuantity = reservation.Deliveries.Where(d => d.Status == "للمراجعة" && d.Id != deliveryId).Sum(d => d.Quantity);
-        if (approve && (delivery.Amount > reservation.RemainingFundedAmount - pendingAmount || reservation.Mode == "fixed-quantity" && delivery.Quantity > reservation.ReservedQuantity - reservation.ReceivedQuantity - pendingQuantity))
-            throw new InvalidOperationException("لم يعد الرصيد أو الكمية المتاحة كافياً لاعتماد الاستلام.");
-        if (approve)
-        {
-            supply.Status = "مرحّل"; delivery.Status = "مرحّل";
-            reservation.RemainingFundedAmount -= delivery.Amount; reservation.ReceivedQuantity += delivery.Quantity;
-        }
-        else { supply.Status = "مرفوض"; delivery.Status = "مرفوض"; }
-        db.SupplierMaterialReservationEvents.Add(new SupplierMaterialReservationEvent { ReservationId = reservationId, EventType = approve ? "delivery-approved" : "delivery-rejected", Amount = delivery.Amount, Quantity = delivery.Quantity, Notes = notes?.Trim(), CreatedByUserId = userId });
-        db.WorkflowActions.Add(new WorkflowAction { EntityType = "supplier-material-reservation-delivery", EntityId = deliveryId, Action = approve ? "اعتماد استلام حجز خامة" : "رفض استلام حجز خامة", FromStatus = "للمراجعة", ToStatus = delivery.Status, UserId = userId, Notes = notes?.Trim() });
-        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return ToDto(reservation);
-    }
 
     public async Task<SupplierMaterialReservationDto?> RefundAsync(int supplierId, int id, SupplierMaterialResolutionRequest request, int userId, bool global, CancellationToken ct)
     {

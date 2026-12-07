@@ -78,13 +78,6 @@ public sealed class WorkflowController(IWorkflowService workflowService) : Contr
         return result is null ? Forbid() : Ok(result);
     }
 
-    [HttpGet("review-queue")]
-    public async Task<ActionResult<IReadOnlyList<WorkflowReviewItem>>> ReviewQueue(CancellationToken cancellationToken)
-    {
-        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Forbid();
-        return Ok(await workflowService.GetReviewQueueAsync(userId, IsCanonicalAdmin(), cancellationToken));
-    }
-
     private bool IsCanonicalAdmin() => HttpContext?.User?.IsInRole("admin") == true;
     private int? CurrentUserId() => HttpContext?.User is not null && int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 }

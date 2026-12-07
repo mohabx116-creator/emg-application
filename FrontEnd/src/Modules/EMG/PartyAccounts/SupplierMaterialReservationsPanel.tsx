@@ -34,9 +34,7 @@ import {
 } from '@mui/material';
 import {
   IconArrowBackUp,
-  IconBan,
   IconCash,
-  IconCheck,
   IconPackage,
   IconPlus,
   IconRefresh,
@@ -45,14 +43,12 @@ import {
 } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
 import {
-  approveEmgSupplierReservationDelivery,
   cancelEmgSupplierReservation,
   createEmgSupplierReservation,
   deliverEmgSupplierReservation,
   getEmgSupplierReservations,
   getReceivingCustodians,
   refundEmgSupplierReservation,
-  rejectEmgSupplierReservationDelivery,
   reverseEmgSupplierReservationDelivery,
   uploadEmgAttachment,
   type EmgSupplierMaterialDelivery,
@@ -83,7 +79,7 @@ function getDeliveryStatusMeta(status: string): {
   label: string;
   color: 'warning' | 'success' | 'error' | 'default';
 } {
-  if (status === 'للمراجعة') return { label: 'للمراجعة', color: 'warning' };
+  if (status === 'للمراجعة') return { label: 'تاريخي غير مرحّل', color: 'warning' };
   if (status === 'مرحّل') return { label: 'مرحّل', color: 'success' };
   if (status === 'مرفوض') return { label: 'مرفوض', color: 'error' };
   if (status === 'ملغى') return { label: 'ملغى', color: 'default' };
@@ -104,7 +100,6 @@ export default function SupplierMaterialReservationsPanel({
 
   const canFund = hasPermission(user, 'suppliers.payments-create');
   const canDeliver = hasPermission(user, 'suppliers.supplies-create');
-  const canApproveDelivery = hasPermission(user, 'suppliers.supplies-approve-financial');
   const canCancelOrRefund = hasPermission(user, 'transactions.cancel');
 
   const submitLock = useRef(false);
@@ -139,20 +134,6 @@ export default function SupplierMaterialReservationsPanel({
   const [deliverReference, setDeliverReference] = useState('');
   const [deliverNotes, setDeliverNotes] = useState('');
 
-  // Approve delivery modal state
-  const [approveTarget, setApproveTarget] = useState<{
-    reservation: EmgSupplierMaterialReservation;
-    delivery: EmgSupplierMaterialDelivery;
-  } | null>(null);
-  const [approveNotes, setApproveNotes] = useState('');
-
-  // Reject delivery modal state
-  const [rejectTarget, setRejectTarget] = useState<{
-    reservation: EmgSupplierMaterialReservation;
-    delivery: EmgSupplierMaterialDelivery;
-  } | null>(null);
-  const [rejectNotes, setRejectNotes] = useState('');
-
   // Refund modal state
   const [refundTarget, setRefundTarget] = useState<EmgSupplierMaterialReservation | null>(null);
   const [refundAmount, setRefundAmount] = useState('');
@@ -182,10 +163,6 @@ export default function SupplierMaterialReservationsPanel({
     setFeedback(null);
     setCreateOpen(false);
     setDeliverTarget(null);
-    setApproveTarget(null);
-    setApproveNotes('');
-    setRejectTarget(null);
-    setRejectNotes('');
     setRefundTarget(null);
     setCancelTarget(null);
     setReverseTarget(null);
@@ -425,71 +402,11 @@ export default function SupplierMaterialReservationsPanel({
       setDeliverTarget(null);
       setFeedback({
         severity: 'success',
-        text: 'تم تسجيل استلام الخامة وإرساله للمراجعة. لم تُسجل تكلفة أو تسوية مالية بعد.'
+        text: 'تم تسجيل استلام الخامة وخصم قيمتها من رصيد الحجز بنجاح.'
       });
       await notifyRefresh();
     } catch (err) {
       setFeedback({ severity: 'error', text: getPartyErrorMessage(err, 'تعذر تسجيل استلام الحجز.') });
-    } finally {
-      submitLock.current = false;
-      setSaving(false);
-    }
-  };
-
-  const handleApproveDelivery = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!approveTarget || submitLock.current || saving) return;
-
-    submitLock.current = true;
-    setSaving(true);
-    setFeedback(null);
-    try {
-      await approveEmgSupplierReservationDelivery(
-        supplierId,
-        approveTarget.reservation.id,
-        approveTarget.delivery.id,
-        approveNotes.trim()
-      );
-      setApproveTarget(null);
-      setApproveNotes('');
-      setFeedback({
-        severity: 'success',
-        text: 'تم اعتماد الاستلام وترحيل التوريدة وخصمها من الرصيد المقيد للحجز دون إنشاء دفعة نقدية جديدة.'
-      });
-      await notifyRefresh();
-    } catch (err) {
-      setApproveTarget(null);
-      setFeedback({ severity: 'error', text: getPartyErrorMessage(err, 'تعذر اعتماد الاستلام.') });
-    } finally {
-      submitLock.current = false;
-      setSaving(false);
-    }
-  };
-
-  const handleRejectDelivery = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!rejectTarget || !rejectNotes.trim() || submitLock.current || saving) return;
-
-    submitLock.current = true;
-    setSaving(true);
-    setFeedback(null);
-    try {
-      await rejectEmgSupplierReservationDelivery(
-        supplierId,
-        rejectTarget.reservation.id,
-        rejectTarget.delivery.id,
-        rejectNotes.trim()
-      );
-      setRejectTarget(null);
-      setRejectNotes('');
-      setFeedback({
-        severity: 'success',
-        text: 'تم رفض الاستلام وتحرير الرصيد والكمية المحجوزة للمراجعة مع الاحتفاظ بالسجل في التاريخ.'
-      });
-      await notifyRefresh();
-    } catch (err) {
-      setRejectTarget(null);
-      setFeedback({ severity: 'error', text: getPartyErrorMessage(err, 'تعذر رفض الاستلام.') });
     } finally {
       submitLock.current = false;
       setSaving(false);
@@ -616,8 +533,7 @@ export default function SupplierMaterialReservationsPanel({
             </Typography>
           </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
-            تسجيل استلام الخامة ينشئ إيصالًا «للمراجعة» ولا يخصم الرصيد المرحّل ولا يسجل تكلفة إلا بعد الاعتماد المالي — دون
-            إنشاء دفعة نقدية ثانية.
+            تسجيل استلام الخامة يرحّل التوريدة مباشرة ويخصم قيمتها من الرصيد المقيد للحجز دون إنشاء دفعة نقدية ثانية.
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -993,36 +909,7 @@ export default function SupplierMaterialReservationsPanel({
                                     <Chip size="small" variant="outlined" color={statusMeta.color} label={statusMeta.label} />
                                   </TableCell>
                                   <TableCell align="center">
-                                    {isPending && canApproveDelivery ? (
-                                      <Stack direction="row" spacing={0.75} justifyContent="center">
-                                        <Button
-                                          size="small"
-                                          color="success"
-                                          variant="contained"
-                                          startIcon={<IconCheck size={14} />}
-                                          onClick={() => {
-                                            setApproveTarget({ reservation: res, delivery: del });
-                                            setApproveNotes('');
-                                          }}
-                                          sx={{ borderRadius: 1.5, fontWeight: 700 }}
-                                        >
-                                          اعتماد
-                                        </Button>
-                                        <Button
-                                          size="small"
-                                          color="error"
-                                          variant="outlined"
-                                          startIcon={<IconBan size={14} />}
-                                          onClick={() => {
-                                            setRejectTarget({ reservation: res, delivery: del });
-                                            setRejectNotes('');
-                                          }}
-                                          sx={{ borderRadius: 1.5, fontWeight: 700 }}
-                                        >
-                                          رفض
-                                        </Button>
-                                      </Stack>
-                                    ) : isPosted && canCancelOrRefund ? (
+                                    {isPosted && canCancelOrRefund ? (
                                       <Button
                                         size="small"
                                         color="error"
@@ -1035,6 +922,10 @@ export default function SupplierMaterialReservationsPanel({
                                       >
                                         عكس الاستلام
                                       </Button>
+                                    ) : isPending ? (
+                                      <Typography variant="caption" color="text.secondary">
+                                        سجل تاريخي غير مرحّل
+                                      </Typography>
                                     ) : (
                                       '—'
                                     )}
@@ -1062,7 +953,7 @@ export default function SupplierMaterialReservationsPanel({
             <Stack spacing={2} sx={{ pt: 0.5 }}>
               <Alert severity="info">
                 نطاق الحجز ثابت على المورد ({supplierName || `#${supplierId}`}) والمشروع ({projectName || `#${projectId}`}) بعملة
-                الجنيه المصري (EGP). يظل المبلغ رصيدًا مقيدًا حتى يتم استلام الخامة واعتمادها أو استرداد المتبقي.
+                الجنيه المصري (EGP). يظل المبلغ رصيدًا مقيدًا حتى يتم استلام الخامة أو استرداد المتبقي.
               </Alert>
 
               <FormControl component="fieldset">
@@ -1235,16 +1126,16 @@ export default function SupplierMaterialReservationsPanel({
         </DialogActions>
       </Dialog>
 
-      {/* Dialog: Record Pending Delivery */}
+      {/* Dialog: Record Direct Delivery */}
       <Dialog open={Boolean(deliverTarget)} onClose={() => !saving && setDeliverTarget(null)} fullWidth maxWidth="xs" fullScreen={downSM}>
         <DialogTitle>تسجيل استلام من الحجز #{deliverTarget?.reservationNumber}</DialogTitle>
         <DialogContent dividers>
           <Box component="form" id="deliver-reservation-form" onSubmit={handleDeliverSubmit}>
             <Stack spacing={2} sx={{ pt: 0.5 }}>
               <Alert severity="info">
-                سيُسجل الاستلام بحالة «للمراجعة» ويُحجز مؤقتًا من الرصيد المتاح (
+                سيتم ترحيل الاستلام مباشرة وخصمه من الرصيد المتاح (
                 {formatPartyMoney(deliverTarget?.availableFundedAmount ?? deliverTarget?.remainingFundedAmount, deliverTarget?.currency || 'EGP')}
-                ) دون ترحيل تكلفة أو تسوية مالية حتى يتم اعتماده ماليًا.
+                ) دون إنشاء دفعة نقدية جديدة.
                 {deliverTarget?.mode === 'fixed-quantity'
                   ? ` الكمية المتاحة: ${formatPartyQty(deliverTarget.availableQuantity, deliverTarget.unit)} · السعر الثابت مقفل عند ${formatPartyMoney(deliverTarget.fixedUnitPrice, deliverTarget.currency)}.`
                   : ''}
@@ -1282,7 +1173,7 @@ export default function SupplierMaterialReservationsPanel({
               <TextField
                 fullWidth
                 size="small"
-                label="القيمة المحجوزة للمراجعة"
+                label="قيمة الاستلام المخصومة من الحجز"
                 value={computedDeliveryAmount > 0 ? formatPartyMoney(computedDeliveryAmount, deliverTarget?.currency || 'EGP') : '—'}
                 InputProps={{ readOnly: true }}
               />
@@ -1321,75 +1212,6 @@ export default function SupplierMaterialReservationsPanel({
           </Button>
           <Button type="submit" form="deliver-reservation-form" variant="contained" disabled={saving || computedDeliveryAmount <= 0}>
             {saving ? 'جاري التسجيل...' : 'تأكيد الاستلام'}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* Dialog: Approve Pending Delivery */}
-      <Dialog open={Boolean(approveTarget)} onClose={() => !saving && setApproveTarget(null)} fullWidth maxWidth="xs" fullScreen={downSM}>
-        <DialogTitle>اعتماد استلام التوريدة #{approveTarget?.delivery.supplierSupplyId}</DialogTitle>
-        <DialogContent dividers>
-          <Box component="form" id="approve-delivery-form" onSubmit={handleApproveDelivery}>
-            <Stack spacing={2} sx={{ pt: 0.5 }}>
-              <Alert severity="warning">
-                سيؤدي الاعتماد إلى ترحيل التوريدة والاعتراف بها كالتزام بقيمة{' '}
-                <strong>{formatPartyMoney(approveTarget?.delivery.amount, approveTarget?.reservation.currency || 'EGP')}</strong> (
-                {formatPartyQty(approveTarget?.delivery.quantity, approveTarget?.reservation.unit)}) وخصمها من الرصيد المقيد للحجز
-                دون إنشاء دفعة نقدية جديدة.
-              </Alert>
-              <TextField
-                fullWidth
-                size="small"
-                multiline
-                minRows={2}
-                label="ملاحظات الاعتماد (اختياري)"
-                value={approveNotes}
-                onChange={(e) => setApproveNotes(e.target.value)}
-              />
-            </Stack>
-          </Box>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setApproveTarget(null)} disabled={saving}>
-            تراجع
-          </Button>
-          <Button type="submit" form="approve-delivery-form" variant="contained" color="success" disabled={saving}>
-            {saving ? 'جاري الاعتماد...' : 'تأكيد الاعتماد'}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* Dialog: Reject Pending Delivery */}
-      <Dialog open={Boolean(rejectTarget)} onClose={() => !saving && setRejectTarget(null)} fullWidth maxWidth="xs" fullScreen={downSM}>
-        <DialogTitle>رفض استلام التوريدة #{rejectTarget?.delivery.supplierSupplyId}</DialogTitle>
-        <DialogContent dividers>
-          <Box component="form" id="reject-delivery-form" onSubmit={handleRejectDelivery}>
-            <Stack spacing={2} sx={{ pt: 0.5 }}>
-              <Alert severity="warning">
-                سيتم رفض الاستلام وتحرير المبلغ المحجوز للمراجعة (
-                {formatPartyMoney(rejectTarget?.delivery.amount, rejectTarget?.reservation.currency || 'EGP')}) والكمية المحجوزة (
-                {formatPartyQty(rejectTarget?.delivery.quantity, rejectTarget?.reservation.unit)}) مع الاحتفاظ بالسجل المرفوض في
-                التاريخ.
-              </Alert>
-              <TextField
-                fullWidth
-                required
-                size="small"
-                multiline
-                minRows={2}
-                label="سبب الرفض (إجباري)"
-                value={rejectNotes}
-                onChange={(e) => setRejectNotes(e.target.value)}
-              />
-            </Stack>
-          </Box>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRejectTarget(null)} disabled={saving}>
-            تراجع
-          </Button>
-          <Button type="submit" form="reject-delivery-form" variant="contained" color="error" disabled={saving || !rejectNotes.trim()}>
-            {saving ? 'جاري الرفض...' : 'تأكيد الرفض'}
           </Button>
         </DialogActions>
       </Dialog>

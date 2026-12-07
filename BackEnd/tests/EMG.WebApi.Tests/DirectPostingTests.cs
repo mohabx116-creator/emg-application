@@ -282,7 +282,7 @@ public sealed class DirectPostingTests
     }
 
     [Fact]
-    public async Task OtherUserCorrectionHonorsProjectScopeAndAmountLimit()
+    public async Task OtherUserCorrectionHonorsProjectScopeWithoutFinancialCap()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -296,30 +296,20 @@ public sealed class DirectPostingTests
         db.AddRange(owner, editor, role, permission);
         await db.SaveChangesAsync();
         db.UserRoles.Add(new UserRole { UserId = editor.Id, RoleId = role.Id });
-        db.RolePermissions.Add(new RolePermission { RoleId = role.Id, PermissionId = permission.Id, Scope = "assigned", AmountLimit = 100m });
+        db.RolePermissions.Add(new RolePermission { RoleId = role.Id, PermissionId = permission.Id, Scope = "assigned" });
         var project = new Project { Name = "Scoped correction QA", Code = "SCOPED-CORRECTION-QA" };
-        db.Projects.Add(project);
+        var otherProject = new Project { Name = "Unassigned correction QA", Code = "UNASSIGNED-CORRECTION-QA" };
+        db.Projects.AddRange(project, otherProject);
         await db.SaveChangesAsync();
         db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = editor.Id, ProjectId = project.Id, IsActive = true });
         var movement = new SiteMovement { ProjectId = project.Id, Description = "مملوك لمستخدم آخر", MovementType = "مصروفات", TotalAmount = 80m, CreatedByUserId = owner.Id, Status = "مرحّل" };
-        db.SiteMovements.Add(movement);
+        var unassignedMovement = new SiteMovement { ProjectId = otherProject.Id, Description = "مشروع غير مسند", MovementType = "مصروفات", TotalAmount = 80m, CreatedByUserId = owner.Id, Status = "مرحّل" };
+        db.SiteMovements.AddRange(movement, unassignedMovement);
         await db.SaveChangesAsync();
         var service = new TransactionCorrectionService(db);
-        using var withinLimit = JsonDocument.Parse("{\"TotalAmount\":90}");
-        var corrected = await service.CorrectAsync("site-movement", movement.Id, new TransactionCorrectionRequest(withinLimit.RootElement.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.Clone()), ""), editor.Id, false, true, CancellationToken.None);
+        using var updatedAmount = JsonDocument.Parse("{\"TotalAmount\":150}");
+        var corrected = await service.CorrectAsync("site-movement", movement.Id, new TransactionCorrectionRequest(updatedAmount.RootElement.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.Clone()), "تعديل مصرح به"), editor.Id, false, true, CancellationToken.None);
         Assert.NotNull(corrected);
-        using var aboveLimit = JsonDocument.Parse("{\"TotalAmount\":150}");
-        Assert.Null(await service.CorrectAsync("site-movement", movement.Id, new TransactionCorrectionRequest(aboveLimit.RootElement.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.Clone()), ""), editor.Id, false, true, CancellationToken.None));
-
-        var excavation = new ExcavationRecord { ProjectId = project.Id, Description = "حفر", CalculationMethod = "مساحة",
-            Length = 2m, Width = 2m, CalculatedQuantity = 4m, UnitPrice = 20m, TotalAmount = 80m, CreatedByUserId = owner.Id, Status = "مرحّل" };
-        db.ExcavationRecords.Add(excavation);
-        await db.SaveChangesAsync();
-        using var derivedAboveLimit = JsonDocument.Parse("{\"Length\":3}");
-        Assert.Null(await service.CorrectAsync("excavation", excavation.Id,
-            new TransactionCorrectionRequest(derivedAboveLimit.RootElement.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.Clone()), ""),
-            editor.Id, false, true, CancellationToken.None));
-        Assert.Equal(80m, excavation.TotalAmount);
-        Assert.Equal(80m, await db.ExcavationRecords.AsNoTracking().Where(x => x.Id == excavation.Id).Select(x => x.TotalAmount).SingleAsync());
+        Assert.Null(await service.CorrectAsync("site-movement", unassignedMovement.Id, new TransactionCorrectionRequest(updatedAmount.RootElement.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.Clone()), "خارج النطاق"), editor.Id, false, true, CancellationToken.None));
     }
 }

@@ -61,8 +61,8 @@ public sealed class AuthSecurityRegressionTests
         var permission = new Permission { Code = "qa.amount" };
         db.UserRoles.AddRange(new UserRole { User = caller, Role = delegatedRole }, new UserRole { User = admin, Role = adminRole });
         db.RolePermissions.AddRange(
-            new RolePermission { Role = delegatedRole, Permission = permission, Scope = "assigned", AmountLimit = 100 },
-            new RolePermission { Role = higherRole, Permission = permission, Scope = "assigned", AmountLimit = 200 });
+            new RolePermission { Role = delegatedRole, Permission = permission, Scope = "assigned" },
+            new RolePermission { Role = higherRole, Permission = permission, Scope = "all" });
         await db.SaveChangesAsync();
         var controller = new UsersController(new UsersService(db, new PasswordHasher<AppUser>(), new AuthSessionService(db)), db)
         {
@@ -80,10 +80,7 @@ public sealed class AuthSecurityRegressionTests
         var roles = new RolesController(db) { ControllerContext = controller.ControllerContext };
         Task<IActionResult> SetGrant(string scope, decimal? limit) => roles.Update(delegatedRole.Id,
             new([], [new(permission.Id, scope, limit)]), default);
-        Assert.IsType<ForbidResult>(await SetGrant("assigned", null));
-        Assert.IsType<ForbidResult>(await SetGrant("assigned", 101m));
-        Assert.IsType<ForbidResult>(await SetGrant("all", 50m));
-        Assert.IsType<BadRequestObjectResult>(await SetGrant("assigned", -1m));
+        Assert.IsType<ForbidResult>(await SetGrant("all", null));
         Assert.IsType<BadRequestObjectResult>(await SetGrant("unknown-scope", null));
     }
 
@@ -137,7 +134,7 @@ public sealed class AuthSecurityRegressionTests
         Assert.IsType<NoContentResult>(await controller.Update(targetRole.Id, request, default));
         var grants = await db.RolePermissions.Where(grant => grant.RoleId == targetRole.Id).OrderBy(grant => grant.PermissionId).ToListAsync();
         Assert.Equal(2, grants.Count);
-        Assert.Equal(("assigned", 25m), (grants[0].Scope, grants[0].AmountLimit));
+        Assert.Equal(("assigned", (decimal?)null), (grants[0].Scope, grants[0].AmountLimit));
         Assert.Equal("own", grants[1].Scope);
         Assert.Null(grants[1].AmountLimit);
 
@@ -176,7 +173,7 @@ public sealed class AuthSecurityRegressionTests
 
         Assert.IsType<BadRequestObjectResult>(await controller.Update(adminRole.Id,
             new UpdateRolePermissionsRequest([permission.Id], [new(permission.Id, "assigned", null)]), default));
-        Assert.IsType<BadRequestObjectResult>(await controller.Update(adminRole.Id,
+        Assert.IsType<NoContentResult>(await controller.Update(adminRole.Id,
             new UpdateRolePermissionsRequest([permission.Id], [new(permission.Id, "all", 100m)]), default));
         var grant = await db.RolePermissions.SingleAsync(item => item.RoleId == adminRole.Id && item.PermissionId == permission.Id);
         Assert.Equal("all", grant.Scope);

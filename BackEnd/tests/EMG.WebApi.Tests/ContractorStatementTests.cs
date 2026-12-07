@@ -191,12 +191,9 @@ public sealed class ContractorStatementTests
     {
         await using var fixture = await Fixture.CreateAsync();
         var statementService = new ContractorStatementService(fixture.Db);
-        var statement = await statementService.CreateDraftAsync(fixture.Request(1m, 100m, 1), fixture.UserId, false, default);
+        var statement = await statementService.CreateAsync(fixture.Request(1m, 100m, 1), fixture.UserId, false, default);
         Assert.NotNull(statement);
-        var workflow = new WorkflowService(fixture.Db, new NotificationService(fixture.Db));
-        await workflow.ExecuteAsync("contractor-statement", statement!.Id, "إرسال", null, fixture.UserId, true, default);
-        await workflow.ExecuteAsync("contractor-statement", statement.Id, "اعتماد", null, fixture.UserId, true, default);
-        await workflow.ExecuteAsync("contractor-statement", statement.Id, "ترحيل", null, fixture.UserId, true, default);
+        Assert.Equal("مرحّل", statement!.Status);
         var payment = await statementService.AddPaymentAsync(await fixture.Db.Contractors.Select(item => item.Id).SingleAsync(), new(fixture.ProjectId, statement.Id, 40m, "EGP", null, null, "cancel-me", null, "مكتب"), fixture.UserId, false, default);
         Assert.NotNull(payment);
         Assert.Equal(60m, await fixture.Db.ContractorStatements.Select(item => item.NetAmount).SingleAsync());

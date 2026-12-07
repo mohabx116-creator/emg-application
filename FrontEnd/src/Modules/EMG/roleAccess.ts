@@ -80,7 +80,7 @@ export function roleSubtitle(user: EmgUser): string {
   const primary = resolvePrimaryRole(user);
   switch (primary) {
     case 'admin':
-      return 'إدارة المنظومة والمستخدمين والصلاحيات ومركز المراجعة والرقابة الشاملة';
+      return 'إدارة المنظومة والمستخدمين والصلاحيات والرقابة الشاملة';
     case 'director':
       return 'نظرة عامة على محفظة المشاريع والاعتمادات المعلقة والمؤشرات المالية والتقارير';
     case 'accountant':

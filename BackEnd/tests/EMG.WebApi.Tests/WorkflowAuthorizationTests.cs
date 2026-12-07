@@ -24,206 +24,51 @@ public sealed partial class WorkflowAuthorizationTests
 {
     private static readonly CancellationToken Cancellation = CancellationToken.None;
 
-    [Fact]
-    public async Task CanonicalAdminCanApproveAndPostAcrossProjectsAndStillMustPassValidation()
+    [Theory]
+    [InlineData("إرسال", "مسودة")]
+    [InlineData("اعتماد", "للمراجعة")]
+    [InlineData("رفض", "للمراجعة")]
+    [InlineData("ترحيل", "معتمد")]
+    public async Task ObsoleteApprovalAndPostingTransitionsAreRejectedEvenForCanonicalAdmin(string action, string status)
     {
         await using var qa = await WorkflowQa.CreateAsync();
+        var project = await qa.AddProjectAsync("direct-posting-rejects-obsolete-workflow");
         var adminId = await qa.AddUserAsync("admin");
-        var controller = qa.Controller(adminId, "admin");
-        var project = await qa.AddProjectAsync("admin-project");
-        var invalid = await qa.AddSiteMovementAsync(project, "للمراجعة", category: null);
-        var valid = await qa.AddSiteMovementAsync(project, "للمراجعة");
+        var id = await qa.AddSiteMovementAsync(project, status, 100m);
 
-        Assert.IsType<UnprocessableEntityObjectResult>((await controller.Execute("site-movement", invalid, "اعتماد", new(null), Cancellation)).Result);
-        Assert.IsType<BadRequestObjectResult>((await controller.Execute("site-movement", valid, "ترحيل", new(null), Cancellation)).Result);
-        Assert.IsType<OkObjectResult>((await controller.Execute("site-movement", valid, "اعتماد", new(null), Cancellation)).Result);
-        Assert.IsType<OkObjectResult>((await controller.Execute("site-movement", valid, "ترحيل", new(null), Cancellation)).Result);
-        Assert.IsType<BadRequestObjectResult>((await controller.Execute("site-movement", valid, "ترحيل", new(null), Cancellation)).Result);
-
-        Assert.Equal("مرحّل", await qa.SiteStatusAsync(valid));
-        Assert.Equal("للمراجعة", await qa.SiteStatusAsync(invalid));
-        var history = await qa.Db.WorkflowActions.OrderBy(row => row.Id).ToListAsync();
-        Assert.Collection(history,
-            row => Assert.Equal(("للمراجعة", "معتمد", adminId), (row.FromStatus, row.ToStatus, row.UserId.GetValueOrDefault())),
-            row => Assert.Equal(("معتمد", "مرحّل", adminId), (row.FromStatus, row.ToStatus, row.UserId.GetValueOrDefault())));
-        Assert.Equal(2, await qa.Db.Notifications.CountAsync());
-    }
-
-    [Theory]
-    [InlineData("site-movement", "site-movements", "project_manager", "accountant")]
-    [InlineData("excavation", "excavation", "project_manager", "accountant")]
-    [InlineData("concrete", "concrete", "project_manager", "accountant")]
-    [InlineData("steel", "steel", "project_manager", "accountant")]
-    [InlineData("finishing", "finishing", "project_manager", "accountant")]
-    [InlineData("advance-payment", "advances", "accountant", "project_manager")]
-    [InlineData("supplier-payment", "suppliers", "accountant", "project_manager")]
-    public async Task ApprovalUsesV1RolePolicyForEachRecord(string type, string code, string reviewer, string nonReviewer)
-    {
-        await using var qa = await WorkflowQa.CreateAsync();
-        var project = await qa.AddProjectAsync("role-policy");
-        var movement = await qa.AddReviewRecordAsync(type, project);
-        var deniedUser = await qa.AddUserAsync(nonReviewer);
-        var reviewerId = await qa.AddUserAsync(reviewer);
-        await qa.AssignAsync(deniedUser, project);
-        await qa.AssignAsync(reviewerId, project);
-        // A legacy or custom grant does not change which role can review this record type.
-        await qa.GrantAsync(nonReviewer, code + ".view", "assigned");
-        await qa.GrantAsync(nonReviewer, code + ".approve", "assigned");
-        await qa.GrantAsync(nonReviewer, code + ".reject", "assigned");
-
-        var denied = qa.Controller(deniedUser, nonReviewer);
-        AssertForbidden((await denied.Execute(type, movement, "اعتماد", new(null), Cancellation)).Result);
-        AssertForbidden((await denied.Execute(type, movement, "رفض", new(null), Cancellation)).Result);
-        await qa.AssertNoSideEffectsAsync();
-        Assert.IsType<OkObjectResult>((await qa.Controller(reviewerId, reviewer).Execute(type, movement, "اعتماد", new(null), Cancellation)).Result);
-    }
-
-    [Theory]
-    [InlineData("engineer")]
-    [InlineData("user")]
-    public async Task EngineerAndBasicUserCannotApprove(string role)
-    {
-        await using var qa = await WorkflowQa.CreateAsync();
-        var project = await qa.AddProjectAsync("operational");
-        var actor = await qa.AddUserAsync(role);
-        await qa.AssignAsync(actor, project);
-        await qa.GrantAsync(role, "site-movements.view", "assigned");
-        var id = await qa.AddSiteMovementAsync(project, "للمراجعة");
-
-        AssertForbidden((await qa.Controller(actor, role).Execute("site-movement", id, "اعتماد", new(null), Cancellation)).Result);
-        Assert.Equal("للمراجعة", await qa.SiteStatusAsync(id));
-        await qa.AssertNoSideEffectsAsync();
-    }
-
-    [Theory]
-    [InlineData("إرسال", "submit", "مسودة")]
-    [InlineData("اعتماد", "approve", "للمراجعة")]
-    [InlineData("رفض", "reject", "للمراجعة")]
-    [InlineData("ترحيل", "post", "معتمد")]
-    public async Task GenericWorkflowPermissionDoesNotReplaceTheExactActionGrant(string action, string permission, string status)
-    {
-        await using var qa = await WorkflowQa.CreateAsync();
-        var project = await qa.AddProjectAsync("generic-grant");
-        var actor = await qa.AddUserAsync("project_manager");
-        await qa.AssignAsync(actor, project);
-        await qa.RemoveGrantAsync("project_manager", "site-movements." + permission);
-        var id = await qa.AddSiteMovementAsync(project, status);
-
-        AssertForbidden((await qa.Controller(actor, "project_manager").Execute("site-movement", id, action, new(null), Cancellation)).Result);
+        var result = (await qa.Controller(adminId, "admin").Execute("site-movement", id, action, new(null), Cancellation)).Result;
+        Assert.IsType<BadRequestObjectResult>(result);
         Assert.Equal(status, await qa.SiteStatusAsync(id));
         await qa.AssertNoSideEffectsAsync();
     }
 
-    [Theory]
-    [InlineData("إرسال", "submit", "مسودة", 101, true)]
-    [InlineData("اعتماد", "approve", "للمراجعة", 100, true)]
-    [InlineData("اعتماد", "approve", "للمراجعة", 101, true)]
-    [InlineData("اعتماد", "approve", "للمراجعة", -100, true)]
-    [InlineData("اعتماد", "approve", "للمراجعة", -101, true)]
-    [InlineData("رفض", "reject", "للمراجعة", 101, true)]
-    [InlineData("ترحيل", "post", "معتمد", 101, true)]
-    public async Task FinancialGrantAmountDoesNotLimitAnOtherwiseAuthorizedAction(string action, string permission, string status, int amount, bool allowed)
-    {
-        await using var qa = await WorkflowQa.CreateAsync();
-        var project = await qa.AddProjectAsync("capped-action");
-        var director = await qa.AddUserAsync("director");
-        await qa.GrantAsync("director", "site-movements.view", "all");
-        await qa.GrantAsync("director", "site-movements." + permission, "all", 100m);
-        var id = await qa.AddSiteMovementAsync(project, status, amount);
-
-        var result = (await qa.Controller(director, "director").Execute("site-movement", id, action, new(null), Cancellation)).Result;
-        if (allowed)
-            Assert.IsType<OkObjectResult>(result);
-        else
-        {
-            AssertForbidden(result);
-            Assert.Equal(status, await qa.SiteStatusAsync(id));
-            await qa.AssertNoSideEffectsAsync();
-        }
-    }
-
     [Fact]
-    public async Task ForeignApprovalRequiresMatchingCurrencyScopeAndLimit()
-    {
-        await using var qa = await WorkflowQa.CreateAsync();
-        var project = await qa.AddProjectAsync("foreign-approval");
-        var actor = await qa.AddUserAsync("project_manager");
-        await qa.AssignAsync(actor, project);
-        var movement = await qa.AddSiteMovementAsync(project, "للمراجعة", 9000m, currency: "USD");
-        var controller = qa.Controller(actor, "project_manager");
-        await qa.GrantAsync("project_manager", "site-movements.approve", "assigned", 10000m);
-        await qa.GrantAsync("project_manager", "site-movements.approve.eur", "assigned");
-        AssertForbidden((await controller.Execute("site-movement", movement, "اعتماد", new(null), Cancellation)).Result);
-        await qa.GrantAsync("project_manager", "site-movements.approve.usd", "assigned", 8999m);
-        Assert.IsType<OkObjectResult>((await controller.Execute("site-movement", movement, "اعتماد", new(null), Cancellation)).Result);
-    }
-
-    [Fact]
-    public async Task MixedRolesCannotBorrowScopeOrAnAmountLimitAcrossGrants()
+    public async Task AuditAndHistoryHonorAssignedProjectScopeWithoutExposingApprovalActions()
     {
         await using var qa = await WorkflowQa.CreateAsync();
         var assigned = await qa.AddProjectAsync("assigned");
         var other = await qa.AddProjectAsync("other");
-        var actor = await qa.AddUserAsync("director", "project_manager");
-        await qa.AssignAsync(actor, assigned);
-        await qa.AssignAsync(actor, other, active: false);
         var withinAssignment = await qa.AddSiteMovementAsync(assigned, "للمراجعة", amount: 80m);
         var outsideAssignment = await qa.AddSiteMovementAsync(other, "للمراجعة", amount: 80m);
-        var withinDirectorCap = await qa.AddSiteMovementAsync(other, "للمراجعة", amount: 60m);
-        await qa.GrantAsync("director", "site-movements.view", "all");
-        await qa.GrantAsync("director", "site-movements.approve", "all", 60m);
-        await qa.GrantAsync("project_manager", "site-movements.approve", "all", 200m);
-        var controller = qa.Controller(actor, "director", "project_manager");
-
-        var audit = Value<WorkflowAuditResult>((await controller.Audit("site-movement", outsideAssignment, Cancellation)).Result);
-        Assert.True(audit.CanApprove);
-        var queue = Value<IReadOnlyList<WorkflowReviewItem>>((await controller.ReviewQueue(Cancellation)).Result);
-        Assert.True(Assert.Single(queue, row => row.EntityId == outsideAssignment).CanApprove);
-        Assert.True(Assert.Single(queue, row => row.EntityId == withinAssignment).CanApprove);
-        Assert.IsType<OkObjectResult>((await controller.Execute("site-movement", outsideAssignment, "اعتماد", new(null), Cancellation)).Result);
-        Assert.IsType<OkObjectResult>((await controller.Execute("site-movement", withinAssignment, "اعتماد", new(null), Cancellation)).Result);
-        Assert.IsType<OkObjectResult>((await controller.Execute("site-movement", withinDirectorCap, "اعتماد", new(null), Cancellation)).Result);
-
         var managerId = await qa.AddUserAsync("project_manager");
         await qa.AssignAsync(managerId, assigned);
         var manager = qa.Controller(managerId, "project_manager");
-        Assert.IsType<ForbidResult>((await manager.Audit("site-movement", withinDirectorCap, Cancellation)).Result);
-        Assert.IsType<ForbidResult>((await manager.History("site-movement", withinDirectorCap, Cancellation)).Result);
-        Assert.Single(Value<IReadOnlyList<WorkflowResult>>((await manager.History("site-movement", withinAssignment, Cancellation)).Result));
-        var assignedQueue = Value<IReadOnlyList<WorkflowReviewItem>>((await manager.ReviewQueue(Cancellation)).Result);
-        Assert.Equal(assigned, Assert.Single(assignedQueue).ProjectId);
+
+        var audit = Value<WorkflowAuditResult>((await manager.Audit("site-movement", withinAssignment, Cancellation)).Result);
+        Assert.False(audit.CanApprove);
+        Assert.False(audit.CanPost);
+        Assert.False(audit.CanSubmit);
+        Assert.IsType<ForbidResult>((await manager.Audit("site-movement", outsideAssignment, Cancellation)).Result);
+        Assert.IsType<ForbidResult>((await manager.History("site-movement", outsideAssignment, Cancellation)).Result);
+        Assert.Empty(Value<IReadOnlyList<WorkflowResult>>((await manager.History("site-movement", withinAssignment, Cancellation)).Result));
     }
 
     [Fact]
-    public async Task EngineerCanSubmitAndAnExplicitPostGrantDoesNotRequireApprovalAuthority()
-    {
-        await using var qa = await WorkflowQa.CreateAsync();
-        var project = await qa.AddProjectAsync("submission-and-posting");
-        var engineer = await qa.AddUserAsync("engineer");
-        var manager = await qa.AddUserAsync("project_manager");
-        var accountant = await qa.AddUserAsync("accountant");
-        await qa.AssignAsync(engineer, project);
-        await qa.AssignAsync(manager, project);
-        var site = await qa.AddSiteMovementAsync(project, "مسودة");
-        var advance = await qa.AddReviewRecordAsync("advance-payment", project);
-        var managerController = qa.Controller(manager, "project_manager");
-
-        Assert.IsType<OkObjectResult>((await qa.Controller(engineer, "engineer").Execute("site-movement", site, "إرسال", new(null), Cancellation)).Result);
-        Assert.IsType<OkObjectResult>((await managerController.Execute("site-movement", site, "رفض", new(null), Cancellation)).Result);
-        Assert.IsType<OkObjectResult>((await qa.Controller(engineer, "engineer").Execute("site-movement", site, "إرسال", new(null), Cancellation)).Result);
-        Assert.IsType<OkObjectResult>((await managerController.Execute("site-movement", site, "اعتماد", new(null), Cancellation)).Result);
-        Assert.IsType<OkObjectResult>((await qa.Controller(accountant, "accountant").Execute("advance-payment", advance, "اعتماد", new(null), Cancellation)).Result);
-        Assert.True(Value<WorkflowAuditResult>((await managerController.Audit("advance-payment", advance, Cancellation)).Result).CanPost);
-        Assert.IsType<OkObjectResult>((await managerController.Execute("advance-payment", advance, "ترحيل", new(null), Cancellation)).Result);
-        Assert.Equal("مرحّل", await qa.Db.AdvancePayments.Where(row => row.Id == advance).Select(row => row.Status).SingleAsync());
-    }
-
-    [Fact]
-    public async Task DeniedSupplierAndAdvanceActionsLeaveStatusesAndRecognizedAmountsIntact()
+    public async Task LegacyPendingSupplierAndAdvanceRecordsRemainUnpostedAndUnchanged()
     {
         await using var qa = await WorkflowQa.CreateAsync();
         var project = await qa.AddProjectAsync("finance-invariants");
-        await qa.AddUserAsync("admin");
+        var adminId = await qa.AddUserAsync("admin");
         var manager = await qa.AddUserAsync("project_manager");
         await qa.AssignAsync(manager, project);
         var supply = await qa.AddReviewRecordAsync("supplier-supply", project);
@@ -233,10 +78,10 @@ public sealed partial class WorkflowAuthorizationTests
         var before = await accounts.GetAsync(project, manager, false, Cancellation);
         Assert.NotNull(before);
 
-        var controller = qa.Controller(manager, "project_manager");
+        var controller = qa.Controller(adminId, "admin");
         Assert.IsType<BadRequestObjectResult>((await controller.Execute("supplier-supply", supply, "اعتماد", new(null), Cancellation)).Result);
-        AssertForbidden((await controller.Execute("supplier-payment", payment, "اعتماد", new(null), Cancellation)).Result);
-        AssertForbidden((await controller.Execute("advance-payment", advance, "اعتماد", new(null), Cancellation)).Result);
+        Assert.IsType<BadRequestObjectResult>((await controller.Execute("supplier-payment", payment, "اعتماد", new(null), Cancellation)).Result);
+        Assert.IsType<BadRequestObjectResult>((await controller.Execute("advance-payment", advance, "اعتماد", new(null), Cancellation)).Result);
         await qa.AssertNoSideEffectsAsync();
         Assert.Equal(new[] { ("للمراجعة", 100m), ("للمراجعة", 100m), ("للمراجعة", 100m) },
             new[]
@@ -250,83 +95,6 @@ public sealed partial class WorkflowAuthorizationTests
         Assert.Equal((0m, 0m, 0m), (before.SupplierOutstanding, before.TotalExpenses, before.TotalIncoming));
         Assert.Equal((before.SupplierOutstanding, before.TotalExpenses, before.TotalIncoming),
             (after.SupplierOutstanding, after.TotalExpenses, after.TotalIncoming));
-    }
-
-    [Fact]
-    public async Task OwnScopeUsesNativeCreatorAndStillRequiresAssignment()
-    {
-        await using var qa = await WorkflowQa.CreateAsync();
-        var assigned = await qa.AddProjectAsync("owned");
-        var other = await qa.AddProjectAsync("outside-own-scope");
-        var manager = await qa.AddUserAsync("project_manager");
-        await qa.AssignAsync(manager, assigned);
-        await qa.GrantAsync("project_manager", "advances.submit", "own");
-        var native = await qa.AddAdvanceAsync(assigned, manager);
-        var imported = await qa.AddAdvanceAsync(assigned, manager, notes: "استيراد: QA sheet row 4");
-        var outside = await qa.AddAdvanceAsync(other, manager);
-        var controller = qa.Controller(manager, "project_manager");
-
-        AssertForbidden((await controller.Execute("advance-payment", imported, "إرسال", new(null), Cancellation)).Result);
-        AssertForbidden((await controller.Execute("advance-payment", outside, "إرسال", new(null), Cancellation)).Result);
-        await qa.AssertNoSideEffectsAsync();
-        Assert.IsType<OkObjectResult>((await controller.Execute("advance-payment", native, "إرسال", new(null), Cancellation)).Result);
-    }
-
-    [Fact]
-    public async Task WorkflowUpdateAndHistoryAbortIfTheAuthorizedAmountChangesBeforeTheWrite()
-    {
-        var amountChange = new ChangeAmountBeforeTransition();
-        await using var qa = await WorkflowQa.CreateAsync(amountChange);
-        var project = await qa.AddProjectAsync("change-during-authorization");
-        var actor = await qa.AddUserAsync("project_manager");
-        await qa.AddUserAsync("admin");
-        await qa.AssignAsync(actor, project);
-        await qa.GrantAsync("project_manager", "site-movements.approve", "assigned", 100m);
-        var id = await qa.AddSiteMovementAsync(project, "للمراجعة");
-        amountChange.RecordId = id;
-
-        var result = await qa.Controller(actor, "project_manager").Execute("site-movement", id, "اعتماد", new(null), Cancellation);
-        var conflict = Assert.IsType<ConflictObjectResult>(result.Result);
-        Assert.Equal("WORKFLOW_CONCURRENCY_CONFLICT", conflict.Value!.GetType().GetProperty("code")!.GetValue(conflict.Value));
-        Assert.True(amountChange.Applied);
-        Assert.Equal("للمراجعة", await qa.SiteStatusAsync(id));
-        Assert.Equal(100m, await qa.Db.SiteMovements.Where(row => row.Id == id).Select(row => row.TotalAmount).SingleAsync());
-        await qa.AssertNoSideEffectsAsync();
-    }
-
-    [Fact]
-    public async Task SecondStartupRetainsSubmitGrantsAndPreservesConfiguredScopeAndCap()
-    {
-        await using var qa = await WorkflowQa.CreateAsync();
-        Assert.Equal("all", (await qa.GetGrantAsync("director", "advances.submit")).Scope);
-        Assert.Equal("all", (await qa.GetGrantAsync("accountant", "advances.submit")).Scope);
-        Assert.Equal("assigned", (await qa.GetGrantAsync("project_manager", "advances.submit")).Scope);
-        await qa.GrantAsync("accountant", "advances.submit", "assigned", 70m);
-        // An existing approval cap does not recreate a deliberately revoked rejection grant.
-        await qa.GrantAsync("director", "site-movements.approve", "all", 75m);
-        await qa.RemoveGrantAsync("director", "site-movements.reject");
-        await qa.GrantAsync("director", "advances.manage", "assigned");
-        await qa.RunStartupSeedingAsync();
-
-        Assert.False(await qa.Db.RolePermissions.AnyAsync(grant => grant.Role.Name == "director" && grant.Permission.Code == "site-movements.reject"));
-        var retained = await qa.GetGrantAsync("accountant", "advances.submit");
-        Assert.Equal(("assigned", 70m), (retained.Scope, retained.AmountLimit.GetValueOrDefault()));
-        Assert.Equal(3, await qa.Db.RolePermissions.CountAsync(grant => grant.Role.Name != "admin" && grant.Permission.Code == "advances.submit"));
-        var assigned = await qa.AddProjectAsync("seed-assigned");
-        var other = await qa.AddProjectAsync("seed-unassigned");
-        foreach (var role in new[] { "director", "project_manager", "accountant" })
-        {
-            var actor = await qa.AddUserAsync(role);
-            if (role != "director") await qa.AssignAsync(actor, assigned);
-            var controller = qa.Controller(actor, role);
-            var advance = await qa.AddAdvanceAsync(role == "director" ? other : assigned, actor, amount: 70m);
-            Assert.IsType<OkObjectResult>((await controller.Execute("advance-payment", advance, "إرسال", new(null), Cancellation)).Result);
-            if (role != "director")
-            {
-                var outside = await qa.AddAdvanceAsync(other, actor, amount: 70m);
-                AssertForbidden((await controller.Execute("advance-payment", outside, "إرسال", new(null), Cancellation)).Result);
-            }
-        }
     }
 
     private static void AssertForbidden(IActionResult? result) =>

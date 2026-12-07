@@ -24,6 +24,9 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
             throw new TransactionValidationException(["نوع التسوية المالية غير مدعوم."]);
 
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        if (type == "supplier-payment" &&
+            await db.SupplierPayments.AsNoTracking().AnyAsync(p => p.Id == entityId && p.SourceEntityType == "supplier-reservation", ct))
+            throw new TransactionValidationException(["دفعة تمويل حجز الخامة تُدار من خلال مسار استرداد الحجز المخصص فقط."]);
         var source = await LoadSourceAsync(type, entityId, ct);
         if (source is null || source.Value.ProjectId is null || source.Value.Status is "ملغى" or "مسودة") return null;
         if (!globalAccess && !await db.GrantedAsync(userId, "transactions.cancel", source.Value.ProjectId, ct, request.Amount)) return null;
@@ -95,8 +98,8 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         var targetType = Normalize(request.TargetEntityType!);
         if (sourceType == "supplier-payment" && targetType == "supplier-supply")
         {
-            var target = await db.SupplierSupplies.SingleOrDefaultAsync(item => item.Id == request.TargetEntityId && item.ProjectId == source.ProjectId && item.SupplierId == source.PartyId && item.Status != "ملغى", ct);
-            if (target is null) throw new TransactionValidationException(["الالتزام المستهدف لا يطابق المورد والمشروع."]);
+            var target = await db.SupplierSupplies.SingleOrDefaultAsync(item => item.Id == request.TargetEntityId && item.ProjectId == source.ProjectId && item.SupplierId == source.PartyId && item.Status != "ملغى" && item.ReservationId == null, ct);
+            if (target is null) throw new TransactionValidationException(["الالتزام المستهدف لا يطابق المورد والمشروع أو مرتبط بحجز خامة."]);
             var other = await EffectiveSupplierPaymentAsync(target.Id, sourceId, ct);
             var creditApplied = await db.FinancialResolutions.Where(item => item.PartyType == "supplier" && item.ResolutionType == "credit-consumption" && item.TargetEntityType == "supplier-supply" && item.TargetEntityId == target.Id && item.Status == "فعّال").SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
             if (other + creditApplied + request.Amount > target.TotalAmount) throw new TransactionValidationException(["المبلغ يتجاوز المتبقي على الالتزام المستهدف."]);
@@ -142,8 +145,8 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         if (targetType == "supplier-supply")
         {
             if (credit.PartyType != "supplier") throw new TransactionValidationException(["رصيد الطرف لا يطابق نوع التوريدة المستهدفة."]);
-            var target = await db.SupplierSupplies.SingleOrDefaultAsync(item => item.Id == targetEntityId && item.SupplierId == credit.PartyId && item.ProjectId == credit.ProjectId && item.Status != "ملغى", ct);
-            if (target is null) throw new TransactionValidationException(["التوريدة المستهدفة لا تطابق المورد والمشروع."]);
+            var target = await db.SupplierSupplies.SingleOrDefaultAsync(item => item.Id == targetEntityId && item.SupplierId == credit.PartyId && item.ProjectId == credit.ProjectId && item.Status != "ملغى" && item.ReservationId == null, ct);
+            if (target is null) throw new TransactionValidationException(["التوريدة المستهدفة لا تطابق المورد والمشروع أو مرتبطة بحجز خامة."]);
             targetAmount = target.TotalAmount;
             paid = await EffectiveSupplierPaymentAsync(targetEntityId, null, ct);
         }
@@ -183,6 +186,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var supply = await db.SupplierSupplies.Include(item => item.Payments).SingleOrDefaultAsync(item => item.Id == supplyId, ct);
         if (supply is null || supply.Status == "ملغى") return null;
+        if (supply.ReservationId is not null) throw new TransactionValidationException(["توريدة حجز الخامة تُعكس من خلال مسار الحجز المخصص فقط."]);
         if (supply.InvoiceId is not null) throw new TransactionValidationException(["التوريد المرتبط بفاتورة يجب إلغاؤه من مسار الفاتورة."]);
         if (!globalAccess && !await db.GrantedAsync(userId, "transactions.cancel", supply.ProjectId, ct, supply.TotalAmount)) return null;
         await CustodyAssignmentGuard.LockProjectAsync(db, supply.ProjectId, ct);

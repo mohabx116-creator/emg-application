@@ -709,7 +709,6 @@ export type EmgPermission = {
   code: string;
   displayName: string;
   scope?: 'all' | 'assigned' | 'own';
-  amountLimit?: number | null;
 };
 export type EmgRole = { id: number; name: string; displayName: string; permissions: EmgPermission[] };
 export type EmgSecurityAuditLog = {
@@ -1016,9 +1015,6 @@ export async function getEmgWorkflowHistory(entityType: string, entityId: number
 export async function getEmgWorkflowAudit(entityType: string, entityId: number): Promise<EmgWorkflowAudit> {
   return (await axios.get<EmgWorkflowAudit>(`/api/workflow/${entityType}/${entityId}/audit`)).data;
 }
-export async function getEmgWorkflowReviewQueue(): Promise<EmgWorkflowReviewItem[]> {
-  return (await axios.get<EmgWorkflowReviewItem[]>('/api/workflow/review-queue')).data;
-}
 export async function downloadEmgAttachment(id: number, fileName: string): Promise<void> {
   const response = await axios.get(`/api/attachments/${id}/download`, { responseType: 'blob' });
   const url = URL.createObjectURL(response.data);
@@ -1272,7 +1268,7 @@ export async function getEmgPermissions(): Promise<EmgPermission[]> {
 export async function updateEmgRolePermissions(
   roleId: number,
   permissionIds: number[],
-  grants?: Array<{ permissionId: number; scope: string; amountLimit?: number | null }>
+  grants?: Array<{ permissionId: number; scope: string }>
 ): Promise<void> {
   await axios.put(`/api/roles/${roleId}/permissions`, { permissionIds, grants });
 }
@@ -1867,34 +1863,6 @@ export async function deliverEmgSupplierReservation(
   payload: EmgDeliverSupplierMaterialRequest
 ): Promise<EmgSupplierMaterialReservation> {
   return (await axios.post<EmgSupplierMaterialReservation>(`/api/suppliers/${supplierId}/reservations/${reservationId}/deliveries`, payload)).data;
-}
-
-export async function approveEmgSupplierReservationDelivery(
-  supplierId: number,
-  reservationId: number,
-  deliveryId: number,
-  notes: string
-): Promise<EmgSupplierMaterialReservation> {
-  return (
-    await axios.post<EmgSupplierMaterialReservation>(
-      `/api/suppliers/${supplierId}/reservations/${reservationId}/deliveries/${deliveryId}/approve`,
-      { notes }
-    )
-  ).data;
-}
-
-export async function rejectEmgSupplierReservationDelivery(
-  supplierId: number,
-  reservationId: number,
-  deliveryId: number,
-  notes: string
-): Promise<EmgSupplierMaterialReservation> {
-  return (
-    await axios.post<EmgSupplierMaterialReservation>(
-      `/api/suppliers/${supplierId}/reservations/${reservationId}/deliveries/${deliveryId}/reject`,
-      { notes }
-    )
-  ).data;
 }
 
 export async function refundEmgSupplierReservation(
