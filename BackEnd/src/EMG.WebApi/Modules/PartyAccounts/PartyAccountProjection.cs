@@ -5,12 +5,13 @@ namespace EMG.Api.Modules.PartyAccounts;
 public sealed record PartyProjectPosition(
     int PartyId, string PartyName, int ProjectId, string ProjectName, string Currency,
     decimal Obligations, decimal EffectivePaid, decimal OutstandingLiability,
-    decimal AvailableCredit, decimal Receivable);
+    decimal AvailableCredit, decimal Receivable, decimal RestrictedAdvanceBalance = 0m,
+    decimal ReservedQuantity = 0m);
 
 public sealed record PartyCurrencySummary(
     string Currency, decimal Obligations, decimal EffectivePaid,
     decimal OutstandingLiability, decimal AvailableCredit, decimal OwedToCompany,
-    decimal OwedByCompany);
+    decimal OwedByCompany, decimal RestrictedAdvanceBalance = 0m, decimal ReservedQuantity = 0m);
 
 public sealed record PartyAccountRow(
     int PartyId, string Name, int AuthorizedProjectCount,
@@ -58,5 +59,6 @@ public static class PartyAccountProjection
             .Select(g => new PartyCurrencySummary(g.Key, g.Sum(p => p.Obligations),
                 g.Sum(p => p.EffectivePaid), g.Sum(p => p.OutstandingLiability),
                 g.Sum(p => p.AvailableCredit), g.Sum(p => p.Receivable),
-                g.Sum(p => p.OutstandingLiability))).ToArray();
+                g.Sum(p => p.OutstandingLiability), g.Sum(p => p.RestrictedAdvanceBalance),
+                g.Sum(p => p.ReservedQuantity))).ToArray();
 }

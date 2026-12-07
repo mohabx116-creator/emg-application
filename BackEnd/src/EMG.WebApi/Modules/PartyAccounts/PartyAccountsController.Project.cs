@@ -144,7 +144,15 @@ public sealed partial class PartyAccountsController
                 Add(obligation.SourceEntityType,obligation.SourceEntityId,obligation.Currency,obligation.ObligationDate,obligation.Status,"obligations",obligation.TotalAmount,obligation.TotalAmount);
             foreach (var supply in await db.SupplierSupplies.AsNoTracking().Where(s => s.SupplierId == id && s.ProjectId == projectId).ToListAsync(ct))
                 Add("supplier-supply",supply.Id,"EGP",supply.SupplyDate,supply.Status,"obligations",supply.TotalAmount,supply.Status is "مرحّل" or "معتمد" ? supply.TotalAmount : 0);
-            foreach (var payment in await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == id && p.ProjectId == projectId).ToListAsync(ct))
+            foreach (var reservationPayment in await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == id && p.ProjectId == projectId && p.SourceEntityType == "supplier-reservation").ToListAsync(ct))
+                Add("supplier-reservation-funding", reservationPayment.Id, "EGP", reservationPayment.PaymentDate, reservationPayment.Status, "reservations", reservationPayment.Amount, 0, 0, reservationPayment.Status is "مرحّل" or "معتمد" ? reservationPayment.Amount : 0);
+            foreach (var reservation in await db.SupplierMaterialReservations.AsNoTracking().Include(r => r.Deliveries).Where(r => r.SupplierId == id && r.ProjectId == projectId).ToListAsync(ct))
+            {
+                rows.Add(new("supplier-reservation", reservation.Id, id, projectId, reservation.Currency, DateOnly.FromDateTime(reservation.BusinessDate), reservation.Status, "reservations", reservation.OriginalFundedAmount, 0, 0, 0, "supplier-reservation", reservation.Id, reservation.ReservationNumber));
+                foreach (var delivery in reservation.Deliveries.Where(d => d.Status == "مرحّل"))
+                    rows.Add(new("supplier-reservation-delivery", delivery.Id, id, projectId, reservation.Currency, DateOnly.FromDateTime(reservation.BusinessDate), delivery.Status, "reservation-deliveries", delivery.Amount, delivery.Amount, delivery.Amount, 0, "supplier-supply", delivery.SupplierSupplyId, reservation.ReservationNumber));
+            }
+            foreach (var payment in await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == id && p.ProjectId == projectId && p.SourceEntityType != "supplier-reservation").ToListAsync(ct))
             {
                 var effective = payment.Status is "مرحّل" or "معتمد" ? payment.Amount : 0;
                 Add("supplier-payment",payment.Id,"EGP",payment.PaymentDate,payment.Status,"payments",payment.Amount,0,effective,effective);
@@ -192,7 +200,7 @@ public sealed partial class PartyAccountsController
             Specialized("steel",work.Id,work.OperationDate,work.Status,work.TotalAmount);
         foreach (var work in await db.FinishingRecords.AsNoTracking().Where(m => m.ProjectId == projectId && (contractor ? m.ContractorId == id : m.SupplierId == id)).ToListAsync(ct))
             Specialized("finishing",work.Id,work.WorkDate,work.Status,work.TotalAmount);
-        foreach (var resolution in await db.FinancialResolutions.AsNoTracking().Where(r => r.ProjectId == projectId && r.PartyId == id && r.PartyType == (contractor ? "contractor" : "supplier")).ToListAsync(ct))
+        foreach (var resolution in await db.FinancialResolutions.AsNoTracking().Where(r => r.ProjectId == projectId && r.PartyId == id && r.PartyType == (contractor ? "contractor" : "supplier") && (!contractor || r.OriginalPaymentEntityType != "supplier-reservation")).ToListAsync(ct))
         {
             var active = resolution.Status == "فعّال";
             var settlement = active ? resolution.ResolutionType switch { "refund" or "credit" => -resolution.Amount, "credit-consumption" => resolution.Amount, _ => 0m } : 0m;

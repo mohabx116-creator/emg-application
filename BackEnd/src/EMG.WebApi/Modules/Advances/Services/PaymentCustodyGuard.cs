@@ -6,9 +6,9 @@ namespace EMG.Api.Modules.Advances.Services;
 
 internal sealed class PaymentCustodyException(string message) : InvalidOperationException(message);
 
-internal static class PaymentCustodyGuard
+public static class PaymentCustodyGuard
 {
-    internal static async Task ValidateAsync(EmgDbContext db, int projectId, string currency, string source, decimal actualAmount, PaymentCustody? custody, CancellationToken ct)
+    public static async Task ValidateAsync(EmgDbContext db, int projectId, string currency, string source, decimal actualAmount, PaymentCustody? custody, CancellationToken ct)
     {
         if (source != "مهندس")
         {

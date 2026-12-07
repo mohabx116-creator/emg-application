@@ -3,9 +3,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace EMG.Api.Modules.Security.Services;
 
-internal static class CustodyAssignmentGuard
+public static class CustodyAssignmentGuard
 {
-    internal static async Task LockUserAsync(EmgDbContext db, int userId, CancellationToken ct)
+    public static async Task LockUserAsync(EmgDbContext db, int userId, CancellationToken ct)
     {
         if (db.Database.IsNpgsql())
         {
@@ -16,7 +16,7 @@ internal static class CustodyAssignmentGuard
         }
     }
 
-    internal static async Task LockProjectAsync(EmgDbContext db, int projectId, CancellationToken ct)
+    public static async Task LockProjectAsync(EmgDbContext db, int projectId, CancellationToken ct)
     {
         if (db.Database.IsNpgsql())
         {
@@ -29,7 +29,7 @@ internal static class CustodyAssignmentGuard
         }
     }
 
-    internal static async Task<bool> HasOpenPositionAsync(EmgDbContext db, int projectId, int custodianId, CancellationToken ct)
+    public static async Task<bool> HasOpenPositionAsync(EmgDbContext db, int projectId, int custodianId, CancellationToken ct)
     {
         foreach (var currency in new[] { "EGP", "USD", "EUR" })
             if (await Advances.Services.CustodyTransferReader.PositionAsync(db, projectId, currency, custodianId, ct) != 0)

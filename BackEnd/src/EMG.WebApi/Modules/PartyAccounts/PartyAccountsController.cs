@@ -110,21 +110,26 @@ public sealed partial class PartyAccountsController(EmgDbContext db, ISuppliersS
                 var site = await db.SiteMovements.AsNoTracking().Where(m => m.SupplierId == party.Id && scope.Contains(m.ProjectId) && m.MovementType != "وارد" &&
                     (m.Status == "مرحّل" || m.Status == "معتمد") && !db.SupplierInvoices.Any(i => i.SiteMovementId == m.Id))
                     .Select(m => new { m.ProjectId, m.Currency, m.TotalAmount }).ToListAsync(ct);
-                var payments = await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == party.Id && p.ProjectId != null && scope.Contains(p.ProjectId.Value) && (p.Status == "مرحّل" || p.Status == "معتمد")).ToListAsync(ct);
+                var payments = await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == party.Id && p.ProjectId != null && p.SourceEntityType != "supplier-reservation" && scope.Contains(p.ProjectId.Value) && (p.Status == "مرحّل" || p.Status == "معتمد")).ToListAsync(ct);
+                var reservations = await db.SupplierMaterialReservations.AsNoTracking().Where(r => r.SupplierId == party.Id && scope.Contains(r.ProjectId) && r.Status == "فعّال").ToListAsync(ct);
+                var reservationDeliveries = await db.SupplierMaterialReservationDeliveries.AsNoTracking().Where(d => d.Reservation.SupplierId == party.Id && scope.Contains(d.Reservation.ProjectId) && d.Status == "مرحّل").ToListAsync(ct);
                 var history = await db.HistoricalWorkLines.AsNoTracking().Where(h => h.SupplierId == party.Id && scope.Contains(h.Batch.ProjectId) && h.OperationalId == null).Select(h => new { ProjectId = h.Batch.ProjectId, h.Currency, h.Amount }).ToListAsync(ct);
                 var settlements = await db.HistoricalSettlements.AsNoTracking().Where(h => h.SupplierId == party.Id && scope.Contains(h.Batch.ProjectId)).Select(h => new { ProjectId = h.Batch.ProjectId, h.Currency, h.Amount }).ToListAsync(ct);
                 var keys = obligations.Select(o => (o.ProjectId, o.Currency)).Concat(site.Select(m => (m.ProjectId, m.Currency))).Concat(history.Select(h => (h.ProjectId, h.Currency)))
                     .Concat(settlements.Select(h => (h.ProjectId, h.Currency))).Concat(payments.Select(p => (p.ProjectId!.Value, "EGP")))
-                    .Concat(resolutions.Where(r => r.PartyId == party.Id).Select(r => (r.ProjectId, r.Currency))).Distinct();
+                    .Concat(resolutions.Where(r => r.PartyId == party.Id).Select(r => (r.ProjectId, r.Currency)))
+                    .Concat(reservations.Select(r => (r.ProjectId, r.Currency))).Distinct();
                 foreach (var key in keys)
                 {
                     var rs = resolutions.Where(r => r.PartyId == party.Id && r.ProjectId == key.Item1 && r.Currency == key.Item2).ToArray();
                     var obligation = obligations.Where(o => o.ProjectId == key.Item1 && o.Currency == key.Item2).Sum(o => o.TotalAmount) + history.Where(h => h.ProjectId == key.Item1 && h.Currency == key.Item2).Sum(h => h.Amount)
                         + site.Where(m => m.ProjectId == key.Item1 && m.Currency == key.Item2).Sum(m => m.TotalAmount);
-                    var paid = payments.Where(p => p.ProjectId == key.Item1 && key.Item2 == "EGP").Sum(p => p.Amount) + settlements.Where(h => h.ProjectId == key.Item1 && h.Currency == key.Item2).Sum(h => h.Amount)
+                    var paid = payments.Where(p => p.ProjectId == key.Item1 && key.Item2 == "EGP").Sum(p => p.Amount) + reservationDeliveries.Where(d => d.Reservation.ProjectId == key.Item1 && d.Reservation.Currency == key.Item2).Sum(d => d.Amount) + settlements.Where(h => h.ProjectId == key.Item1 && h.Currency == key.Item2).Sum(h => h.Amount)
                         - rs.Where(r => r.ResolutionType is "refund" or "credit").Sum(r => r.Amount) + rs.Where(r => r.ResolutionType == "credit-consumption").Sum(r => r.Amount);
+                    var activeReservations = reservations.Where(r => r.ProjectId == key.Item1 && r.Currency == key.Item2).ToArray();
                     result.Add(new(party.Id, party.Name, key.Item1, projects[key.Item1], key.Item2, obligation, paid, Math.Max(0, obligation - paid),
-                        rs.Where(r => r.ResolutionType == "credit").Sum(r => r.RemainingAmount), Math.Max(0, paid - obligation)));
+                        rs.Where(r => r.ResolutionType == "credit").Sum(r => r.RemainingAmount), Math.Max(0, paid - obligation),
+                        activeReservations.Sum(r => r.RemainingFundedAmount), activeReservations.Where(r => r.ReservedQuantity.HasValue).Sum(r => r.ReservedQuantity!.Value - r.ReceivedQuantity)));
                 }
             }
         }

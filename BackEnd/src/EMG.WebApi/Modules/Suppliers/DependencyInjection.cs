@@ -9,6 +9,7 @@ public static class DependencyInjection
     {
         services.AddScoped<ISuppliersService, SuppliersService>();
         services.AddScoped<ISupplierInvoiceService, SupplierInvoiceService>();
+        services.AddScoped<SupplierMaterialReservationService>();
         return services;
     }
 }

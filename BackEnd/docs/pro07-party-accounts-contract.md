@@ -211,4 +211,12 @@ Release `dotnet test` filtered to `PartyAccountProjectionTests`: 2 passed, 0 fai
 5. Expose the approved Level 1/2/3 routes, historical reconstruction limitations and XLSX exports; existing list responses remain unchanged.
 6. Run real PostgreSQL/authenticated HTTP/exact-cell XLSX acceptance, then existing financial regressions. Complete this document with actual DTOs, sanitized HTTP examples and frontend handoff only after those endpoints exist.
 
-No new endpoint, migration, frontend change, production access, or deployment has been performed at this checkpoint. No external blocker or new owner authorization has been identified. PRO-07.1 remains incomplete; the next action is implementation, not another audit or permission request.
+This checkpoint does not include frontend changes, production access or deployment. The reservation endpoints and additive migration are implemented locally; acceptance remains required before frontend integration.
+
+## Supplier material reservations
+
+Supplier account readers expose reservation funding separately from effective
+settlement. `remainingFundedAmount` is restricted supplier material balance and
+must not be merged into `availableCredit`, liabilities or receivables. Delivery
+consumes that balance and recognizes the linked supply once. See
+[`supplier-material-reservations-contract.md`](supplier-material-reservations-contract.md).

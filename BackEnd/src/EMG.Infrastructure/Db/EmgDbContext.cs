@@ -18,6 +18,9 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
     public DbSet<SupplierPayment> SupplierPayments => Set<SupplierPayment>();
     public DbSet<SupplierInvoice> SupplierInvoices => Set<SupplierInvoice>();
     public DbSet<SupplierInvoiceLine> SupplierInvoiceLines => Set<SupplierInvoiceLine>();
+    public DbSet<SupplierMaterialReservation> SupplierMaterialReservations => Set<SupplierMaterialReservation>();
+    public DbSet<SupplierMaterialReservationDelivery> SupplierMaterialReservationDeliveries => Set<SupplierMaterialReservationDelivery>();
+    public DbSet<SupplierMaterialReservationEvent> SupplierMaterialReservationEvents => Set<SupplierMaterialReservationEvent>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
     public DbSet<SiteMovement> SiteMovements => Set<SiteMovement>();
     public DbSet<SiteMovementSettlement> SiteMovementSettlements => Set<SiteMovementSettlement>();
@@ -273,7 +276,36 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.HasOne(item => item.Supplier).WithMany(supplier => supplier.Supplies).HasForeignKey(item => item.SupplierId);
             entity.HasOne(item => item.Project).WithMany().HasForeignKey(item => item.ProjectId);
             entity.HasOne(item => item.Invoice).WithMany(invoice => invoice.Supplies).HasForeignKey(item => item.InvoiceId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(item => item.Reservation).WithMany().HasForeignKey(item => item.ReservationId).OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(item => new { item.SupplierId, item.ProjectId, item.SupplyDate });
+        });
+
+        modelBuilder.Entity<SupplierMaterialReservation>(entity =>
+        {
+            entity.ToTable("supplier_material_reservations"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Currency).HasMaxLength(10).IsRequired(); entity.Property(x => x.ReservationNumber).HasMaxLength(150).IsRequired();
+            entity.Property(x => x.Mode).HasMaxLength(30).IsRequired(); entity.Property(x => x.AgreementReference).HasMaxLength(150);
+            entity.Property(x => x.MaterialName).HasMaxLength(300); entity.Property(x => x.Unit).HasMaxLength(80);
+            entity.Property(x => x.OriginalFundedAmount).HasPrecision(18,2); entity.Property(x => x.RemainingFundedAmount).HasPrecision(18,2);
+            entity.Property(x => x.ReservedQuantity).HasPrecision(18,3); entity.Property(x => x.ReceivedQuantity).HasPrecision(18,3); entity.Property(x => x.FixedUnitPrice).HasPrecision(18,2);
+            entity.Property(x => x.Status).HasMaxLength(40).IsRequired(); entity.Property(x => x.Notes).HasMaxLength(2000);
+            entity.HasOne(x => x.Supplier).WithMany().HasForeignKey(x => x.SupplierId); entity.HasOne(x => x.Project).WithMany().HasForeignKey(x => x.ProjectId);
+            entity.HasIndex(x => new { x.SupplierId, x.ProjectId, x.ReservationNumber }).IsUnique();
+        });
+        modelBuilder.Entity<SupplierMaterialReservationDelivery>(entity =>
+        {
+            entity.ToTable("supplier_material_reservation_deliveries"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Amount).HasPrecision(18,2); entity.Property(x => x.Quantity).HasPrecision(18,3); entity.Property(x => x.UnitPrice).HasPrecision(18,2);
+            entity.Property(x => x.Status).HasMaxLength(40).IsRequired(); entity.HasIndex(x => x.SupplierSupplyId).IsUnique();
+            entity.HasOne(x => x.Reservation).WithMany(x => x.Deliveries).HasForeignKey(x => x.ReservationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.SupplierSupply).WithMany().HasForeignKey(x => x.SupplierSupplyId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<SupplierMaterialReservationEvent>(entity =>
+        {
+            entity.ToTable("supplier_material_reservation_events"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.EventType).HasMaxLength(60).IsRequired(); entity.Property(x => x.Amount).HasPrecision(18,2); entity.Property(x => x.Quantity).HasPrecision(18,3);
+            entity.Property(x => x.Reference).HasMaxLength(150); entity.Property(x => x.Notes).HasMaxLength(2000);
+            entity.HasOne(x => x.Reservation).WithMany(x => x.Events).HasForeignKey(x => x.ReservationId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<SupplierPayment>(entity =>

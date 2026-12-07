@@ -13,6 +13,7 @@ namespace EMG.Api.Modules.Suppliers.Controllers;
 [Route("api/suppliers")]
 public sealed class SuppliersController(ISuppliersService suppliersService, ISupplierInvoiceService invoiceService, EMG.Infrastructure.Db.EmgDbContext db) : ControllerBase
 {
+    private SupplierMaterialReservationService ReservationService => new(db);
     [HttpGet]
     [PermissionAuthorize("suppliers.view")]
     public async Task<ActionResult<IReadOnlyList<SupplierSummary>>> GetSuppliers(CancellationToken cancellationToken) =>
@@ -162,6 +163,63 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
             : Ok(payment);
     }
 
+    [HttpGet("{supplierId:int}/reservations")]
+    [PermissionAuthorize("suppliers.view")]
+    public async Task<IActionResult> GetReservations(int supplierId, CancellationToken ct) =>
+        Ok(await ReservationService.ListAsync(supplierId, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", ct), ct));
+
+    [HttpGet("{supplierId:int}/reservations/{reservationId:int}")]
+    [PermissionAuthorize("suppliers.view")]
+    public async Task<IActionResult> GetReservation(int supplierId, int reservationId, CancellationToken ct)
+    {
+        var value = await ReservationService.GetAsync(supplierId, reservationId, CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", ct), ct);
+        return value is null ? NotFound() : Ok(value);
+    }
+
+    [HttpPost("{supplierId:int}/reservations")]
+    [PermissionAuthorize("suppliers.payments-create")]
+    public async Task<IActionResult> CreateReservation(int supplierId, CreateSupplierMaterialReservationRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var value = await ReservationService.CreateAsync(supplierId, request, CurrentUserId() ?? 0, await HasGlobalProjectAccess("suppliers.payments-create", ct), ct);
+            return value is null ? Forbid() : Ok(value);
+        }
+        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+    }
+
+    [HttpPost("{supplierId:int}/reservations/{reservationId:int}/deliveries")]
+    [PermissionAuthorize("suppliers.supplies-create")]
+    public async Task<IActionResult> DeliverReservation(int supplierId, int reservationId, DeliverSupplierMaterialRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var value = await ReservationService.DeliverAsync(supplierId, reservationId, request, CurrentUserId() ?? 0, await HasGlobalProjectAccess("suppliers.supplies-create", ct), ct);
+            return value is null ? Forbid() : Ok(value);
+        }
+        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+    }
+
+    [HttpPost("{supplierId:int}/reservations/{reservationId:int}/refund")]
+    [PermissionAuthorize("transactions.cancel")]
+    public async Task<IActionResult> RefundReservation(int supplierId, int reservationId, SupplierMaterialResolutionRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var value = await ReservationService.RefundAsync(supplierId, reservationId, request, CurrentUserId() ?? 0, await HasGlobalProjectAccess("transactions.cancel", ct), ct);
+            return value is null ? Forbid() : Ok(value);
+        }
+        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+    }
+
+    [HttpPost("{supplierId:int}/reservations/{reservationId:int}/cancel")]
+    [PermissionAuthorize("transactions.cancel")]
+    public async Task<IActionResult> CancelReservation(int supplierId, int reservationId, [FromBody] CancelReservationRequest request, CancellationToken ct)
+    {
+        try { return await ReservationService.CancelAsync(supplierId, reservationId, request.Reason, CurrentUserId() ?? 0, await HasGlobalProjectAccess("transactions.cancel", ct), ct) ? NoContent() : NotFound(); }
+        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+    }
+
     private int? CurrentUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
     private async Task<bool> HasGlobalProjectAccess(string permission, CancellationToken cancellationToken)
@@ -171,3 +229,5 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
         return await db.HasGlobalProjectAccessAsync(userId, permission, cancellationToken);
     }
 }
+
+public sealed record CancelReservationRequest(string Reason);
