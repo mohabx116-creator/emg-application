@@ -235,7 +235,6 @@ public sealed class SupplierInvoiceService(EmgDbContext db, IWebHostEnvironment 
             .Select(item => new { item.Scope, item.AmountLimit })
             .ToListAsync(cancellationToken);
         return grants.Any(grant =>
-            (grant.AmountLimit is null || grant.AmountLimit >= Math.Abs(amount)) &&
             (grant.Scope == "all" && globalAccess || assigned && grant.Scope is "assigned" or "project"));
     }
 

@@ -39,6 +39,8 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         var type = Normalize(entityType);
         if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
         var record = await FindAsync(type, entityId, cancellationToken);
+        if ((type == "supplier-supply" && record is SupplierSupply reservationSupply && reservationSupply.ReservationId is not null) ||
+            (type == "supplier-payment" && record is SupplierPayment reservationPayment && reservationPayment.SourceEntityType == "supplier-reservation")) return null;
         if (type == "contractor-statement" && record is ContractorStatement statement && statement.Status is not ("ملغى" or "مسودة") &&
             await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken))
         {
@@ -161,6 +163,8 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         if (type == "site-settlement") await LockSettlementAsync(entityId, cancellationToken);
         if (type == "contractor-payment") await LockContractorPaymentAsync(entityId, cancellationToken);
         var record = await FindAsync(type, entityId, cancellationToken);
+        if ((type == "supplier-supply" && record is SupplierSupply reservationSupply && reservationSupply.ReservationId is not null) ||
+            (type == "supplier-payment" && record is SupplierPayment reservationPayment && reservationPayment.SourceEntityType == "supplier-reservation")) return null;
         if (record is null || !await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken) || IsCancelled(record)) return null;
         if (!string.IsNullOrWhiteSpace(request.PreviewStateVersion))
         {
@@ -270,6 +274,8 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await LockSourceProjectAsync(type, entityId, cancellationToken);
         var record = await FindAsync(type, entityId, cancellationToken);
+        if ((type == "supplier-supply" && record is SupplierSupply reservationSupply && reservationSupply.ReservationId is not null) ||
+            (type == "supplier-payment" && record is SupplierPayment reservationPayment && reservationPayment.SourceEntityType == "supplier-reservation")) return null;
         if (record is null || IsCancelled(record) || !await CanAccessAsync(type, record, userId.Value, globalAccess, hasDeletePermission, permissionCode, cancellationToken) || await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken)) return null;
         if (type == "custody-transfer" && record is CustodyTransfer transfer)
         {
@@ -411,7 +417,6 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         var grants = await db.UserRoles.Where(x => x.UserId == userId && x.User.IsActive).SelectMany(x => x.Role.RolePermissions)
             .Where(x => x.Permission.Code == permissionCode).Select(x => new { x.Scope, x.AmountLimit, Role = x.Role.Name }).ToListAsync(cancellationToken);
         return grants.Any(grant =>
-            (grant.AmountLimit is null || grant.AmountLimit >= amount) &&
             (grant.Scope switch
             {
                 "own" => assigned && owner == userId,

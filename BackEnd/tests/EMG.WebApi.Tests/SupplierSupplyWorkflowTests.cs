@@ -132,7 +132,7 @@ public sealed partial class WorkflowAuthorizationTests
     }
 
     [Fact]
-    public async Task SupplierStagesEnforceSingleGrantScopeAndCapAcrossMixedRoles()
+    public async Task SupplierStagesEnforceActionGrantAndScopeAcrossMixedRoles()
     {
         await using var qa = await WorkflowQa.CreateAsync();
         var project = await qa.AddProjectAsync("supplier-limits");
@@ -140,14 +140,11 @@ public sealed partial class WorkflowAuthorizationTests
         var accountant = await qa.AddUserAsync("accountant");
         await qa.GrantAsync("director", "suppliers.supplies-accept-technical", "all", 99m);
         await qa.GrantAsync("project_manager", "suppliers.supplies-accept-technical", "all", 100m);
-        await qa.GrantAsync("accountant", "suppliers.supplies-approve-financial", "all", 99m);
+        await qa.GrantAsync("accountant", "suppliers.supplies-approve-financial", "assigned", 99m);
         var supply = await AddSupplierSupplyAsync(qa.Db, project);
         var mixed = qa.Controller(actor, "director", "project_manager");
         var finance = qa.Controller(accountant, "accountant");
 
-        AssertForbidden(await SupplyActionAsync(mixed, supply.Id, TechnicalAction));
-        await qa.AssertNoSideEffectsAsync();
-        await qa.AssignAsync(actor, project);
         Assert.IsType<OkObjectResult>(await SupplyActionAsync(mixed, supply.Id, TechnicalAction));
         AssertForbidden(await SupplyActionAsync(finance, supply.Id, FinancialAction));
         await qa.GrantAsync("accountant", "suppliers.supplies-approve-financial", "assigned", 100m);

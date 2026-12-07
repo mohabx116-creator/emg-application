@@ -12,8 +12,6 @@ Endpoints (all require authentication and effective project scope):
 - `GET /api/suppliers/{supplierId}/reservations/{reservationId}`
 - `POST /api/suppliers/{supplierId}/reservations` (`suppliers.payments-create`)
 - `POST /api/suppliers/{supplierId}/reservations/{reservationId}/deliveries` (`suppliers.supplies-create`)
-- `POST /api/suppliers/{supplierId}/reservations/{reservationId}/deliveries/{deliveryId}/approve` (`suppliers.supplies-approve-financial`)
-- `POST /api/suppliers/{supplierId}/reservations/{reservationId}/deliveries/{deliveryId}/reject` (`suppliers.supplies-approve-financial`)
 - `POST /api/suppliers/{supplierId}/reservations/{reservationId}/refund` (`transactions.cancel`)
 - `POST /api/suppliers/{supplierId}/reservations/{reservationId}/cancel` (`transactions.cancel`)
 - `POST /api/suppliers/{supplierId}/reservations/{reservationId}/deliveries/{deliveryId}/reverse` (`transactions.cancel`)
@@ -44,24 +42,20 @@ shape while returning only projects visible through the effective
 balances, not unrestricted credit, receivables, owner funding or additional cash.
 Historical records are not inferred or reclassified by this feature.
 
-## PRO-07.3-C receiving and approval
+## Direct delivery posting
 
-Delivery creation records a physical receipt in status `للمراجعة` and creates
-the linked supplier supply in the same non-posted status. It does not reduce
-`remainingFundedAmount`, `receivedQuantity`, approved works or effective
-settlements. The response additionally exposes `pendingAllocatedAmount`,
-`availableFundedAmount`, `pendingAllocatedQuantity` and `availableQuantity`.
+An authorized delivery submission is posted atomically. The linked supplier
+supply and delivery are created as `مرحّل`, the restricted funded balance and
+fixed quantity are consumed immediately, and the ordinary supplier obligation
+is recognized once. There is no separate technical or financial approval
+endpoint, review queue, amount cap, or self-approval step. The serializable
+project lock prevents concurrent deliveries from over-consuming money or
+quantity. Legacy rows that are still `للمراجعة` remain historical, visible and
+unposted; they are not silently approved by this change.
 
-Pending allocations are calculated from unresolved deliveries and protected by
-a serializable project transaction. Approval requires an eligible user through
-the approve endpoint; it changes both rows to `مرحّل`, consumes restricted
-balance exactly once, recognizes the linked obligation once and writes event
-and workflow history atomically. Rejection changes both rows to `مرفوض`,
-releases the pending allocation and creates no financial posting. Repeated
-decisions, self-approval, over-commitment, refunds against pending allocations
-and closure with pending deliveries are rejected. Only posted deliveries can
-be reversed. Pending rows remain visible in account details with zero
-obligation, settlement and cash effects.
+`pendingAllocatedAmount` and `pendingAllocatedQuantity` continue to describe
+such legacy rows only. New delivery responses have zero pending allocation and
+show the consumed reservation balance directly.
 
 Delivery reversal is an audited status transition. It restores the restricted
 reservation balance and quantity, cancels the linked supply, and creates no cash

@@ -200,22 +200,6 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
         catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
     }
 
-    [HttpPost("{supplierId:int}/reservations/{reservationId:int}/deliveries/{deliveryId:int}/approve")]
-    [PermissionAuthorize("suppliers.supplies-approve-financial")]
-    public async Task<IActionResult> ApproveReservationDelivery(int supplierId, int reservationId, int deliveryId, [FromBody] WorkflowNoteRequest request, CancellationToken ct)
-    {
-        try { var value = await ReservationService.ApproveDeliveryAsync(supplierId, reservationId, deliveryId, request.Notes, CurrentUserId() ?? 0, await HasGlobalProjectAccess("suppliers.supplies-approve-financial", ct), ct); return value is null ? Forbid() : Ok(value); }
-        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
-    }
-
-    [HttpPost("{supplierId:int}/reservations/{reservationId:int}/deliveries/{deliveryId:int}/reject")]
-    [PermissionAuthorize("suppliers.supplies-approve-financial")]
-    public async Task<IActionResult> RejectReservationDelivery(int supplierId, int reservationId, int deliveryId, [FromBody] WorkflowNoteRequest request, CancellationToken ct)
-    {
-        try { var value = await ReservationService.RejectDeliveryAsync(supplierId, reservationId, deliveryId, request.Notes ?? string.Empty, CurrentUserId() ?? 0, await HasGlobalProjectAccess("suppliers.supplies-approve-financial", ct), ct); return value is null ? Forbid() : Ok(value); }
-        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
-    }
-
     [HttpPost("{supplierId:int}/reservations/{reservationId:int}/refund")]
     [PermissionAuthorize("transactions.cancel")]
     public async Task<IActionResult> RefundReservation(int supplierId, int reservationId, SupplierMaterialResolutionRequest request, CancellationToken ct)

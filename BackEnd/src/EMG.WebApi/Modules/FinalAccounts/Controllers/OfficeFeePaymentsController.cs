@@ -104,7 +104,6 @@ public sealed class OfficeFeePaymentsController(EmgDbContext db) : ControllerBas
         var code = currency == "EGP" ? action : action + "." + currency.ToLowerInvariant();
         return await db.UserRoles.Where(r => r.UserId == actor && r.User.IsActive)
             .SelectMany(r => r.Role.RolePermissions).AnyAsync(g => g.Permission.Code == code &&
-                (g.AmountLimit == null || amount <= g.AmountLimit) &&
                 (g.Scope == "project" || g.Scope == "assigned" || g.Scope == "all" || g.Scope == "own" && actor == owner), ct);
     }
 

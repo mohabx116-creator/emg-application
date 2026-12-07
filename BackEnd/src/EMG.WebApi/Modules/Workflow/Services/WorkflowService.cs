@@ -20,6 +20,8 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
 
         var normalizedType = Normalize(entityType);
         var normalizedAction = Normalize(action);
+        if (normalizedType is "supplier-material-reservation" or "supplier-material-reservation-delivery")
+            throw new WorkflowForbiddenException("حجوزات الخامات تُرحّل من خلال مسار الحجز المخصص فقط.");
         var current = await GetRecordAsync(normalizedType, entityId, cancellationToken);
         if (current is null && isCanonicalAdmin) return null;
         var access = await LoadAccessAsync(userId.Value, isCanonicalAdmin, cancellationToken);
@@ -354,7 +356,6 @@ public sealed class WorkflowService(EmgDbContext db, INotificationService notifi
         return access.Grants.Any(grant =>
             grant.Code == code &&
             (reviewerRole is null || grant.Role == "director" || grant.Role == reviewerRole) &&
-            (amount is null || grant.Code.StartsWith("custody.", StringComparison.Ordinal) || grant.AmountLimit is null || grant.AmountLimit >= amount) &&
             (grant.Scope switch
             {
                 "all" => assigned || RoleReachesAllProjects(grant.Role),

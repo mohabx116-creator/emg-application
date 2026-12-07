@@ -115,14 +115,14 @@ public sealed partial class WorkflowAuthorizationTests
     }
 
     [Theory]
-    [InlineData("إرسال", "submit", "مسودة", 101, false)]
+    [InlineData("إرسال", "submit", "مسودة", 101, true)]
     [InlineData("اعتماد", "approve", "للمراجعة", 100, true)]
-    [InlineData("اعتماد", "approve", "للمراجعة", 101, false)]
+    [InlineData("اعتماد", "approve", "للمراجعة", 101, true)]
     [InlineData("اعتماد", "approve", "للمراجعة", -100, true)]
-    [InlineData("اعتماد", "approve", "للمراجعة", -101, false)]
-    [InlineData("رفض", "reject", "للمراجعة", 101, false)]
-    [InlineData("ترحيل", "post", "معتمد", 101, false)]
-    public async Task ExactGrantLimitAppliesToTheAmountMagnitude(string action, string permission, string status, int amount, bool allowed)
+    [InlineData("اعتماد", "approve", "للمراجعة", -101, true)]
+    [InlineData("رفض", "reject", "للمراجعة", 101, true)]
+    [InlineData("ترحيل", "post", "معتمد", 101, true)]
+    public async Task FinancialGrantAmountDoesNotLimitAnOtherwiseAuthorizedAction(string action, string permission, string status, int amount, bool allowed)
     {
         await using var qa = await WorkflowQa.CreateAsync();
         var project = await qa.AddProjectAsync("capped-action");
@@ -155,9 +155,6 @@ public sealed partial class WorkflowAuthorizationTests
         await qa.GrantAsync("project_manager", "site-movements.approve.eur", "assigned");
         AssertForbidden((await controller.Execute("site-movement", movement, "اعتماد", new(null), Cancellation)).Result);
         await qa.GrantAsync("project_manager", "site-movements.approve.usd", "assigned", 8999m);
-        AssertForbidden((await controller.Execute("site-movement", movement, "اعتماد", new(null), Cancellation)).Result);
-        await qa.AssertNoSideEffectsAsync();
-        await qa.GrantAsync("project_manager", "site-movements.approve.usd", "assigned", 9000m);
         Assert.IsType<OkObjectResult>((await controller.Execute("site-movement", movement, "اعتماد", new(null), Cancellation)).Result);
     }
 
@@ -179,13 +176,11 @@ public sealed partial class WorkflowAuthorizationTests
         var controller = qa.Controller(actor, "director", "project_manager");
 
         var audit = Value<WorkflowAuditResult>((await controller.Audit("site-movement", outsideAssignment, Cancellation)).Result);
-        Assert.False(audit.CanApprove);
+        Assert.True(audit.CanApprove);
         var queue = Value<IReadOnlyList<WorkflowReviewItem>>((await controller.ReviewQueue(Cancellation)).Result);
-        Assert.False(Assert.Single(queue, row => row.EntityId == outsideAssignment).CanApprove);
+        Assert.True(Assert.Single(queue, row => row.EntityId == outsideAssignment).CanApprove);
         Assert.True(Assert.Single(queue, row => row.EntityId == withinAssignment).CanApprove);
-        AssertForbidden((await controller.Execute("site-movement", outsideAssignment, "اعتماد", new(null), Cancellation)).Result);
-        Assert.Equal("للمراجعة", await qa.SiteStatusAsync(outsideAssignment));
-        await qa.AssertNoSideEffectsAsync();
+        Assert.IsType<OkObjectResult>((await controller.Execute("site-movement", outsideAssignment, "اعتماد", new(null), Cancellation)).Result);
         Assert.IsType<OkObjectResult>((await controller.Execute("site-movement", withinAssignment, "اعتماد", new(null), Cancellation)).Result);
         Assert.IsType<OkObjectResult>((await controller.Execute("site-movement", withinDirectorCap, "اعتماد", new(null), Cancellation)).Result);
 

@@ -66,19 +66,14 @@ restricted_session, restricted_jar, restricted_call = login_as(restricted['email
 session=creator_session; jar=creator_jar
 r=call(f'/suppliers/{supplier}/reservations','POST',{'projectId':project,'currency':'EGP','mode':'monetary','reservationNumber':'M'+suffix,'materialName':'QA sand','unit':'ton','fundedAmount':1000000,'paymentSource':'مكتب'})
 assert r['remainingFundedAmount']==1000000
-pending=call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries','POST',{'quantity':200,'unitPrice':1000,'amount':200000,'reference':'D200000'+suffix})
-assert pending['remainingFundedAmount']==1000000 and pending['pendingAllocatedAmount']==200000 and pending['availableFundedAmount']==800000
-assert pending['deliveries'][0]['status']=='للمراجعة'
-# The creator has the create grant but must not approve their own receipt.
-assert call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{pending["deliveries"][0]["id"]}/approve','POST',{'notes':'self approval must be rejected'},expected=403) is None
-assert restricted_call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{pending["deliveries"][0]["id"]}/approve','POST',{'notes':'unauthorized QA attempt'},expected=403) is None
-approved=approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{pending["deliveries"][0]["id"]}/approve','POST',{'notes':'approved QA receipt'})
-assert approved['remainingFundedAmount']==800000 and approved['pendingAllocatedAmount']==0 and approved['deliveries'][0]['status']=='مرحّل'
-assert approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{pending["deliveries"][0]["id"]}/approve','POST',{'notes':'duplicate approval'},expected=409) is None
-pending_rejected=call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries','POST',{'quantity':500,'unitPrice':1000,'amount':500000,'reference':'D500000'+suffix})
-assert pending_rejected['remainingFundedAmount']==800000 and pending_rejected['pendingAllocatedAmount']==500000
-rejected=approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{pending_rejected["deliveries"][-1]["id"]}/reject','POST',{'notes':'rejected QA receipt'})
-assert rejected['remainingFundedAmount']==800000 and rejected['pendingAllocatedAmount']==0 and rejected['deliveries'][-1]['status']=='مرفوض'
+posted=call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries','POST',{'quantity':200,'unitPrice':1000,'amount':200000,'reference':'D200000'+suffix})
+assert posted['remainingFundedAmount']==800000 and posted['pendingAllocatedAmount']==0
+assert posted['deliveries'][0]['status']=='مرحّل'
+# Approval and rejection are obsolete routes; delivery is posted by the scoped creator.
+assert call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{posted["deliveries"][0]["id"]}/approve','POST',{'notes':'obsolete'},expected=404) is None
+assert restricted_call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries','POST',{'quantity':500,'unitPrice':1000,'amount':500000,'reference':'UNAUTH'+suffix},expected=403) is None
+posted_two=call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries','POST',{'quantity':500,'unitPrice':1000,'amount':500000,'reference':'D500000'+suffix})
+assert posted_two['remainingFundedAmount']==300000 and posted_two['pendingAllocatedAmount']==0 and posted_two['deliveries'][-1]['status']=='مرحّل'
 account=call(f'/suppliers/{supplier}/projects/{project}/account'); assert account['current'][0]['obligations']==200000 and account['current'][0]['effectivePaid']==200000 and account['cash'][0]['actualPaid']==1000000
 with session.open(request.Request(api+f'/suppliers/{supplier}/projects/{project}/account.xlsx')) as response:
     xlsx_bytes=response.read(); workbook=zipfile.ZipFile(io.BytesIO(xlsx_bytes)); xml=''.join(workbook.read(n).decode('utf-8','ignore') for n in workbook.namelist() if n.startswith('xl/'))
@@ -103,11 +98,10 @@ account=call(f'/suppliers/{supplier}/projects/{project}/account'); assert accoun
 print('Oracle A monetary approval/refund: PASS')
 f=call(f'/suppliers/{supplier}/reservations','POST',{'projectId':project,'currency':'EGP','mode':'fixed-quantity','reservationNumber':'F'+suffix,'materialName':'QA steel','unit':'ton','fundedAmount':1000000,'reservedQuantity':25,'fixedUnitPrice':40000,'paymentSource':'مكتب'})
 assert call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries','POST',{'quantity':5,'unitPrice':50000,'amount':250000,'reference':'BAD'+suffix},expected=409) is None
-d=call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries','POST',{'quantity':5,'unitPrice':40000,'amount':200000,'reference':'GOOD'+suffix}); assert d['remainingFundedAmount']==1000000 and d['pendingAllocatedQuantity']==5 and d['availableQuantity']==20
-ad=approver_call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries/{d["deliveries"][0]["id"]}/approve','POST',{'notes':'approved fixed QA receipt'}); assert ad['remainingFundedAmount']==800000 and ad['receivedQuantity']==5
+d=call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries','POST',{'quantity':5,'unitPrice':40000,'amount':200000,'reference':'GOOD'+suffix}); assert d['remainingFundedAmount']==800000 and d['receivedQuantity']==5
 r=approver_call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries/{d["deliveries"][0]["id"]}/reverse','POST',{'reason':'delivery reversed in QA'}); assert r['remainingFundedAmount']==1000000 and r['receivedQuantity']==0
 assert approver_call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries/{d["deliveries"][0]["id"]}/reverse','POST',{'reason':'repeated reversal'},expected=409) is None
-print('Fixed quantity approval, self-approval/capability and reversal: PASS')
+print('Fixed quantity direct posting, scoped capability and reversal: PASS')
 
 # Serializable project locking: two independent sessions cannot over-commit a
 # one-million reservation. One request may remain pending; the other must be a
