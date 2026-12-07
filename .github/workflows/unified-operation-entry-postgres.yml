@@ -432,6 +432,7 @@ jobs:
           Security__BootstrapAdmin__UserName: pro073cci
           Security__BootstrapAdmin__DisplayName: PRO-07.3-C QA Admin
           Security__BootstrapAdmin__Password: Pro073C-CI-2026!Aa
+          Security__AuthRateLimit: '50'
           EMG_RESERVATION_API_URL: http://127.0.0.1:5139/api
           EMG_RESERVATION_QA_EMAIL: pro073c-ci@example.test
           EMG_RESERVATION_QA_PASSWORD: Pro073C-CI-2026!Aa

@@ -1,5 +1,6 @@
 """PRO-07.1-D2 disposable PostgreSQL/authenticated reservation oracle."""
 import json, os, time, zipfile, io
+from concurrent.futures import ThreadPoolExecutor
 import xml.etree.ElementTree as ET
 from urllib import request, error
 from http.cookiejar import CookieJar
@@ -71,6 +72,7 @@ assert pending['deliveries'][0]['status']=='للمراجعة'
 assert restricted_call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{pending["deliveries"][0]["id"]}/approve','POST',{'notes':'unauthorized QA attempt'},expected=403) is None
 approved=approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{pending["deliveries"][0]["id"]}/approve','POST',{'notes':'approved QA receipt'})
 assert approved['remainingFundedAmount']==800000 and approved['pendingAllocatedAmount']==0 and approved['deliveries'][0]['status']=='مرحّل'
+assert approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{pending["deliveries"][0]["id"]}/approve','POST',{'notes':'duplicate approval'},expected=409) is None
 pending_rejected=call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries','POST',{'quantity':500,'unitPrice':1000,'amount':500000,'reference':'D500000'+suffix})
 assert pending_rejected['remainingFundedAmount']==800000 and pending_rejected['pendingAllocatedAmount']==500000
 rejected=approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/deliveries/{pending_rejected["deliveries"][-1]["id"]}/reject','POST',{'notes':'rejected QA receipt'})
@@ -89,5 +91,24 @@ assert call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries','POST',{'
 d=call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries','POST',{'quantity':5,'unitPrice':40000,'amount':200000,'reference':'GOOD'+suffix}); assert d['remainingFundedAmount']==1000000 and d['pendingAllocatedQuantity']==5 and d['availableQuantity']==20
 ad=approver_call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries/{d["deliveries"][0]["id"]}/approve','POST',{'notes':'approved fixed QA receipt'}); assert ad['remainingFundedAmount']==800000 and ad['receivedQuantity']==5
 r=call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries/{d["deliveries"][0]["id"]}/reverse','POST',{'reason':'delivery reversed in QA'}); assert r['remainingFundedAmount']==1000000 and r['receivedQuantity']==0
+assert call(f'/suppliers/{supplier}/reservations/{f["id"]}/deliveries/{d["deliveries"][0]["id"]}/reverse','POST',{'reason':'repeated reversal'},expected=409) is None
 print('Fixed quantity approval, self-approval/capability and reversal: PASS')
+
+# Serializable project locking: two independent sessions cannot over-commit a
+# one-million reservation. One request may remain pending; the other must be a
+# controlled conflict, never a second successful allocation.
+c=call(f'/suppliers/{supplier}/reservations','POST',{'projectId':project,'currency':'EGP','mode':'monetary','reservationNumber':'C'+suffix,'materialName':'QA cement','unit':'ton','fundedAmount':1000000,'paymentSource':'مكتب'})
+def compete(fn, reference):
+    try:
+        value=fn(f'/suppliers/{supplier}/reservations/{c["id"]}/deliveries','POST',{'quantity':600,'unitPrice':1000,'amount':600000,'reference':reference})
+        return ('ok', value)
+    except error.HTTPError as exc:
+        return ('error', exc.code)
+with ThreadPoolExecutor(max_workers=2) as pool:
+    outcomes=list(pool.map(lambda item: compete(item[0], item[1]), [(creator_call,'C1'+suffix),(approver_call,'C2'+suffix)]))
+assert sum(1 for outcome,_ in outcomes if outcome=='ok') == 1 and sum(1 for outcome,value in outcomes if outcome=='error' and value in (409,422)) == 1
+pending_rows=[delivery for delivery in call(f'/suppliers/{supplier}/reservations/{c["id"]}')['deliveries'] if delivery['status']=='للمراجعة']
+for delivery in pending_rows: approver_call(f'/suppliers/{supplier}/reservations/{c["id"]}/deliveries/{delivery["id"]}/reject','POST',{'notes':'concurrency cleanup'})
+assert call(f'/suppliers/{supplier}/reservations/{c["id"]}/refund','POST',{'amount':1000000,'reason':'concurrency cleanup','reference':'CR'+suffix,'directOwnerRecipient':False})['remainingFundedAmount']==0
+print('Concurrent competing receipts and persisted pending allocation: PASS')
 print('Authenticated PostgreSQL reservation approval oracle: PASS')
