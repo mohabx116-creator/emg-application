@@ -41,11 +41,16 @@ four required workflows passed on the integrated SHA
 
 ## Remaining blocker
 
-The reservation delivery endpoint currently creates the linked `SupplierSupply`
-with status `مرحّل` and consumes the reservation balance in the same command.
-The existing workflow contract has separate receiving/approval transitions, but
-there is no reservation-specific pending-delivery/approval endpoint or durable
-approval gate. Therefore this evidence does not claim that pending reservation
-deliveries remain unrecognized. PRO-07.3 remains blocked until the owner-approved
-receiving/approval integration is implemented or the business contract explicitly
-accepts immediate posting for reservations.
+PRO-07.3-C adds the reservation-specific receiving gate. Delivery creation now
+uses `للمراجعة` for both the delivery and linked supplier supply, calculates
+pending monetary/quantity allocations under a serializable project lock, and
+does not post financial effects. Separate approve/reject endpoints use the
+canonical supplier approval permission and write the decision, reservation
+consumption, supply status and workflow/event history atomically. Refunds and
+closure are blocked by unresolved pending allocations, while posted delivery
+reversal remains audited and does not fabricate cash.
+
+The existing D2 script must be run with two eligible authenticated users for
+the approval phase because self-approval is rejected. Its earlier immediate-
+posting assertions are no longer valid and are intentionally not reused as
+PRO-07.3-C acceptance evidence.

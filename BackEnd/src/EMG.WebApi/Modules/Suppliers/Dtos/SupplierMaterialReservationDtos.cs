@@ -37,7 +37,11 @@ public sealed record SupplierMaterialReservationDto(
     int Id, int SupplierId, int ProjectId, string Currency, string Mode, string ReservationNumber,
     string MaterialName, string Unit, decimal OriginalFundedAmount, decimal RemainingFundedAmount,
     decimal? ReservedQuantity, decimal ReceivedQuantity, decimal? FixedUnitPrice, string Status,
-    IReadOnlyList<SupplierMaterialDeliveryDto> Deliveries);
+    IReadOnlyList<SupplierMaterialDeliveryDto> Deliveries,
+    decimal PendingAllocatedAmount = 0,
+    decimal AvailableFundedAmount = 0,
+    decimal PendingAllocatedQuantity = 0,
+    decimal AvailableQuantity = 0);
 
 public sealed record SupplierMaterialDeliveryDto(
     int Id, int SupplierSupplyId, decimal Amount, decimal Quantity, decimal UnitPrice, string Status);

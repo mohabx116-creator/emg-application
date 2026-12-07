@@ -94,7 +94,7 @@ public sealed partial class PartyAccountsController
             };
             var reservationPosition = account.Items.Where(i => (i.Category is "reservations" or "reservation-deliveries") && i.Currency == current.Currency).ToArray();
             var funded = reservationPosition.Where(i => i.Category == "reservations").Sum(i => i.Amount);
-            var consumed = reservationPosition.Where(i => i.Category == "reservation-deliveries").Sum(i => i.Amount);
+            var consumed = reservationPosition.Where(i => i.Category == "reservation-deliveries" && (i.Status is "مرحّل" or "معتمد")).Sum(i => i.Amount);
             summary = [..summary, ($"العملة — {current.Currency} — تمويل الحجز المقيد", funded), ($"العملة — {current.Currency} — المستهلك من الحجز", consumed), ($"العملة — {current.Currency} — الرصيد المقيد المتبقي", funded - consumed)];
             foreach (var item in summary) { sheet.Cell(row,1).Value = item.Label; sheet.Cell(row,2).Value = item.Value; row++; }
         }
@@ -153,8 +153,11 @@ public sealed partial class PartyAccountsController
             foreach (var reservation in await db.SupplierMaterialReservations.AsNoTracking().Include(r => r.Deliveries).Where(r => r.SupplierId == id && r.ProjectId == projectId).ToListAsync(ct))
             {
                 rows.Add(new("supplier-reservation", reservation.Id, id, projectId, reservation.Currency, DateOnly.FromDateTime(reservation.BusinessDate), reservation.Status, "reservations", reservation.OriginalFundedAmount, 0, 0, 0, "supplier-reservation", reservation.Id, reservation.ReservationNumber));
-                foreach (var delivery in reservation.Deliveries.Where(d => d.Status == "مرحّل"))
-                    rows.Add(new("supplier-reservation-delivery", delivery.Id, id, projectId, reservation.Currency, DateOnly.FromDateTime(reservation.BusinessDate), delivery.Status, "reservation-deliveries", delivery.Amount, delivery.Amount, delivery.Amount, 0, "supplier-supply", delivery.SupplierSupplyId, reservation.ReservationNumber));
+                foreach (var delivery in reservation.Deliveries.Where(d => d.Status is "للمراجعة" or "مرحّل" or "معتمد"))
+                {
+                    var posted = delivery.Status is "مرحّل" or "معتمد";
+                    rows.Add(new("supplier-reservation-delivery", delivery.Id, id, projectId, reservation.Currency, DateOnly.FromDateTime(reservation.BusinessDate), delivery.Status, "reservation-deliveries", delivery.Amount, posted ? delivery.Amount : 0, posted ? delivery.Amount : 0, 0, "supplier-supply", delivery.SupplierSupplyId, reservation.ReservationNumber));
+                }
             }
             foreach (var payment in await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == id && p.ProjectId == projectId && p.SourceEntityType != "supplier-reservation").ToListAsync(ct))
             {

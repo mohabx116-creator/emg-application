@@ -85,13 +85,44 @@ public sealed class SupplierMaterialReservationService(EmgDbContext db)
         await CustodyAssignmentGuard.LockProjectAsync(db, reservation.ProjectId, ct);
         if (reservation.Status != "فعّال") throw new InvalidOperationException("الحجز غير نشط.");
         if (reservation.Mode == "fixed-quantity" && request.UnitPrice != reservation.FixedUnitPrice) throw new InvalidOperationException("سعر الاستلام يجب أن يطابق السعر الثابت للحجز.");
-        if (request.Amount > reservation.RemainingFundedAmount || reservation.Mode == "fixed-quantity" && request.Quantity > reservation.ReservedQuantity - reservation.ReceivedQuantity) throw new InvalidOperationException("الاستلام يتجاوز الرصيد أو الكمية المتبقية للحجز.");
+        var pendingAmount = reservation.Deliveries.Where(d => d.Status == "للمراجعة").Sum(d => d.Amount);
+        var pendingQuantity = reservation.Deliveries.Where(d => d.Status == "للمراجعة").Sum(d => d.Quantity);
+        if (request.Amount > reservation.RemainingFundedAmount - pendingAmount || reservation.Mode == "fixed-quantity" && request.Quantity > reservation.ReservedQuantity - reservation.ReceivedQuantity - pendingQuantity) throw new InvalidOperationException("الاستلام يتجاوز الرصيد أو الكمية المتاحة بعد الاستلامات المعلقة.");
         if (!string.IsNullOrWhiteSpace(request.Reference) && await db.SupplierMaterialReservationEvents.AnyAsync(e => e.ReservationId == id && e.Reference == request.Reference.Trim() && e.EventType == "delivery", ct)) throw new InvalidOperationException("مرجع الاستلام مستخدم من قبل.");
-        var supply = new SupplierSupply { SupplierId = supplierId, ProjectId = reservation.ProjectId, ReservationId = id, SupplyType = "حجز خامة", ItemName = reservation.MaterialName, Unit = reservation.Unit, Quantity = request.Quantity, UnitPrice = request.UnitPrice, TotalAmount = request.Amount, SupplyDate = request.DeliveryDate?.Date ?? DateTime.UtcNow.Date, InvoiceNumber = request.Reference?.Trim(), Notes = request.Notes?.Trim(), Status = "مرحّل", CreatedByUserId = userId };
+        var supply = new SupplierSupply { SupplierId = supplierId, ProjectId = reservation.ProjectId, ReservationId = id, SupplyType = "حجز خامة", ItemName = reservation.MaterialName, Unit = reservation.Unit, Quantity = request.Quantity, UnitPrice = request.UnitPrice, TotalAmount = request.Amount, SupplyDate = request.DeliveryDate?.Date ?? DateTime.UtcNow.Date, InvoiceNumber = request.Reference?.Trim(), Notes = request.Notes?.Trim(), Status = "للمراجعة", CreatedByUserId = userId };
         db.SupplierSupplies.Add(supply);
-        reservation.RemainingFundedAmount -= request.Amount; reservation.ReceivedQuantity += request.Quantity;
-        db.SupplierMaterialReservationDeliveries.Add(new SupplierMaterialReservationDelivery { ReservationId = id, SupplierSupply = supply, Amount = request.Amount, Quantity = request.Quantity, UnitPrice = request.UnitPrice, CreatedByUserId = userId });
+        db.SupplierMaterialReservationDeliveries.Add(new SupplierMaterialReservationDelivery { ReservationId = id, SupplierSupply = supply, Amount = request.Amount, Quantity = request.Quantity, UnitPrice = request.UnitPrice, Status = "للمراجعة", CreatedByUserId = userId });
         db.SupplierMaterialReservationEvents.Add(new SupplierMaterialReservationEvent { ReservationId = id, EventType = "delivery", Amount = request.Amount, Quantity = request.Quantity, Reference = request.Reference?.Trim(), CreatedByUserId = userId });
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return ToDto(reservation);
+    }
+
+    public Task<SupplierMaterialReservationDto?> ApproveDeliveryAsync(int supplierId, int reservationId, int deliveryId, string? notes, int userId, bool global, CancellationToken ct) => DecideDeliveryAsync(supplierId, reservationId, deliveryId, true, notes, userId, global, ct);
+    public Task<SupplierMaterialReservationDto?> RejectDeliveryAsync(int supplierId, int reservationId, int deliveryId, string reason, int userId, bool global, CancellationToken ct) => DecideDeliveryAsync(supplierId, reservationId, deliveryId, false, reason, userId, global, ct);
+
+    private async Task<SupplierMaterialReservationDto?> DecideDeliveryAsync(int supplierId, int reservationId, int deliveryId, bool approve, string? notes, int userId, bool global, CancellationToken ct)
+    {
+        if (!approve && string.IsNullOrWhiteSpace(notes)) throw new InvalidOperationException("سبب رفض الاستلام مطلوب.");
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var reservation = await db.SupplierMaterialReservations.Include(r => r.Deliveries).SingleOrDefaultAsync(r => r.Id == reservationId && r.SupplierId == supplierId, ct);
+        var delivery = reservation?.Deliveries.SingleOrDefault(d => d.Id == deliveryId);
+        if (reservation is null || delivery is null) return null;
+        if (!global && !await db.GrantedAsync(userId, "suppliers.supplies-approve-financial", reservation.ProjectId, ct, delivery.Amount)) return null;
+        await CustodyAssignmentGuard.LockProjectAsync(db, reservation.ProjectId, ct);
+        if (delivery.Status != "للمراجعة") throw new InvalidOperationException("تم اتخاذ قرار بشأن هذا الاستلام من قبل.");
+        if (approve && delivery.CreatedByUserId == userId) throw new InvalidOperationException("يجب أن يعتمد الاستلام مستخدم مختلف عن مسجله.");
+        var supply = await db.SupplierSupplies.SingleAsync(s => s.Id == delivery.SupplierSupplyId, ct);
+        var pendingAmount = reservation.Deliveries.Where(d => d.Status == "للمراجعة" && d.Id != deliveryId).Sum(d => d.Amount);
+        var pendingQuantity = reservation.Deliveries.Where(d => d.Status == "للمراجعة" && d.Id != deliveryId).Sum(d => d.Quantity);
+        if (approve && (delivery.Amount > reservation.RemainingFundedAmount - pendingAmount || reservation.Mode == "fixed-quantity" && delivery.Quantity > reservation.ReservedQuantity - reservation.ReceivedQuantity - pendingQuantity))
+            throw new InvalidOperationException("لم يعد الرصيد أو الكمية المتاحة كافياً لاعتماد الاستلام.");
+        if (approve)
+        {
+            supply.Status = "مرحّل"; delivery.Status = "مرحّل";
+            reservation.RemainingFundedAmount -= delivery.Amount; reservation.ReceivedQuantity += delivery.Quantity;
+        }
+        else { supply.Status = "مرفوض"; delivery.Status = "مرفوض"; }
+        db.SupplierMaterialReservationEvents.Add(new SupplierMaterialReservationEvent { ReservationId = reservationId, EventType = approve ? "delivery-approved" : "delivery-rejected", Amount = delivery.Amount, Quantity = delivery.Quantity, Notes = notes?.Trim(), CreatedByUserId = userId });
+        db.WorkflowActions.Add(new WorkflowAction { EntityType = "supplier-material-reservation-delivery", EntityId = deliveryId, Action = approve ? "اعتماد استلام حجز خامة" : "رفض استلام حجز خامة", FromStatus = "للمراجعة", ToStatus = delivery.Status, UserId = userId, Notes = notes?.Trim() });
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return ToDto(reservation);
     }
 
@@ -102,7 +133,8 @@ public sealed class SupplierMaterialReservationService(EmgDbContext db)
         var r = await db.SupplierMaterialReservations.Include(x => x.Deliveries).SingleOrDefaultAsync(x => x.Id == id && x.SupplierId == supplierId, ct); if (r is null) return null;
         if (!global && !await db.GrantedAsync(userId, "transactions.cancel", r.ProjectId, ct, request.Amount)) return null;
         await CustodyAssignmentGuard.LockProjectAsync(db, r.ProjectId, ct);
-        if (r.Status != "فعّال" || request.Amount > r.RemainingFundedAmount) throw new InvalidOperationException("قيمة الاسترداد تتجاوز الرصيد غير المستخدم.");
+        var pendingAmount = r.Deliveries.Where(d => d.Status == "للمراجعة").Sum(d => d.Amount);
+        if (r.Status != "فعّال" || request.Amount > r.RemainingFundedAmount - pendingAmount) throw new InvalidOperationException("قيمة الاسترداد تتجاوز الرصيد المتاح بعد الاستلامات المعلقة.");
         if (r.FundingPaymentId is not int paymentId) throw new InvalidOperationException("لا يوجد دفع تمويل مرتبط بالحجز.");
         var payment = await db.SupplierPayments.SingleAsync(p => p.Id == paymentId, ct);
         if (await db.FinancialResolutions.AnyAsync(x => x.OriginalPaymentEntityType == "supplier-reservation" && x.OriginalPaymentEntityId == paymentId && x.ResolutionType == "refund" && x.Reference == request.Reference, ct)) throw new InvalidOperationException("مرجع الاسترداد مستخدم من قبل.");
@@ -123,6 +155,7 @@ public sealed class SupplierMaterialReservationService(EmgDbContext db)
         if (reservation is null || delivery is null) return null;
         if (!global && !await db.GrantedAsync(userId, "transactions.cancel", reservation.ProjectId, ct, delivery.Amount)) return null;
         await CustodyAssignmentGuard.LockProjectAsync(db, reservation.ProjectId, ct);
+        if (delivery.Status is "للمراجعة" or "مرفوض") throw new InvalidOperationException("لا يمكن عكس استلام غير معتمد.");
         if (delivery.Status == "ملغى") throw new InvalidOperationException("تم عكس هذا الاستلام من قبل.");
         var supply = await db.SupplierSupplies.SingleAsync(s => s.Id == delivery.SupplierSupplyId, ct);
         if (supply.Status == "ملغى") throw new InvalidOperationException("التوريدة المرتبطة ملغاة بالفعل.");
@@ -141,11 +174,18 @@ public sealed class SupplierMaterialReservationService(EmgDbContext db)
         var r = await db.SupplierMaterialReservations.SingleOrDefaultAsync(x => x.Id == id && x.SupplierId == supplierId, ct); if (r is null) return false;
         if (!global && !await db.GrantedAsync(userId, "transactions.cancel", r.ProjectId, ct, r.OriginalFundedAmount)) return false;
         await CustodyAssignmentGuard.LockProjectAsync(db, r.ProjectId, ct);
+        if (r.Deliveries.Any(d => d.Status == "للمراجعة")) throw new InvalidOperationException("لا يمكن إغلاق الحجز قبل حسم الاستلامات المعلقة.");
         if (r.RemainingFundedAmount != 0) throw new InvalidOperationException("يجب استرداد الرصيد غير المستخدم قبل إغلاق الحجز.");
         r.Status = "ملغى"; db.SupplierMaterialReservationEvents.Add(new SupplierMaterialReservationEvent { ReservationId = id, EventType = "cancelled", Notes = reason.Trim(), CreatedByUserId = userId }); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return true;
     }
 
     private static void ValidateMoney(decimal value) { if (value <= 0 || value != decimal.Round(value, 2) || value > 9999999999999999.99m) throw new InvalidOperationException("القيمة يجب أن تكون موجبة وضمن دقة وقيمة قاعدة البيانات."); }
-    private static SupplierMaterialReservationDto ToDto(SupplierMaterialReservation r) => new(r.Id, r.SupplierId, r.ProjectId, r.Currency, r.Mode, r.ReservationNumber, r.MaterialName ?? string.Empty, r.Unit ?? string.Empty, r.OriginalFundedAmount, r.RemainingFundedAmount, r.ReservedQuantity, r.ReceivedQuantity, r.FixedUnitPrice, r.Status, r.Deliveries.Select(d => new SupplierMaterialDeliveryDto(d.Id, d.SupplierSupplyId, d.Amount, d.Quantity, d.UnitPrice, d.Status)).ToList());
+    private static SupplierMaterialReservationDto ToDto(SupplierMaterialReservation r)
+    {
+        var pendingAmount = r.Deliveries.Where(d => d.Status == "للمراجعة").Sum(d => d.Amount);
+        var pendingQuantity = r.Deliveries.Where(d => d.Status == "للمراجعة").Sum(d => d.Quantity);
+        var availableQuantity = r.ReservedQuantity.HasValue ? Math.Max(0, r.ReservedQuantity.Value - r.ReceivedQuantity - pendingQuantity) : 0;
+        return new(r.Id, r.SupplierId, r.ProjectId, r.Currency, r.Mode, r.ReservationNumber, r.MaterialName ?? string.Empty, r.Unit ?? string.Empty, r.OriginalFundedAmount, r.RemainingFundedAmount, r.ReservedQuantity, r.ReceivedQuantity, r.FixedUnitPrice, r.Status, r.Deliveries.Select(d => new SupplierMaterialDeliveryDto(d.Id, d.SupplierSupplyId, d.Amount, d.Quantity, d.UnitPrice, d.Status)).ToList(), pendingAmount, Math.Max(0, r.RemainingFundedAmount - pendingAmount), pendingQuantity, availableQuantity);
+    }
     private static Task<IReadOnlyList<SupplierMaterialReservationDto>> ToDtosAsync(List<SupplierMaterialReservation> rows) => Task.FromResult<IReadOnlyList<SupplierMaterialReservationDto>>(rows.Select(ToDto).ToList());
 }
