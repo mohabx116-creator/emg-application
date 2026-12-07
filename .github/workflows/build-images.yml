@@ -129,7 +129,7 @@ jobs:
           tags: ${{ env.IMAGE_PREFIX }}/backend:${{ steps.image.outputs.tag }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ inputs.source_ref || github.sha }}
             org.opencontainers.image.version=${{ steps.image.outputs.tag }}
 
       - name: Build and publish Frontend image
@@ -146,7 +146,7 @@ jobs:
           tags: ${{ env.IMAGE_PREFIX }}/frontend:${{ steps.image.outputs.tag }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ inputs.source_ref || github.sha }}
             org.opencontainers.image.version=${{ steps.image.outputs.tag }}
 
       - name: Validate both published images
