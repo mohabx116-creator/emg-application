@@ -2,6 +2,16 @@ name: Build and publish private images
 
 on:
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 'Exact accepted source revision to package'
+        required: false
+        default: ''
+      force_rebuild:
+        description: 'Rebuild immutable images even when the commit tag exists'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: ghcr-${{ github.workflow }}-${{ github.ref }}
@@ -23,12 +33,13 @@ jobs:
     env:
       REGISTRY: ghcr.io
       IMAGE_PREFIX: ghcr.io/mohabx116-creator/emg-application
+      SOURCE_REF: ${{ inputs.source_ref || github.sha }}
 
     steps:
       - name: Checkout approved main commit
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.source_ref || github.sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -38,7 +49,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          runs="repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&status=completed&per_page=100"
+          runs="repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${SOURCE_REF}&status=completed&per_page=100"
           ci_run_id="$(gh api "$runs" --jq '[.workflow_runs[] | select(.status == "completed" and .conclusion == "success")] | sort_by(.completed_at) | last | .id // empty')"
           test -n "$ci_run_id"
           jobs="repos/${GITHUB_REPOSITORY}/actions/runs/${ci_run_id}/jobs?per_page=100"
@@ -61,14 +72,14 @@ jobs:
       - name: Compute immutable image tag
         id: image
         shell: bash
-        run: printf 'tag=sha-%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+        run: printf 'tag=sha-%s\n' "$SOURCE_REF" >> "$GITHUB_OUTPUT"
 
       - name: Inspect existing commit-tagged images
         id: existing
         shell: bash
         run: |
           set -euo pipefail
-          tag="sha-${GITHUB_SHA}"
+          tag="sha-${SOURCE_REF}"
           inspect_image() {
             image="$1"
             ref="${IMAGE_PREFIX}/${image}:${tag}"
@@ -84,7 +95,7 @@ jobs:
               arch="$(docker image inspect "$ref" --format '{{.Architecture}}')"
               [[ "$digest" =~ ^sha256:[0-9a-fA-F]{64}$ ]]
               test "$repo_digest" = "${IMAGE_PREFIX}/${image}@${digest}"
-              test "$revision" = "$GITHUB_SHA"
+              test "$revision" = "$SOURCE_REF"
               test "$os" = linux
               test "$arch" = amd64
               printf '%s_exists=true\n%s_digest=%s\n' "$image" "$image" "$digest" >> "$GITHUB_OUTPUT"
@@ -106,7 +117,7 @@ jobs:
 
       - name: Build and publish Backend image
         id: backend
-        if: steps.existing.outputs.backend_exists != 'true'
+        if: steps.existing.outputs.backend_exists != 'true' || inputs.force_rebuild == true
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ./BackEnd
@@ -123,7 +134,7 @@ jobs:
 
       - name: Build and publish Frontend image
         id: frontend
-        if: steps.existing.outputs.frontend_exists != 'true'
+        if: steps.existing.outputs.frontend_exists != 'true' || inputs.force_rebuild == true
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ./FrontEnd
@@ -143,7 +154,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="sha-${GITHUB_SHA}"
+          tag="sha-${SOURCE_REF}"
           verify_image() {
             image="$1"
             ref="${IMAGE_PREFIX}/${image}:${tag}"
@@ -155,7 +166,7 @@ jobs:
             arch="$(docker image inspect "$ref" --format '{{.Architecture}}')"
             [[ "$digest" =~ ^sha256:[0-9a-fA-F]{64}$ ]]
             test "$repo_digest" = "${IMAGE_PREFIX}/${image}@${digest}"
-            test "$revision" = "$GITHUB_SHA"
+            test "$revision" = "$SOURCE_REF"
             test "$os" = linux
             test "$arch" = amd64
             printf '%s_digest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
@@ -169,7 +180,7 @@ jobs:
           build_timestamp="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
           printf '%s\n' \
             '### GHCR image publication' \
-            "- Source commit: \`${GITHUB_SHA}\`" \
+            "- Source commit: \`${SOURCE_REF}\`" \
             "- CI run ID: \`${ci_run_id}\`" \
             "- Publication run ID: \`${GITHUB_RUN_ID}\`" \
             "- Build timestamp: \`${build_timestamp}\`" \
