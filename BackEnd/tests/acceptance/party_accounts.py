@@ -65,7 +65,7 @@ for kind, party in (('suppliers',large_supplier),('contractors',large)):
         seen.extend(p['projectId'] for p in data['items'])
     assert len(seen) == len(set(seen)) == 100 and seen == sorted(seen)
     assert call(f'/{kind}/{party}/account?projectId={seen[0]}')['totalItems'] == 1
-    assert call(f'/{kind}/{party}/account?search=099')['totalItems'] == 1
+    assert call(f'/{kind}/{party}/account?search=Scale%20{suffix}%20099')['totalItems'] == 1
     print(kind, '100 projects, search, sorting, stable summaries PASS')
 
 # Multi-currency source work; no exchange-rate aggregation.

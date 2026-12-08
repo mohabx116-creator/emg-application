@@ -69,7 +69,36 @@ public sealed partial class AdvancesService
         var accounts = new FinalAccountsService(db);
         var totals = new List<AdvanceCurrencyTotal>();
         var warnings = new List<string>();
-        var canonicalCache = new Dictionary<(int ProjectId, string Currency), CanonicalPartyLiquidity>();
+        // Load canonical party readers once for the whole authorized portfolio.
+        // The previous project loop invoked every supplier/contractor reader for
+        // every project, producing portfolio-wide N+1 behavior while preserving
+        // identical per-project accounting values.
+        var canonicalCache = await ReadCanonicalPartyLiquidityAsync(
+            ids,
+            normalizedCurrency is null ? new[] { "EGP", "USD" } : new[] { normalizedCurrency },
+            userId,
+            isAdmin,
+            ct);
+        var activeAllocationsByProjectCurrency = await db.AdvanceAllocations.AsNoTracking()
+            .Where(item => item.Status == "فعّال" && ids.Contains(item.AdvancePayment.ProjectId) &&
+                (normalizedCurrency == null || item.AdvancePayment.Currency == normalizedCurrency) &&
+                (item.AdvancePayment.Status == "مرحّل" || item.AdvancePayment.Status == "معتمد"))
+            .GroupBy(item => new { item.AdvancePayment.ProjectId, item.AdvancePayment.Currency })
+            .Select(group => new { group.Key.ProjectId, group.Key.Currency, Amount = group.Sum(item => item.Amount) })
+            .ToDictionaryAsync(item => (item.ProjectId, item.Currency), item => item.Amount, ct);
+        var receiptFundingByProjectCurrency = await db.AdvancePayments.AsNoTracking()
+            .Where(item => ids.Contains(item.ProjectId) &&
+                (normalizedCurrency == null || item.Currency == normalizedCurrency) &&
+                (item.Status == "مرحّل" || item.Status == "معتمد"))
+            .GroupBy(item => new { item.ProjectId, item.Currency })
+            .Select(group => new { group.Key.ProjectId, group.Key.Currency, Amount = group.Sum(item => item.Amount) })
+            .ToDictionaryAsync(item => (item.ProjectId, item.Currency), item => item.Amount, ct);
+        var restrictedReservationByProjectCurrency = await db.SupplierMaterialReservations.AsNoTracking()
+            .Where(item => ids.Contains(item.ProjectId) && item.Status == "فعّال" &&
+                (normalizedCurrency == null || item.Currency == normalizedCurrency))
+            .GroupBy(item => new { item.ProjectId, item.Currency })
+            .Select(group => new { group.Key.ProjectId, group.Key.Currency, Amount = group.Sum(item => item.RemainingFundedAmount) })
+            .ToDictionaryAsync(item => (item.ProjectId, item.Currency), item => item.Amount, ct);
         foreach (var (id,name) in accessible)
         {
             var account = await accounts.GetAsync(id,userId,isAdmin,ct);
@@ -80,24 +109,13 @@ public sealed partial class AdvancesService
                 var allocated = currencyTotal.Currency == "EGP" ? account.IncomingByCategory.Values.Sum()
                     : account.Sections.Where(s => s.Currency == currencyTotal.Currency).Sum(s => s.AllocatedFunding) + currencyTotal.OfficePayments;
                 var cash = account.ConfirmedCashMovements.SingleOrDefault(item => item.Currency == currencyTotal.Currency);
-                var activeAllocated = await db.AdvanceAllocations.AsNoTracking()
-                    .Where(item => item.Status == "فعّال" && item.AdvancePayment.ProjectId == id && item.AdvancePayment.Currency == currencyTotal.Currency &&
-                        (item.AdvancePayment.Status == "مرحّل" || item.AdvancePayment.Status == "معتمد"))
-                    .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
-                var allocatableReceiptFunding = await db.AdvancePayments.AsNoTracking()
-                    .Where(item => item.ProjectId == id && item.Currency == currencyTotal.Currency &&
-                        (item.Status == "مرحّل" || item.Status == "معتمد"))
-                    .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
+                var activeAllocated = activeAllocationsByProjectCurrency.GetValueOrDefault((id, currencyTotal.Currency), 0m);
+                var allocatableReceiptFunding = receiptFundingByProjectCurrency.GetValueOrDefault((id, currencyTotal.Currency), 0m);
                 var directOwnerSettlements = directFunding.Where(item => item.ProjectId == id && item.Currency == currencyTotal.Currency && item.Source != "وارد الموقع").Sum(item => item.Amount);
                 var restrictedReservation = currencyTotal.Currency == "EGP"
-                    ? await db.SupplierMaterialReservations.AsNoTracking().Where(item => item.ProjectId == id && item.Currency == currencyTotal.Currency && item.Status == "فعّال")
-                        .SumAsync(item => (decimal?)item.RemainingFundedAmount, ct) ?? 0m
+                    ? restrictedReservationByProjectCurrency.GetValueOrDefault((id, currencyTotal.Currency), 0m)
                     : 0m;
-                if (!canonicalCache.TryGetValue((id, currencyTotal.Currency), out var canonical))
-                {
-                    canonical = await ReadCanonicalPartyLiquidityAsync(id, currencyTotal.Currency, userId, isAdmin, ct);
-                    canonicalCache[(id, currencyTotal.Currency)] = canonical;
-                }
+                var canonical = canonicalCache.GetValueOrDefault((id, currencyTotal.Currency), new CanonicalPartyLiquidity(0m, 0m, 0m, 0m));
                 var effectiveSettlements = canonical.EffectivePaid;
                 var refundsToEngineers = cash?.ActualRefundsToEngineers ?? 0m;
                 var liquidity = new AdvanceLiquidityDetail(
@@ -176,43 +194,68 @@ public sealed partial class AdvancesService
     private sealed record CanonicalPartyLiquidity(decimal EffectivePaid, decimal SupplierOutstanding,
         decimal ContractorOutstanding, decimal AvailableCredit);
 
-    private async Task<CanonicalPartyLiquidity> ReadCanonicalPartyLiquidityAsync(
-        int projectId, string currency, int? userId, bool isAdmin, CancellationToken ct)
+    private async Task<Dictionary<(int ProjectId, string Currency), CanonicalPartyLiquidity>> ReadCanonicalPartyLiquidityAsync(
+        IReadOnlyCollection<int> projectIds, IReadOnlyCollection<string> currencies,
+        int? userId, bool isAdmin, CancellationToken ct)
     {
         var global = isAdmin || await db.HasGlobalProjectAccessAsync(userId, "suppliers.view", ct);
-        decimal supplierPaid = 0m, supplierOutstanding = 0m, contractorPaid = 0m, contractorOutstanding = 0m, credit = 0m;
+        var result = projectIds
+            .SelectMany(projectId => currencies.Select(currency =>
+                ((projectId, currency), new CanonicalPartyLiquidity(0m, 0m, 0m, 0m))))
+            .ToDictionary(item => item.Item1, item => item.Item2);
 
         // Direct unit-test construction may omit the application readers. In that
         // isolated case there are no party rows to reconcile; the HTTP/DI path
         // always supplies both canonical readers.
         if (suppliers is null || contractors is null)
-            return new(0m, 0m, 0m, 0m);
+            return result;
         var supplierParties = await suppliers.GetSuppliersAsync(userId, global, ct);
         foreach (var supplier in supplierParties)
         {
             var obligations = await suppliers.GetObligationsAsync(supplier.Id, userId, global, ct);
-            foreach (var row in obligations.Where(row => row.ProjectId == projectId && row.Currency == currency))
+            foreach (var row in obligations.Where(row => projectIds.Contains(row.ProjectId) && currencies.Contains(row.Currency)))
             {
-                supplierPaid += row.PaidAmount;
-                supplierOutstanding += row.RemainingAmount;
+                var key = (row.ProjectId, row.Currency);
+                var current = result[key];
+                result[key] = current with
+                {
+                    EffectivePaid = current.EffectivePaid + row.PaidAmount,
+                    SupplierOutstanding = current.SupplierOutstanding + row.RemainingAmount
+                };
             }
             var credits = await suppliers.GetCreditsAsync(supplier.Id, userId, global, ct);
-            credit += credits.Where(row => row.ProjectId == projectId && row.Currency == currency)
-                .Sum(row => row.RemainingAmount);
+            foreach (var row in credits.Where(row => projectIds.Contains(row.ProjectId) && currencies.Contains(row.Currency)))
+            {
+                var key = (row.ProjectId, row.Currency);
+                var current = result[key];
+                result[key] = current with { AvailableCredit = current.AvailableCredit + row.RemainingAmount };
+            }
         }
 
         var contractorParties = await contractors.GetContractorsAsync(userId, global, ct);
         foreach (var contractor in contractorParties)
         {
-            var balances = contractor.AccountBalances.Where(row => row.ProjectId == projectId && row.Currency == currency);
+            var balances = contractor.AccountBalances.Where(row => projectIds.Contains(row.ProjectId) && currencies.Contains(row.Currency));
             foreach (var row in balances)
             {
-                contractorPaid += row.Paid;
-                contractorOutstanding += Math.Max(0m, row.Obligation - row.Paid);
+                var key = (row.ProjectId, row.Currency);
+                var current = result[key];
+                result[key] = current with
+                {
+                    EffectivePaid = current.EffectivePaid + row.Paid,
+                    ContractorOutstanding = current.ContractorOutstanding + Math.Max(0m, row.Obligation - row.Paid)
+                };
             }
-            credit += contractor.AccountSources
-                .Where(row => row.ProjectId == projectId && row.Currency == currency && row.SourceType == "contractor-credit")
-                .Sum(row => Math.Max(0m, row.Paid - row.Obligation));
+            contractor.AccountSources
+                .Where(row => projectIds.Contains(row.ProjectId) && currencies.Contains(row.Currency) && row.SourceType == "contractor-credit")
+                .GroupBy(row => (row.ProjectId, row.Currency))
+                .ToDictionary(group => group.Key, group => group.Sum(row => Math.Max(0m, row.Paid - row.Obligation)))
+                .ToList()
+                .ForEach(item =>
+                {
+                    var current = result[item.Key];
+                    result[item.Key] = current with { AvailableCredit = current.AvailableCredit + item.Value };
+                });
         }
 
         // Site settlements are a canonical project settlement source of their
@@ -220,12 +263,18 @@ public sealed partial class AdvancesService
         // a supplier/contractor payment, so include them once here rather than
         // reconstructing them from raw party payment rows.
         var standaloneSiteSettlements = await db.SiteMovementSettlements.AsNoTracking()
-            .Where(item => item.ProjectId == projectId && item.Currency == currency &&
+            .Where(item => projectIds.Contains(item.ProjectId) && currencies.Contains(item.Currency) &&
                 (item.Status == "مرحّل" || item.Status == "معتمد"))
-            .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
-
-        return new(supplierPaid + contractorPaid + standaloneSiteSettlements,
-            supplierOutstanding, contractorOutstanding, credit);
+            .GroupBy(item => new { item.ProjectId, item.Currency })
+            .Select(group => new { group.Key.ProjectId, group.Key.Currency, Amount = group.Sum(item => item.Amount) })
+            .ToListAsync(ct);
+        foreach (var row in standaloneSiteSettlements)
+        {
+            var key = (row.ProjectId, row.Currency);
+            var current = result[key];
+            result[key] = current with { EffectivePaid = current.EffectivePaid + row.Amount };
+        }
+        return result;
     }
 
     private static AdvanceLiquidityDetail? AggregateLiquidity(IReadOnlyList<AdvanceLiquidityDetail?> values)

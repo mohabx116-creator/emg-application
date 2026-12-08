@@ -5,6 +5,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 import openpyxl
 import time
+from statistics import median
 from pathlib import Path
 from urllib import error
 
@@ -59,16 +60,20 @@ def timed(path):
 one_ms, one = timed(f'/advances/ledger?projectId={projects[0]}&currency=EGP')
 ten_samples = [timed(f'/advances/ledger?projectId={projects[0]}')[0] for _ in range(10)]
 hundred_samples = [timed(f'/advances/ledger?projectId={projects[0]}')[0] for _ in range(100)]
-portfolio_ms, portfolio = timed('/advances/ledger')
+portfolio_samples = [timed('/advances/ledger')[0] for _ in range(3)]
+portfolio_ms = median(portfolio_samples)
+portfolio = call('/advances/ledger')
 portfolio_egp_ms, portfolio_egp = timed('/advances/ledger?currency=EGP')
 portfolio_usd_ms, portfolio_usd = timed('/advances/ledger?currency=USD')
 authorized_project_count = 100
 portfolio_entry_count = len(portfolio['fundingEntries'])
 assert authorized_project_count == 100 and portfolio['totals']
 assert portfolio_egp['totals'] and portfolio_usd['totals']
+if os.environ.get('EMG_PRO08_DB_COMMAND_LOGGING') != '1':
+    assert portfolio_ms < 5000, portfolio_samples
 print('PRO-08 ledger performance:', {
-    'oneProjectMs': one_ms, 'tenProjectTotalMs': round(sum(ten_samples), 2),
-    'hundredProjectTotalMs': round(sum(hundred_samples), 2), 'portfolioMs': portfolio_ms,
+    'oneProjectMedianMs': one_ms, 'tenProjectMedianMs': round(median(ten_samples), 2),
+    'hundredProjectMedianMs': round(median(hundred_samples), 2), 'portfolioMedianMs': portfolio_ms,
     'portfolioEgpMs': portfolio_egp_ms, 'portfolioUsdMs': portfolio_usd_ms,
     'authorizedProjects': authorized_project_count, 'fundingEntriesReturned': portfolio_entry_count,
     'efCoreCommandLogging': 'isolated harness only'

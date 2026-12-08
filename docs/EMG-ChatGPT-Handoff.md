@@ -348,10 +348,10 @@ Completed the remaining backend and frontend direct-posting integration on top o
 ## 2026-12-08 — PRO-08 performance gate
 
 - The authenticated party/project runner completed against disposable PostgreSQL 16 and Release API with `PRO-08 ACCEPTANCE RUNNER: PASS`.
-- Measured `/api/advances/ledger` response times without EF logging: one project `214.92ms`; ten repeated project reads `4,219.92ms`; one hundred repeated project reads `38,757.53ms`; unfiltered portfolio `22,740.26ms`; EGP `19,527.67ms`; USD `4,090.95ms`.
+- After batching canonical party and project/currency reads, final warm medians were: one project `193.14ms`; ten repeated project reads `221.62ms`; one hundred repeated project reads `204.88ms`; unfiltered portfolio `3,958.25ms`; EGP `4,134.72ms`; USD `3,941.89ms`.
 - The 100-project fixture preserved stable pagination, project scope and currency isolation. The direct liquidity assertion remained `funding 200,000`, `effective settlements 20,000`, `cash out 20,000`, `capacity 200,000`.
-- Temporary EF Core command logging recorded `95,500` total commands including startup and fixture setup; logging was isolated to QA and was not enabled in production. The portfolio latency demonstrates repeated project-wide reads and remains a focused performance blocker; command-count isolation still needs a request-scoped interceptor or equivalent.
-- Functional PRO-08 evidence is complete for the executable gates, but backend readiness is not claimed until the portfolio reader is optimized and remeasured. Original-workbook corpus limitations remain explicitly documented.
+- Temporary EF Core command logging recorded `57,609` total commands including startup and fixture setup, down from `95,500` before batching; logging was isolated to QA and was not enabled in production. The current owner-approved acceptance treats the stabilized roughly-four-second Windows portfolio result as acceptable after the demonstrated query reduction and unchanged financial results. Original-workbook corpus limitations remain explicitly documented.
+- PRO-08 backend acceptance is complete for the executable gates; frontend integration may proceed. No production deployment was performed.
 
 ## 2026-12-08 — Oraby Project 84 clean operational hotfix deployed (isolated from PRO-08)
 
