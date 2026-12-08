@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { Box } from '@mui/material';
 import type { EmgProjectPartyAccount } from 'api/emg';
 import ProjectPartyAccountView, { type ProjectPartyExtraTab } from './ProjectPartyAccountView';
@@ -9,6 +9,7 @@ export default function ContractorProjectAccountPage() {
   const { contractorId, projectId } = useParams();
   const cId = Number(contractorId);
   const pId = Number(projectId);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [refreshKey, setRefreshKey] = useState(0);
   const [activeTab, setActiveTab] = useState('ledger');
@@ -16,8 +17,13 @@ export default function ContractorProjectAccountPage() {
 
   useEffect(() => {
     setAccount(null);
-    setActiveTab('ledger');
-  }, [cId, pId]);
+    setActiveTab(searchParams.get('action') === 'settle' ? 'payments' : 'ledger');
+    if (searchParams.get('action') === 'settle') {
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+  }, [cId, pId, searchParams, setSearchParams]);
 
   const handleRefresh = useCallback(() => setRefreshKey((k) => k + 1), []);
   const handleAccountLoaded = useCallback((loaded: EmgProjectPartyAccount | null) => setAccount(loaded), []);
