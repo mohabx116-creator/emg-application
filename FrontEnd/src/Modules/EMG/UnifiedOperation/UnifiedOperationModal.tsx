@@ -8,6 +8,9 @@ import {
   CircularProgress,
   Collapse,
   Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Divider,
   Grid,
   IconButton,
@@ -35,6 +38,8 @@ import {
 } from '@tabler/icons-react';
 import {
   createEmgSupplierInvoice,
+  createEmgSupplier,
+  createEmgContractor,
   createEmgUnifiedOperation,
   EmgContractor,
   EmgUnifiedOperationOptions,
@@ -130,6 +135,10 @@ export default function UnifiedOperationModal({
   const [counterpartyType, setCounterpartyType] = useState<CounterpartyType>('بدون طرف');
   const [supplierId, setSupplierId] = useState('');
   const [contractorId, setContractorId] = useState('');
+  const [quickCreateOpen, setQuickCreateOpen] = useState(false);
+  const [quickCreateName, setQuickCreateName] = useState('');
+  const [quickCreatePhone, setQuickCreatePhone] = useState('');
+  const [quickCreateSaving, setQuickCreateSaving] = useState(false);
 
   // Site movement & settlement fields
   const [movementType, setMovementType] = useState<'مصروفات' | 'وارد'>('مصروفات');
@@ -178,6 +187,35 @@ export default function UnifiedOperationModal({
 
   const activeSuppliers = useMemo(() => cachedSuppliers.filter((s) => s.isActive), [cachedSuppliers]);
   const activeContractors = useMemo(() => contractors.filter((c) => c.isActive), [contractors]);
+
+  const openQuickCreate = (kind: 'supplier' | 'contractor') => {
+    setQuickCreateName('');
+    setQuickCreatePhone('');
+    setQuickCreateOpen(true);
+  };
+
+  const saveQuickParty = async () => {
+    const name = quickCreateName.trim();
+    if (!name || quickCreateSaving) return;
+    setQuickCreateSaving(true);
+    try {
+      if (counterpartyType === 'مورد') {
+        const created = await createEmgSupplier({ name, supplierType: '', phone: quickCreatePhone.trim(), taxNumber: '', notes: '' });
+        setSupplierId(String(created.id));
+        await invalidateEmgFinancialCaches().catch(() => undefined);
+        setQuickCreateOpen(false);
+      } else {
+        const created = await createEmgContractor({ name, phone: quickCreatePhone.trim() });
+        setContractors((current) => [...current.filter((item) => item.id !== created.id), created]);
+        setContractorId(String(created.id));
+        setQuickCreateOpen(false);
+      }
+    } catch (error: any) {
+      setFeedback({ severity: 'error', text: error?.response?.data?.message || 'تعذر إضافة الطرف.' });
+    } finally {
+      setQuickCreateSaving(false);
+    }
+  };
 
   // Sync project when modal opens
   useEffect(() => {
@@ -641,7 +679,8 @@ export default function UnifiedOperationModal({
   );
 
   return (
-    <Dialog
+    <>
+      <Dialog
       open={open}
       onClose={() => !saving && onClose()}
       fullScreen={isMobile}
@@ -1042,29 +1081,39 @@ export default function UnifiedOperationModal({
                 </Box>
 
                 {counterpartyType === 'مورد' && (
-                  <Autocomplete
-                    fullWidth
-                    size="small"
-                    options={activeSuppliers}
-                    value={activeSuppliers.find((s) => String(s.id) === supplierId) ?? null}
-                    getOptionLabel={(s) => (s.supplierType ? `${s.name} · ${s.supplierType}` : s.name)}
-                    isOptionEqualToValue={(a, b) => a.id === b.id}
-                    onChange={(_, val) => setSupplierId(val ? String(val.id) : '')}
-                    renderInput={(params) => <TextField {...params} label="المورد *" placeholder="ابحث عن المورد..." sx={pillInputSx} />}
-                  />
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <Autocomplete
+                      fullWidth
+                      size="small"
+                      options={activeSuppliers}
+                      value={activeSuppliers.find((s) => String(s.id) === supplierId) ?? null}
+                      getOptionLabel={(s) => (s.supplierType ? `${s.name} · ${s.supplierType}` : s.name)}
+                      isOptionEqualToValue={(a, b) => a.id === b.id}
+                      onChange={(_, val) => setSupplierId(val ? String(val.id) : '')}
+                      renderInput={(params) => <TextField {...params} label="المورد *" placeholder="ابحث عن المورد..." sx={pillInputSx} />}
+                    />
+                    <Button type="button" size="small" variant="outlined" onClick={() => openQuickCreate('supplier')} sx={{ whiteSpace: 'nowrap', minHeight: 40 }}>
+                      إضافة مورد
+                    </Button>
+                  </Stack>
                 )}
 
                 {counterpartyType === 'مقاول' && (
-                  <Autocomplete
-                    fullWidth
-                    size="small"
-                    options={activeContractors}
-                    value={activeContractors.find((c) => String(c.id) === contractorId) ?? null}
-                    getOptionLabel={(c) => c.name}
-                    isOptionEqualToValue={(a, b) => a.id === b.id}
-                    onChange={(_, val) => setContractorId(val ? String(val.id) : '')}
-                    renderInput={(params) => <TextField {...params} label="المقاول *" placeholder="ابحث عن المقاول..." sx={pillInputSx} />}
-                  />
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <Autocomplete
+                      fullWidth
+                      size="small"
+                      options={activeContractors}
+                      value={activeContractors.find((c) => String(c.id) === contractorId) ?? null}
+                      getOptionLabel={(c) => c.name}
+                      isOptionEqualToValue={(a, b) => a.id === b.id}
+                      onChange={(_, val) => setContractorId(val ? String(val.id) : '')}
+                      renderInput={(params) => <TextField {...params} label="المقاول *" placeholder="ابحث عن المقاول..." sx={pillInputSx} />}
+                    />
+                    <Button type="button" size="small" variant="outlined" onClick={() => openQuickCreate('contractor')} sx={{ whiteSpace: 'nowrap', minHeight: 40 }}>
+                      إضافة مقاول
+                    </Button>
+                  </Stack>
                 )}
 
                 {/* Settlement controls — ONLY displayed when supported by the server contract */}
@@ -1464,6 +1513,40 @@ export default function UnifiedOperationModal({
           </Grid>
         </Box>
       </Box>
+      </Dialog>
+
+    <Dialog open={quickCreateOpen} onClose={() => !quickCreateSaving && setQuickCreateOpen(false)} fullWidth maxWidth="xs">
+      <DialogTitle>{counterpartyType === 'مورد' ? 'إضافة مورد جديد' : 'إضافة مقاول جديد'}</DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2} sx={{ pt: 0.5 }}>
+          <TextField
+            autoFocus
+            required
+            fullWidth
+            size="small"
+            label={counterpartyType === 'مورد' ? 'اسم المورد' : 'اسم المقاول'}
+            value={quickCreateName}
+            onChange={(event) => setQuickCreateName(event.target.value)}
+          />
+          <TextField
+            fullWidth
+            size="small"
+            label="رقم الهاتف (اختياري)"
+            value={quickCreatePhone}
+            onChange={(event) => setQuickCreatePhone(event.target.value)}
+          />
+          <Typography variant="caption" color="text.secondary">
+            ستظل بيانات العملية الحالية محفوظة وسيتم اختيار الطرف الجديد تلقائياً.
+          </Typography>
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => setQuickCreateOpen(false)} disabled={quickCreateSaving}>إلغاء</Button>
+        <Button onClick={() => void saveQuickParty()} variant="contained" disabled={quickCreateSaving || !quickCreateName.trim()}>
+          {quickCreateSaving ? 'جاري الحفظ...' : 'حفظ واختيار'}
+        </Button>
+      </DialogActions>
     </Dialog>
+    </>
   );
 }

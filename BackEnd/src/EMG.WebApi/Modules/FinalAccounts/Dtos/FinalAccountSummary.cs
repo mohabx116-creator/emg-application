@@ -43,6 +43,7 @@ public sealed record FinalAccountSummary(
     public decimal SiteOwnerSettlementTotal { get; init; }
     public decimal TotalWorks { get; init; }
     public decimal? TotalPayments { get; init; }
+    public decimal DirectOwnerFunding { get; init; }
     public decimal? CashBalance { get; init; }
     public decimal? ClientBalance => CashBalance;
     public decimal? RecognizedOwnerFunding => TotalPayments;
@@ -57,6 +58,12 @@ public sealed record SectionFinancialSummary(string Category, string Currency, d
 {
     public bool FundingUnknown { get; init; }
     public string? SectionKey { get; init; }
+    // AllocatedFunding remains the receipt-allocation value for backward
+    // compatibility. These fields represent the authoritative section
+    // projection including direct owner settlements.
+    public decimal DirectOwnerFunding { get; init; }
+    public decimal? RecognizedFunding { get; init; }
+    public decimal? ClientBalance { get; init; }
 }
 
 public sealed record CurrencyFinancialSummary(string Currency, decimal Works, decimal? Payments, decimal? CashBalance,

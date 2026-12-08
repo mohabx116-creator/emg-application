@@ -82,7 +82,18 @@ export type EmgFinalAccount = {
     engineerCustodyPositions?: Record<string, number>;
   }>;
   currencies?: Array<{ currency: string; works: number; payments: number | null; cashBalance: number | null; officeFee: number; officePayments: number; officeOutstanding: number; referenceTransfers: number }>;
-  sections?: Array<{ sectionKey?: string; fundingUnknown?: boolean; category: string; currency: string; works: number; allocatedFunding: number; fundingLessWorks: number }>;
+  sections?: Array<{
+    sectionKey?: string;
+    fundingUnknown?: boolean;
+    category: string;
+    currency: string;
+    works: number;
+    allocatedFunding: number;
+    fundingLessWorks: number;
+    directOwnerFunding?: number;
+    recognizedFunding?: number | null;
+    clientBalance?: number | null;
+  }>;
   financialWarnings?: string[];
   historicalFundingUnknown?: boolean;
   historicalFundingBasis?: string;
@@ -992,11 +1003,12 @@ export async function cancelEmgSupplierSupplyWithResolution(supplyId: number, pa
 export async function consumeEmgCredit(resolutionId: number, amount: number, reason: string, targetEntityType: string, targetEntityId: number): Promise<Record<string, unknown>> {
   return (await axios.post(`/api/transactions/resolutions/${resolutionId}/consume`, { amount, reason, targetEntityType, targetEntityId })).data;
 }
-export async function deleteEmgTransaction(entityType: string, entityId: number, reason = 'إلغاء من شاشة العمليات'): Promise<void> {
-  await axios.delete(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}`, { data: { reason } });
+export async function deleteEmgTransaction(entityType: string, entityId: number, reason = 'إلغاء من شاشة العمليات', previewStateVersion?: string): Promise<void> {
+  const stateVersion = previewStateVersion ?? (await previewEmgTransaction(entityType, entityId, {})).stateVersion;
+  await axios.delete(`/api/transactions/${encodeURIComponent(entityType)}/${entityId}`, { data: { reason, previewStateVersion: stateVersion } });
 }
-export async function cancelEmgTransaction(entityType: string, entityId: number, reason: string): Promise<void> {
-  await deleteEmgTransaction(entityType, entityId, reason);
+export async function cancelEmgTransaction(entityType: string, entityId: number, reason: string, previewStateVersion?: string): Promise<void> {
+  await deleteEmgTransaction(entityType, entityId, reason, previewStateVersion);
 }
 export async function getEmgAttachments(entityType: string, entityId: number): Promise<EmgAttachment[]> {
   return (await axios.get<EmgAttachment[]>(`/api/attachments/${entityType}/${entityId}`)).data;
