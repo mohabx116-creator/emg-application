@@ -331,3 +331,10 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - Added posted standalone site settlements exactly once to canonical effective settlements, coalesced empty operational receipt capacity to zero, and cached canonical party reads per project/currency within a ledger request.
 - Release build passed and focused allocation, target, project-accounting and site-settlement regressions passed 15/15.
 - The real PostgreSQL authenticated HTTP/XLSX runner could not start on this workstation because Python is unavailable (`python` resolves only to the Windows Store alias and `py` is absent). This is an execution-environment blocker, not a financial test result. PRO-08 remains not backend-ready until that campaign runs.
+
+## 2026-12-08 — PRO-08 mandatory acceptance execution
+
+- Python 3.12.10 was installed through winget and the real `signed_cash.py` campaign completed with explicit `PRO-08 SIGNED CASH ACCEPTANCE: PASS` and exit code `0`, including authenticated HTTP, persisted PostgreSQL checks and existing XLSX cells.
+- Added and executed `BackEnd/tests/acceptance/run_pro08_reservation_qa.ps1` against disposable PostgreSQL 16 and Release API. Reservation acceptance passed: monetary funding/delivery, effective settlement versus cash, restricted balance, refund, fixed-quantity validation and reversal, concurrent competing deliveries, authorization, generic bypass rejection and exact XLSX numeric values.
+- Reservation XLSX evidence: restricted funding `2,000,000`, consumed `700,000`, remaining `1,300,000`; no external workbook links were present.
+- The complete PRO-08.5 A–G matrix still requires a dedicated currency/multi-project/portfolio authorization runner and explicit query-count measurement; these are not inferred from the signed-cash or reservation scripts. PRO-08 is therefore not yet marked backend-ready.

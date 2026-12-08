@@ -47,6 +47,7 @@ The ledger preserves historical unknowns and warnings. It does not convert curre
 - Focused allocation, target, project-accounting and site-settlement regressions: 15/15 PASS.
 - The ledger now adds posted standalone site settlements once to canonical effective settlements, coalesces empty eligible-receipt capacity to `0`, and caches each project/currency party read within a ledger request.
 - The required real HTTP/XLSX campaign was not completed in this workstation because the acceptance runner requires Python and neither `python` nor the `py` launcher is installed; the Windows Store `python.exe` alias only returned the installation prompt. No financial acceptance result is inferred from the successful build/unit tests.
+- Superseding execution evidence: `signed_cash.py` completed with `PRO-08 SIGNED CASH ACCEPTANCE: PASS` and exit code `0`. The disposable reservation harness `BackEnd/tests/acceptance/run_pro08_reservation_qa.ps1` completed with `PRO-08 RESERVATION ACCEPTANCE: PASS`; its exact XLSX numeric values included restricted funding `2,000,000`, consumed `700,000`, remaining `1,300,000`, and the monetary/refund, fixed-quantity/reversal and concurrency assertions passed. The earlier missing-Python note is retained as historical execution context only.
 
 ## Mutation rules and errors
 
