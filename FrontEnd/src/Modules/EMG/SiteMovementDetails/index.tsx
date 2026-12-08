@@ -32,7 +32,7 @@ import {
   IconFile,
   IconTrash
 } from '@tabler/icons-react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import MainCard from 'ui-component/cards/MainCard';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import {
@@ -65,6 +65,7 @@ export default function EmgSiteMovementDetails() {
   const { movementId } = useParams();
   const id = Number(movementId);
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const canUpdate = hasAnyPermission(user, ['site-movements.update', 'site-movements.manage', 'transactions.correct']);
   const canCreateSettlement = hasAnyPermission(user, ['site-movements.create', 'site-movements.manage']);
@@ -135,6 +136,12 @@ export default function EmgSiteMovementDetails() {
       setLoading(false);
     }
   }, [id]);
+
+  useEffect(() => {
+    if (movement && searchParams.get('action') === 'settle' && !movement.invoiceId && !movement.contractorId && !settlementOpen) {
+      openSettlement();
+    }
+  }, [movement, searchParams, settlementOpen]);
 
   useEffect(() => {
     if (Number.isInteger(id)) load();
