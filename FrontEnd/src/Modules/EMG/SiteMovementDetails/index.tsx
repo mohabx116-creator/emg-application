@@ -65,7 +65,7 @@ export default function EmgSiteMovementDetails() {
   const { movementId } = useParams();
   const id = Number(movementId);
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const canUpdate = hasAnyPermission(user, ['site-movements.update', 'site-movements.manage', 'transactions.correct']);
   const canCreateSettlement = hasAnyPermission(user, ['site-movements.create', 'site-movements.manage']);
@@ -138,10 +138,14 @@ export default function EmgSiteMovementDetails() {
   }, [id]);
 
   useEffect(() => {
-    if (movement && searchParams.get('action') === 'settle' && !movement.invoiceId && !movement.contractorId && !settlementOpen) {
+    if (!movement || searchParams.get('action') !== 'settle' || settlementOpen) return;
+    if (!movement.invoiceId && !movement.contractorId && canCreateSettlement && (movement.outstandingAmount ?? movement.totalAmount) > 0) {
       openSettlement();
     }
-  }, [movement, searchParams, settlementOpen]);
+    const next = new URLSearchParams(searchParams);
+    next.delete('action');
+    setSearchParams(next, { replace: true });
+  }, [movement, searchParams, settlementOpen, canCreateSettlement, setSearchParams]);
 
   useEffect(() => {
     if (Number.isInteger(id)) load();

@@ -54,7 +54,9 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
             .Select(item => new ProjectMovementRow(item.Id, item.MovementDate, item.MovementType, item.Description,
                 item.Supplier == null ? string.Empty : item.Supplier.Name, item.Unit ?? string.Empty, item.Quantity, item.UnitPrice,
                 item.TotalAmount, item.ExpenseCategory ?? string.Empty, item.Status, item.Reference ?? string.Empty, item.Currency,
-                item.Contractor == null ? string.Empty : item.Contractor.Name)).ToListAsync(cancellationToken);
+                item.Contractor == null ? string.Empty : item.Contractor.Name,
+                db.SupplierInvoices.Where(invoice => invoice.SiteMovementId == item.Id).Select(invoice => (int?)invoice.Id).FirstOrDefault(),
+                item.SupplierId, item.ContractorId)).ToListAsync(cancellationToken);
         var advanceRows = await db.AdvancePayments.AsNoTracking().Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل")).OrderBy(item => item.Id)
             .Select(item => new { item.Id, item.PaymentDate, item.ClientName, item.PayerName, item.Amount, item.Currency, item.Notes, item.Status, Reference = item.Reference ?? string.Empty }).ToListAsync(cancellationToken);
         var advanceIds = advanceRows.Select(item => item.Id).ToArray();
