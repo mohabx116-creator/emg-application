@@ -69,6 +69,7 @@ public sealed partial class AdvancesService
         var accounts = new FinalAccountsService(db);
         var totals = new List<AdvanceCurrencyTotal>();
         var warnings = new List<string>();
+        var canonicalCache = new Dictionary<(int ProjectId, string Currency), CanonicalPartyLiquidity>();
         foreach (var (id,name) in accessible)
         {
             var account = await accounts.GetAsync(id,userId,isAdmin,ct);
@@ -86,13 +87,17 @@ public sealed partial class AdvancesService
                 var allocatableReceiptFunding = await db.AdvancePayments.AsNoTracking()
                     .Where(item => item.ProjectId == id && item.Currency == currencyTotal.Currency &&
                         (item.Status == "مرحّل" || item.Status == "معتمد"))
-                    .SumAsync(item => (decimal?)item.Amount, ct);
+                    .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
                 var directOwnerSettlements = directFunding.Where(item => item.ProjectId == id && item.Currency == currencyTotal.Currency && item.Source != "وارد الموقع").Sum(item => item.Amount);
                 var restrictedReservation = currencyTotal.Currency == "EGP"
                     ? await db.SupplierMaterialReservations.AsNoTracking().Where(item => item.ProjectId == id && item.Currency == currencyTotal.Currency && item.Status == "فعّال")
                         .SumAsync(item => (decimal?)item.RemainingFundedAmount, ct) ?? 0m
                     : 0m;
-                var canonical = await ReadCanonicalPartyLiquidityAsync(id, currencyTotal.Currency, userId, isAdmin, ct);
+                if (!canonicalCache.TryGetValue((id, currencyTotal.Currency), out var canonical))
+                {
+                    canonical = await ReadCanonicalPartyLiquidityAsync(id, currencyTotal.Currency, userId, isAdmin, ct);
+                    canonicalCache[(id, currencyTotal.Currency)] = canonical;
+                }
                 var effectiveSettlements = canonical.EffectivePaid;
                 var refundsToEngineers = cash?.ActualRefundsToEngineers ?? 0m;
                 var liquidity = new AdvanceLiquidityDetail(
@@ -210,7 +215,17 @@ public sealed partial class AdvancesService
                 .Sum(row => Math.Max(0m, row.Paid - row.Obligation));
         }
 
-        return new(supplierPaid + contractorPaid, supplierOutstanding, contractorOutstanding, credit);
+        // Site settlements are a canonical project settlement source of their
+        // own. Party readers intentionally omit them when they are not tied to
+        // a supplier/contractor payment, so include them once here rather than
+        // reconstructing them from raw party payment rows.
+        var standaloneSiteSettlements = await db.SiteMovementSettlements.AsNoTracking()
+            .Where(item => item.ProjectId == projectId && item.Currency == currency &&
+                (item.Status == "مرحّل" || item.Status == "معتمد"))
+            .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
+
+        return new(supplierPaid + contractorPaid + standaloneSiteSettlements,
+            supplierOutstanding, contractorOutstanding, credit);
     }
 
     private static AdvanceLiquidityDetail? AggregateLiquidity(IReadOnlyList<AdvanceLiquidityDetail?> values)

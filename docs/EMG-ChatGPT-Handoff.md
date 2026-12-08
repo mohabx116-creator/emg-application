@@ -325,3 +325,9 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - Populated project/currency supplier and contractor outstanding liabilities, unrestricted party credit and custodian-level engineer positions. Corrected office fee liquidity to use actual office fee payments rather than allocated office funding.
 - Preserved the existing API shape and allocation behavior; no migration and no production access were used.
 - Focused evidence: Release API build PASS; allocation integrity/target and project accounting tests 10/10 PASS. Dedicated PostgreSQL authenticated HTTP and XLSX reconciliation for the full PRO-08.4 campaign remain pending, so PRO-08 is not yet marked backend-ready.
+
+## 2026-12-08 — PRO-08.5 acceptance attempt
+
+- Added posted standalone site settlements exactly once to canonical effective settlements, coalesced empty operational receipt capacity to zero, and cached canonical party reads per project/currency within a ledger request.
+- Release build passed and focused allocation, target, project-accounting and site-settlement regressions passed 15/15.
+- The real PostgreSQL authenticated HTTP/XLSX runner could not start on this workstation because Python is unavailable (`python` resolves only to the Windows Store alias and `py` is absent). This is an execution-environment blocker, not a financial test result. PRO-08 remains not backend-ready until that campaign runs.

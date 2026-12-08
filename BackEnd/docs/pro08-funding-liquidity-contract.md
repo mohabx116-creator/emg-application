@@ -41,6 +41,13 @@ The ledger preserves historical unknowns and warnings. It does not convert curre
 - `outstandingSupplierObligations`, `outstandingContractorObligations` and `unrestrictedPartyCredit` are project/currency isolated. `engineerCustodyPositions` preserves the custodian-level positions from the confirmed-cash reader.
 - The application DI path supplies the canonical readers. Direct unit-test construction without those readers is supported only as a zero-party fixture fallback; production/API resolution always uses the injected readers.
 
+## PRO-08.5 acceptance status
+
+- Release build: PASS (six pre-existing compiler warnings, zero errors).
+- Focused allocation, target, project-accounting and site-settlement regressions: 15/15 PASS.
+- The ledger now adds posted standalone site settlements once to canonical effective settlements, coalesces empty eligible-receipt capacity to `0`, and caches each project/currency party read within a ledger request.
+- The required real HTTP/XLSX campaign was not completed in this workstation because the acceptance runner requires Python and neither `python` nor the `py` launcher is installed; the Windows Store `python.exe` alias only returned the installation prompt. No financial acceptance result is inferred from the successful build/unit tests.
+
 ## Mutation rules and errors
 
 All allocation mutations require the existing action permission, effective project assignment, active posted receipt, supported currency, positive `decimal(18,2)` amount and target capacity. PostgreSQL row/advisory locks serialize competing receipt and target allocations. Expected invalid or stale operations return the existing controlled `400`/`404` responses; no new approval or review workflow is introduced.
