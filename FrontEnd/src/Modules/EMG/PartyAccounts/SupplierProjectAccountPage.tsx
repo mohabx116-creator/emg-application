@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { Box } from '@mui/material';
 import type { EmgProjectPartyAccount } from 'api/emg';
 import useAuth from 'hooks/useAuth';
@@ -11,6 +11,7 @@ export default function SupplierProjectAccountPage() {
   const { supplierId, projectId } = useParams();
   const sId = Number(supplierId);
   const pId = Number(projectId);
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const canSupply = Boolean(user?.permissions?.includes('suppliers.supplies-create'));
   const canPay = Boolean(user?.permissions?.includes('suppliers.payments-create'));
@@ -21,8 +22,13 @@ export default function SupplierProjectAccountPage() {
 
   useEffect(() => {
     setAccount(null);
-    setActiveTab('ledger');
-  }, [sId, pId]);
+    setActiveTab(searchParams.get('action') === 'settle' ? 'payments' : 'ledger');
+    if (searchParams.get('action') === 'settle') {
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+  }, [sId, pId, searchParams, setSearchParams]);
 
   const handleRefresh = useCallback(() => setRefreshKey((k) => k + 1), []);
   const handleAccountLoaded = useCallback((loaded: EmgProjectPartyAccount | null) => setAccount(loaded), []);

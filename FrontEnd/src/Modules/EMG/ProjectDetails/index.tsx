@@ -804,6 +804,16 @@ function FinancialPanels({
                         <TableCell align="right" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                           <Typography component="div" sx={{ fontWeight: 700 }}>{formatEmgMoney(movement.amount, movement.currency)}</Typography>
                           <Stack direction="row" spacing={0.5} justifyContent="flex-end" sx={{ mt: 0.5 }}>
+                            {movement.supplierInvoiceId && movement.supplierId && (
+                              <Button component={Link} to={`/emg/suppliers/${movement.supplierId}/projects/${projectId}?action=settle&sourceEntityType=site-movement&sourceEntityId=${movement.id}&invoiceId=${movement.supplierInvoiceId}&currency=${encodeURIComponent(movement.currency)}`} size="small" variant="outlined" sx={{ minWidth: 0, px: 0.75, fontSize: '0.7rem' }}>
+                                تسجيل سداد
+                              </Button>
+                            )}
+                            {movement.contractorId && (
+                              <Button component={Link} to={`/emg/contractors/${movement.contractorId}/projects/${projectId}?action=settle&sourceEntityType=site-movement&sourceEntityId=${movement.id}&currency=${encodeURIComponent(movement.currency)}`} size="small" variant="outlined" sx={{ minWidth: 0, px: 0.75, fontSize: '0.7rem' }}>
+                                تسجيل سداد
+                              </Button>
+                            )}
                             {!movement.supplierInvoiceId && !movement.contractorId && (
                               <Button component={Link} to={`/emg/site-movements/${movement.id}?action=settle`} size="small" variant="outlined" sx={{ minWidth: 0, px: 0.75, fontSize: '0.7rem' }}>
                                 تسجيل سداد
