@@ -43,8 +43,10 @@ export function extractCategoryFinancialSummary(
     };
   }
   const totalWorks = rows.reduce((sum, row) => sum + row.works, 0);
-  const totalPayments = rows.reduce((sum, row) => sum + row.allocatedFunding, 0);
-  const cashBalance = totalPayments - totalWorks;
+  const totalPayments = rows.reduce((sum, row) => sum + (row.recognizedFunding ?? row.allocatedFunding), 0);
+  const cashBalance = rows.some(row => row.clientBalance == null && row.recognizedFunding == null)
+    ? totalPayments - totalWorks
+    : rows.reduce((sum, row) => sum + (row.clientBalance ?? ((row.recognizedFunding ?? row.allocatedFunding) - row.works)), 0);
   const fundingUnknown = rows.some((row) => row.fundingUnknown);
   return {
     sectionKey: 'finishing',
@@ -78,8 +80,10 @@ export function extractSectionFinancialSummary(
   const rows = account.sections.filter(row => row.currency === currency && (row.sectionKey ? row.sectionKey === sectionKey : keys.includes(row.category)));
   if (!rows.length) return extractSectionFinancialSummary(null, sectionKey, currency);
   const totalWorks = rows.reduce((sum, row) => sum + row.works, 0);
-  const totalPayments = rows.reduce((sum, row) => sum + row.allocatedFunding, 0);
-  const cashBalance = totalPayments - totalWorks;
+  const totalPayments = rows.reduce((sum, row) => sum + (row.recognizedFunding ?? row.allocatedFunding), 0);
+  const cashBalance = rows.some(row => row.clientBalance == null && row.recognizedFunding == null)
+    ? totalPayments - totalWorks
+    : rows.reduce((sum, row) => sum + (row.clientBalance ?? ((row.recognizedFunding ?? row.allocatedFunding) - row.works)), 0);
 
   return {
     sectionKey,

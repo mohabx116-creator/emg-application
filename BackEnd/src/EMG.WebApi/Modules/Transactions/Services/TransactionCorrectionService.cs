@@ -262,21 +262,26 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
     public async Task<TransactionOperationResult?> DeleteAsync(string entityType, int entityId, int? userId, bool globalAccess, bool hasDeletePermission, CancellationToken cancellationToken, string permissionCode = "transactions.cancel", string? reason = null, string? previewStateVersion = null)
     {
         if (userId is null) return null;
-        var auditReason = string.IsNullOrWhiteSpace(reason) ? "إلغاء متوافق مع السجل السابق" : reason.Trim();
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new TransactionValidationException(["سبب الإلغاء مطلوب ولا يمكن تركه فارغاً."]);
+        var auditReason = reason.Trim();
         var type = Normalize(entityType);
         if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
-        if (!string.IsNullOrWhiteSpace(previewStateVersion))
-        {
-            var preview = await PreviewAsync(type, entityId, new Dictionary<string, JsonElement>(), userId, globalAccess, hasDeletePermission, cancellationToken, permissionCode);
-            if (preview is null || !string.Equals(preview.StateVersion, previewStateVersion, StringComparison.OrdinalIgnoreCase))
-                throw new TransactionValidationException(["المعاينة المالية قديمة؛ أعد تحميل المعاينة قبل التنفيذ."]);
-        }
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await LockSourceProjectAsync(type, entityId, cancellationToken);
         var record = await FindAsync(type, entityId, cancellationToken);
         if ((type == "supplier-supply" && record is SupplierSupply reservationSupply && reservationSupply.ReservationId is not null) ||
             (type == "supplier-payment" && record is SupplierPayment reservationPayment && reservationPayment.SourceEntityType == "supplier-reservation")) return null;
         if (record is null || IsCancelled(record) || !await CanAccessAsync(type, record, userId.Value, globalAccess, hasDeletePermission, permissionCode, cancellationToken) || await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken)) return null;
+        var posted = IsPostedFinancialRecord(type, record);
+        if (posted)
+        {
+            if (string.IsNullOrWhiteSpace(previewStateVersion))
+                throw new TransactionValidationException(["يجب إعادة تحميل المعاينة المالية قبل إلغاء العملية المرحّلة."]);
+            var preview = await PreviewAsync(type, entityId, new Dictionary<string, JsonElement>(), userId, globalAccess, hasDeletePermission, cancellationToken, permissionCode);
+            if (preview is null || !string.Equals(preview.StateVersion, previewStateVersion, StringComparison.OrdinalIgnoreCase))
+                throw new TransactionValidationException(["المعاينة المالية قديمة؛ أعد تحميل المعاينة قبل التنفيذ."]);
+        }
         if (type == "custody-transfer" && record is CustodyTransfer transfer)
         {
             var recipientPosition = await Advances.Services.CustodyTransferReader.PositionAsync(db, transfer.ProjectId, transfer.Currency, transfer.ToCustodianId, cancellationToken);
