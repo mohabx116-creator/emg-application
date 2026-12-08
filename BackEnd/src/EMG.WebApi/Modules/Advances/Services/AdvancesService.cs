@@ -15,7 +15,7 @@ public sealed partial class AdvancesService(EmgDbContext db, ISuppliersService? 
     private const decimal MaxPersistedAmount = 9999999999999999.99m;
     private static readonly HashSet<string> AccountCategories = new(StringComparer.Ordinal)
     {
-        "الموقع", "العرب", "المقاول", "المحطة", "الحديد", "المباني", "المحارة", "العزل", "الكهرباء", "السباكة", "المكتب", "غير محدد"
+        "الموقع", "العرب", "المقاول", "المحطة", "الحديد", "المباني", "المحارة", "العزل", "الكهرباء", "السباكة", "الجبس", "الأرضيات", "المكتب", "غير محدد"
     };
     public async Task<IReadOnlyList<AdvanceSummary>> GetAsync(int? projectId, int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
@@ -34,14 +34,15 @@ public sealed partial class AdvancesService(EmgDbContext db, ISuppliersService? 
         if (!isAdmin && (userId is null || !await db.UserProjectAssignments.AnyAsync(item => item.ProjectId == request.ProjectId && item.UserId == userId && item.IsActive, cancellationToken))) return null;
         var project = await db.Projects.FirstOrDefaultAsync(item => item.Id == request.ProjectId, cancellationToken);
         var currency = (request.Currency ?? "EGP").Trim().ToUpperInvariant();
-        var receivingCustody = request.ReceivingCustody ?? "office";
-        var receivingCustodyBasis = request.ReceivingCustody is null ? "policy_default" : "explicit";
+        var normalizedCustody = string.IsNullOrWhiteSpace(request.ReceivingCustody) ? null : request.ReceivingCustody.Trim();
+        var receivingCustody = normalizedCustody ?? "office";
+        var receivingCustodyBasis = normalizedCustody is null ? "policy_default" : "explicit";
         var reference = string.IsNullOrWhiteSpace(request.Reference) ? null : request.Reference.Trim();
         var hasReference = !string.IsNullOrWhiteSpace(reference);
         if (project is null || request.Amount <= 0 || request.Amount > MaxPersistedAmount || currency is not ("EGP" or "USD")) return null;
         if (receivingCustody is not ("office" or "engineer") ||
             (receivingCustody == "engineer") != request.ReceivingCustodianId.HasValue ||
-            request.ReceivingCustody != null && !hasReference ||
+            normalizedCustody != null && !hasReference ||
             hasReference && reference!.Length > 150 || decimal.Round(request.Amount, 2) != request.Amount) return null;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await EMG.Api.Modules.Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, request.ProjectId, cancellationToken);

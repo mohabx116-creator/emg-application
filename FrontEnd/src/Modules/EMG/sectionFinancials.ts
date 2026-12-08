@@ -18,8 +18,44 @@ const SECTION_CATEGORY_KEYS: Record<WorkSectionKey, string[]> = {
   excavation: ['العرب', 'الحفر', 'أعمال الحفر'],
   concrete: ['المحطة', 'المقاول', 'الخرسانات'],
   steel: ['الحديد'],
-  finishing: ['المباني', 'المحارة', 'العزل', 'الكهرباء', 'السباكة', 'التشطيبات', 'باقي المصنعيات', 'غير محدد']
+  finishing: ['الجبس', 'السباكة', 'الكهرباء', 'المحارة', 'الأرضيات', 'المباني', 'العزل', 'التشطيبات', 'باقي المصنعيات', 'غير محدد']
 };
+
+export function extractCategoryFinancialSummary(
+  account: Pick<EmgFinalAccount, 'sections'> | null | undefined,
+  categoryName: string,
+  currency = 'EGP'
+): SectionFinancialSummary {
+  const normalized = categoryName.trim();
+  if (!account?.sections || !normalized) {
+    return extractSectionFinancialSummary(null, 'finishing', currency);
+  }
+  const rows = account.sections.filter((row) => row.currency === currency && row.category.trim() === normalized);
+  if (!rows.length) {
+    return {
+      sectionKey: 'finishing',
+      totalWorks: 0,
+      totalPayments: 0,
+      cashBalance: 0,
+      cashBalanceStatus: resolveCashBalanceStatus(0),
+      unresolved: false,
+      source: 'backend-section'
+    };
+  }
+  const totalWorks = rows.reduce((sum, row) => sum + row.works, 0);
+  const totalPayments = rows.reduce((sum, row) => sum + row.allocatedFunding, 0);
+  const cashBalance = totalPayments - totalWorks;
+  const fundingUnknown = rows.some((row) => row.fundingUnknown);
+  return {
+    sectionKey: 'finishing',
+    totalWorks,
+    totalPayments: fundingUnknown ? null : totalPayments,
+    cashBalance: fundingUnknown ? null : cashBalance,
+    cashBalanceStatus: resolveCashBalanceStatus(cashBalance),
+    unresolved: false,
+    source: 'backend-section'
+  };
+}
 
 export function extractSectionFinancialSummary(
   account: Pick<EmgFinalAccount, 'sections'> | null | undefined,

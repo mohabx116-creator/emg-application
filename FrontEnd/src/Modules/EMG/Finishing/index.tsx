@@ -55,6 +55,7 @@ import {
   getLocalIsoDate
 } from 'utils/emgFormatting';
 import WorkSectionShell, { WorkSectionSkeleton, WorkStatusChip } from '../WorkSectionShell';
+import { extractCategoryFinancialSummary } from '../sectionFinancials';
 
 export default function EmgFinishing() {
   const { projectId } = useParams();
@@ -467,6 +468,8 @@ export default function EmgFinishing() {
       <WorkSectionShell
         project={project}
         activeSection="finishing"
+        activeFinishingSection={activeSectionParam || undefined}
+        sectionSummary={activeSectionParam ? extractCategoryFinancialSummary(project, activeSectionParam) : null}
         title={activeSectionParam ? `أعمال التشطيبات — ${activeSectionParam}` : 'أعمال التشطيبات'}
         addButtonLabel={activeSectionParam ? `تسجيل عمل (${activeSectionParam})` : 'تسجيل عمل تشطيبات جديد'}
         canCreate={canCreate}

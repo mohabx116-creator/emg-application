@@ -762,7 +762,8 @@ public sealed partial class WorkbookImportService : IWorkbookImportService
             {
                 Project = project, ClientName = project.ClientName ?? ExtractValue(sheet, "A2") ?? string.Empty, PayerName = Text(row, 15),
                 Amount = amount, PaymentDate = date,
-                PaymentMethod = "غير محدد", Reference = Text(row, 15), Notes = $"استيراد: {sheet.Name} صف {row.RowNumber()} | {Text(row, 13)}", CreatedByUserId = userId, Status = "مسودة"
+                PaymentMethod = "غير محدد", Reference = Text(row, 15), Notes = $"استيراد: {sheet.Name} صف {row.RowNumber()} | {Text(row, 13)}", CreatedByUserId = userId, Status = "مسودة",
+                ReceivingCustody = "office", ReceivingCustodyBasis = "policy_default"
             };
             db!.AdvancePayments.Add(advance); advances++;
             lastAdvance = advance;
