@@ -272,8 +272,9 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         var record = await FindAsync(type, entityId, cancellationToken);
         if ((type == "supplier-supply" && record is SupplierSupply reservationSupply && reservationSupply.ReservationId is not null) ||
             (type == "supplier-payment" && record is SupplierPayment reservationPayment && reservationPayment.SourceEntityType == "supplier-reservation")) return null;
-        if (record is null || IsCancelled(record) || !await CanAccessAsync(type, record, userId.Value, globalAccess, hasDeletePermission, permissionCode, cancellationToken) || await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken)) return null;
+        if (record is null || IsCancelled(record) || !await CanAccessAsync(type, record, userId.Value, globalAccess, hasDeletePermission, permissionCode, cancellationToken)) return null;
         var posted = IsPostedFinancialRecord(type, record);
+        if (type != "supplier-invoice" && await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken)) return null;
         if (posted)
         {
             if (string.IsNullOrWhiteSpace(previewStateVersion))
@@ -282,6 +283,14 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             if (preview is null || !string.Equals(preview.StateVersion, previewStateVersion, StringComparison.OrdinalIgnoreCase))
                 throw new TransactionValidationException(["المعاينة المالية قديمة؛ أعد تحميل المعاينة قبل التنفيذ."]);
         }
+        if (type == "supplier-invoice" && posted && record is SupplierInvoice)
+        {
+            await CascadeCancelSupplierInvoiceAsync(entityId, userId.Value, auditReason, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return new TransactionOperationResult(type, entityId, "ملغى", "إلغاء", DateTime.UtcNow);
+        }
+        if (type == "supplier-invoice" && await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken)) return null;
         if (type == "custody-transfer" && record is CustodyTransfer transfer)
         {
             var recipientPosition = await Advances.Services.CustodyTransferReader.PositionAsync(db, transfer.ProjectId, transfer.Currency, transfer.ToCustodianId, cancellationToken);
@@ -450,6 +459,46 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             await db.SiteMovementSettlementAllocations.AnyAsync(a => a.SiteMovementId == id && a.Settlement.Status != "ملغى", cancellationToken))) return true;
         if (type == "site-movement" && await db.AdvanceAllocations.AnyAsync(x => x.SiteMovementId == id && x.Status == "فعّال", cancellationToken)) return true;
         return await db.ContractorStatementLines.AnyAsync(x => x.SourceEntityType == type && x.SourceEntityId == id, cancellationToken);
+    }
+
+    private async Task CascadeCancelSupplierInvoiceAsync(int invoiceId, int userId, string reason, CancellationToken cancellationToken)
+    {
+        var invoice = await db.SupplierInvoices.Include(item => item.Lines)
+            .SingleAsync(item => item.Id == invoiceId, cancellationToken);
+        var supplyIds = invoice.Lines.Select(item => item.SupplierSupplyId).ToArray();
+        var payments = await db.SupplierPayments
+            .Where(item => (item.InvoiceId == invoiceId || (item.SupplyId != null && supplyIds.Contains(item.SupplyId.Value))) && item.Status != "ملغى")
+            .ToListAsync(cancellationToken);
+        var allocations = await db.AdvanceAllocations
+            .Where(item => item.Status == "فعّال" && item.SupplierPaymentId != null && payments.Select(payment => payment.Id).Contains(item.SupplierPaymentId.Value))
+            .ToListAsync(cancellationToken);
+        foreach (var allocation in allocations)
+        {
+            var previous = allocation.Status;
+            allocation.Status = "ملغى";
+            db.WorkflowActions.Add(new WorkflowAction { EntityType = "advance-allocation", EntityId = allocation.Id, Action = "إلغاء تبعي", FromStatus = previous, ToStatus = "ملغى", UserId = userId, Notes = reason });
+        }
+        foreach (var payment in payments)
+        {
+            var previous = payment.Status;
+            payment.Status = "ملغى";
+            db.WorkflowActions.Add(new WorkflowAction { EntityType = "supplier-payment", EntityId = payment.Id, Action = "إلغاء تبعي لسجل خاطئ", FromStatus = previous, ToStatus = "ملغى", UserId = userId, Notes = reason });
+        }
+        foreach (var line in invoice.Lines)
+        {
+            var supply = await db.SupplierSupplies.SingleAsync(item => item.Id == line.SupplierSupplyId, cancellationToken);
+            var previous = supply.Status;
+            supply.Status = "ملغى";
+            db.WorkflowActions.Add(new WorkflowAction { EntityType = "supplier-supply", EntityId = supply.Id, Action = "إلغاء تبعي", FromStatus = previous, ToStatus = "ملغى", UserId = userId, Notes = reason });
+        }
+        var previousInvoiceStatus = invoice.Status;
+        invoice.Status = "ملغى";
+        db.WorkflowActions.Add(new WorkflowAction { EntityType = "supplier-invoice", EntityId = invoiceId, Action = "إلغاء ذري", FromStatus = previousInvoiceStatus, ToStatus = "ملغى", UserId = userId, Notes = reason });
+        db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
+        {
+            UserId = userId, Action = "transaction.cascade-cancelled", EntityType = "supplier-invoice", EntityId = invoiceId,
+            Details = JsonSerializer.Serialize(new { Reason = reason, PaymentIds = payments.Select(item => item.Id), AllocationIds = allocations.Select(item => item.Id), SupplyIds = supplyIds })
+        });
     }
 
     private async Task ValidateCustodyTransferAmountChangeAsync(CustodyTransfer transfer, decimal proposedAmount, CancellationToken ct)
