@@ -148,6 +148,9 @@ export type EmgProjectReport = {
     amount: number;
     status: string;
     reference: string;
+    supplierInvoiceId?: number | null;
+    supplierId?: number | null;
+    contractorId?: number | null;
   }>;
   advances: Array<{
     id: number;

@@ -31,7 +31,7 @@ public sealed record HistoricalWorkDetail(string Sheet, string Cell, string Fami
 public sealed record HistoricalSettlementDetail(string Sheet, string Cell, string Category, string Currency, decimal Amount,
     DateTime? Date, string Narrative, string Party, bool Identified);
 
-public sealed record ProjectMovementRow(long Id, DateTime? Date, string Type, string Description, string SupplierName, string Unit, decimal? Quantity, decimal? UnitPrice, decimal Amount, string ExpenseCategory, string Status, string Reference, string Currency = "EGP", string CounterpartyName = "");
+public sealed record ProjectMovementRow(long Id, DateTime? Date, string Type, string Description, string SupplierName, string Unit, decimal? Quantity, decimal? UnitPrice, decimal Amount, string ExpenseCategory, string Status, string Reference, string Currency = "EGP", string CounterpartyName = "", int? SupplierInvoiceId = null, int? SupplierId = null, int? ContractorId = null);
 public sealed record ProjectAdvanceRow(int Id, DateTime? Date, string ClientName, string PayerName, decimal Amount, decimal Allocated, decimal Remaining, string Status, string Reference, IReadOnlyDictionary<string, decimal> AllocationsByCategory, string Currency = "EGP", string Narrative = "");
 public sealed record ProjectSupplierSupplyRow(int Id, DateTime Date, string SupplierName, string SupplyType, string ItemName, string Unit, decimal Quantity, decimal UnitPrice, decimal TotalAmount, string InvoiceNumber, int? InvoiceId = null);
 public sealed record ProjectSupplierPaymentRow(int Id, DateTime Date, string SupplierName, decimal Amount, string Method, string Reference, string PaymentSource = "مكتب");
