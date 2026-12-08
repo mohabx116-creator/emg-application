@@ -27,6 +27,9 @@ try {
     $env:Security__BootstrapAdmin__DisplayName = if ($partyMode) { 'PRO-07.1-B QA Admin' } else { 'PRO-07.3-C QA Admin' }
     $env:Security__BootstrapAdmin__Password = if ($partyMode) { 'Pro071B-Local-2026!Aa' } else { 'Pro073C-Local-2026!Aa' }
     $env:Security__AuthRateLimit = '200'
+    if ($env:EMG_PRO08_DB_COMMAND_LOGGING -eq '1') {
+        $env:Logging__LogLevel__Microsoft_EntityFrameworkCore_Database_Command = 'Information'
+    }
     $env:EMG_RESERVATION_API_URL = 'http://127.0.0.1:5139/api'
     $env:EMG_RESERVATION_QA_EMAIL = $env:Security__BootstrapAdmin__Email
     $env:EMG_RESERVATION_QA_PASSWORD = $env:Security__BootstrapAdmin__Password
@@ -50,6 +53,13 @@ try {
         if (Test-Path $runnerOut) { Get-Content $runnerOut }
         if (Test-Path $runnerErr) { Get-Content $runnerErr }
         if ($runner.ExitCode -ne 0) { throw "Acceptance failed with exit code $($runner.ExitCode)" }
+        if ($env:EMG_PRO08_DB_COMMAND_LOGGING -eq '1') {
+            $dbCommands = @()
+            foreach ($log in @($outLog, $errLog)) {
+                if (Test-Path $log) { $dbCommands += Select-String -Path $log -Pattern 'Executing DbCommand|Executed DbCommand' }
+            }
+            Write-Output "PRO-08 EF CORE COMMAND LOG TOTAL: $($dbCommands.Count) (includes startup and fixture setup)"
+        }
         Write-Output 'PRO-08 ACCEPTANCE RUNNER: PASS'
     }
     finally { Stop-Process $api -Force -ErrorAction SilentlyContinue }

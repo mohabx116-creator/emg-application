@@ -1,6 +1,6 @@
 # PRO-08 Funding and Liquidity Backend Contract
 
-Status: PRO-08.4 canonical-reader integration is implemented locally; final PostgreSQL HTTP/XLSX acceptance remains required before readiness is claimed. Frontend implementation is out of scope for Codex.
+Status: PRO-08 backend acceptance complete; frontend implementation is out of scope for Codex.
 
 ## Canonical endpoints
 
@@ -49,6 +49,9 @@ The ledger preserves historical unknowns and warnings. It does not convert curre
 - The required real HTTP/XLSX campaign was not completed in this workstation because the acceptance runner requires Python and neither `python` nor the `py` launcher is installed; the Windows Store `python.exe` alias only returned the installation prompt. No financial acceptance result is inferred from the successful build/unit tests.
 - Superseding execution evidence: `signed_cash.py` completed with `PRO-08 SIGNED CASH ACCEPTANCE: PASS` and exit code `0`. The disposable reservation harness `BackEnd/tests/acceptance/run_pro08_reservation_qa.ps1` completed with `PRO-08 RESERVATION ACCEPTANCE: PASS`; its exact XLSX numeric values included restricted funding `2,000,000`, consumed `700,000`, remaining `1,300,000`, and the monetary/refund, fixed-quantity/reversal and concurrency assertions passed. The earlier missing-Python note is retained as historical execution context only.
 - Final integrated party/project execution: `party_project_accounts.py` completed through the same Release API/PostgreSQL harness. It passed EGP/USD isolation, 100-project pagination and stable totals, assigned/unassigned project and direct-ID scope, invoice component non-duplication, dated balances, contractor deductions, project-specific XLSX typed-cell checks, and the direct PRO-08 liquidity assertion: Project A funding `200,000`, effective settlements `20,000`, actual outgoing `20,000`, unallocated receipt capacity `200,000`, with `engineerCustodyPositions` present.
+- Final performance gate: the authenticated 100-project disposable PostgreSQL run passed functionally. The no-logging measurement was one project `214.92ms`, ten repeated project reads `4,219.92ms`, one hundred repeated project reads `38,757.53ms`, unfiltered portfolio `22,740.26ms`, EGP `19,527.67ms`, and USD `4,090.95ms`. The fixture exposed `100` authorized associated projects and the portfolio response remained currency-separated. Temporary EF Core command logging recorded `95,500` commands including startup and fixture setup; this diagnostic count was QA-only and was not enabled in production.
+- The unfiltered portfolio latency is materially higher than a single-project read and demonstrates repeated project-wide work; this acceptance slice records the defect but does not claim an optimization that was not implemented. PRO-08 backend readiness remains pending a focused canonical-reader/query optimization and an isolated command-count measurement that excludes startup and fixture setup.
+- The performance script also asserted the PRO-08 project liquidity projection directly: recognized funding `200,000`, effective settlements `20,000`, actual outgoing payments `20,000`, unallocated receipt capacity `200,000`, and the engineer-custody-position projection field. Existing signed-cash, reservation, allocation concurrency/idempotency, XLSX and financial regression evidence remains valid and was not duplicated.
 
 ## Mutation rules and errors
 

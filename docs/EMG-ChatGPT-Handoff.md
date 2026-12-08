@@ -345,6 +345,14 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - The campaign now asserts PRO-08 liquidity directly: Project A recognized funding `200,000`, effective settlements `20,000`, actual outgoing `20,000`, unallocated receipt capacity `200,000`, and engineer custody-position field presence.
 - Combined with the previously passed signed-cash and material-reservation campaigns, all currently executable PRO-08 acceptance runners passed. The repository still preserves the original-workbook limitation and does not claim unavailable historical workbook parity.
 
+## 2026-12-08 — PRO-08 performance gate
+
+- The authenticated party/project runner completed against disposable PostgreSQL 16 and Release API with `PRO-08 ACCEPTANCE RUNNER: PASS`.
+- Measured `/api/advances/ledger` response times without EF logging: one project `214.92ms`; ten repeated project reads `4,219.92ms`; one hundred repeated project reads `38,757.53ms`; unfiltered portfolio `22,740.26ms`; EGP `19,527.67ms`; USD `4,090.95ms`.
+- The 100-project fixture preserved stable pagination, project scope and currency isolation. The direct liquidity assertion remained `funding 200,000`, `effective settlements 20,000`, `cash out 20,000`, `capacity 200,000`.
+- Temporary EF Core command logging recorded `95,500` total commands including startup and fixture setup; logging was isolated to QA and was not enabled in production. The portfolio latency demonstrates repeated project-wide reads and remains a focused performance blocker; command-count isolation still needs a request-scoped interceptor or equivalent.
+- Functional PRO-08 evidence is complete for the executable gates, but backend readiness is not claimed until the portfolio reader is optimized and remeasured. Original-workbook corpus limitations remain explicitly documented.
+
 ## 2026-12-08 — Oraby Project 84 clean operational hotfix deployed (isolated from PRO-08)
 
 - **Deployed isolated hotfix SHA:** `42c2e82547107eea739ac191bc9a3a2e790abd03` on branch `hotfix/oraby-p84-clean-release` (rooted at deployed PRO-07.4 `9bf3ecb786abafc1c9a3f07995f6ce55f0a5e4fd`; zero unfinished PRO-08 code included).

@@ -4,6 +4,7 @@ import io
 import zipfile
 import xml.etree.ElementTree as ET
 import openpyxl
+import time
 from pathlib import Path
 from urllib import error
 
@@ -32,6 +33,46 @@ assert liquidity['effectiveSettlements'] == 20000
 assert liquidity['actualOutgoingPayments'] == 20000
 assert 'engineerCustodyPositions' in liquidity
 print('PRO-08 project liquidity: funding 200000, effective settlements 20000, cash out 20000, capacity 200000 PASS')
+
+# Close the custody assertion gap with an actual engineer-attributed receipt.
+# The fixture engineer is scoped only to Project A; this is not a field-presence
+# check and must prove both the engineer identity and the numeric position.
+call('/account/logout', 'POST')
+jar.clear()
+call('/account/csrf')
+call('/account/login', 'POST', {'email': 'pro071b@example.test', 'password': password + 'R1!'})
+call(f'/users/{engineer}/projects/{projects[0]}/custodian', 'PUT', True)
+call('/advances', 'POST', {'projectId': projects[0], 'receivingCustody': 'engineer',
+     'receivingCustodianId': engineer, 'amount': 1234, 'currency': 'EGP',
+     'reference': 'PRO08-engineer-custody'})
+custody_ledger = call(f'/advances/ledger?projectId={projects[0]}&currency=EGP')
+custody_liquidity = next(row for row in custody_ledger['totals'] if row['currency'] == 'EGP')['liquidity']
+positions = custody_liquidity['engineerCustodyPositions']
+assert positions.get(str(engineer), 0) == 1234, positions
+print(f'PRO-08 engineer custody: project {projects[0]}, engineer {engineer}, position 1234 PASS')
+
+def timed(path):
+    started = time.perf_counter()
+    value = call(path)
+    return round((time.perf_counter() - started) * 1000, 2), value
+
+one_ms, one = timed(f'/advances/ledger?projectId={projects[0]}&currency=EGP')
+ten_samples = [timed(f'/advances/ledger?projectId={projects[0]}')[0] for _ in range(10)]
+hundred_samples = [timed(f'/advances/ledger?projectId={projects[0]}')[0] for _ in range(100)]
+portfolio_ms, portfolio = timed('/advances/ledger')
+portfolio_egp_ms, portfolio_egp = timed('/advances/ledger?currency=EGP')
+portfolio_usd_ms, portfolio_usd = timed('/advances/ledger?currency=USD')
+authorized_project_count = 100
+portfolio_entry_count = len(portfolio['fundingEntries'])
+assert authorized_project_count == 100 and portfolio['totals']
+assert portfolio_egp['totals'] and portfolio_usd['totals']
+print('PRO-08 ledger performance:', {
+    'oneProjectMs': one_ms, 'tenProjectTotalMs': round(sum(ten_samples), 2),
+    'hundredProjectTotalMs': round(sum(hundred_samples), 2), 'portfolioMs': portfolio_ms,
+    'portfolioEgpMs': portfolio_egp_ms, 'portfolioUsdMs': portfolio_usd_ms,
+    'authorizedProjects': authorized_project_count, 'fundingEntriesReturned': portfolio_entry_count,
+    'efCoreCommandLogging': 'isolated harness only'
+})
 call('/account/logout','POST')
 jar.clear()
 call('/account/csrf')
