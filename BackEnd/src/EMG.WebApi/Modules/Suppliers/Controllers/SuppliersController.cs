@@ -5,13 +5,15 @@ using Microsoft.AspNetCore.Mvc;
 using EMG.Api.Modules.Security.Authorization;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
+using EMG.Api.Modules.Transactions.Services;
+using EMG.Api.Modules.Transactions.Dtos;
 
 namespace EMG.Api.Modules.Suppliers.Controllers;
 
 [ApiController]
 [Authorize]
 [Route("api/suppliers")]
-public sealed class SuppliersController(ISuppliersService suppliersService, ISupplierInvoiceService invoiceService, EMG.Infrastructure.Db.EmgDbContext db) : ControllerBase
+public sealed class SuppliersController(ISuppliersService suppliersService, ISupplierInvoiceService invoiceService, ITransactionCorrectionService correctionService, EMG.Infrastructure.Db.EmgDbContext db) : ControllerBase
 {
     private SupplierMaterialReservationService ReservationService => new(db);
     [HttpGet]
@@ -123,10 +125,19 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
 
     [HttpDelete("invoices/{invoiceId:int}")]
     [Authorize]
-    public async Task<IActionResult> DeleteInvoice(int invoiceId, CancellationToken cancellationToken)
+    public async Task<IActionResult> DeleteInvoice(int invoiceId, [FromBody] TransactionCancellationRequest? request, CancellationToken cancellationToken)
     {
         try
         {
+            var invoiceStatus = await db.SupplierInvoices.Where(item => item.Id == invoiceId).Select(item => item.Status).SingleOrDefaultAsync(cancellationToken);
+            if (invoiceStatus is "معتمد" or "مرحّل" or "مقبول فنياً")
+            {
+                var projectId = await db.SupplierInvoices.Where(item => item.Id == invoiceId).Select(item => (int?)item.ProjectId).SingleOrDefaultAsync(cancellationToken);
+                var globalAccess = await HasGlobalProjectAccess("transactions.cancel", cancellationToken);
+                var hasPermission = globalAccess || projectId is int targetProject && await db.GrantedAsync(CurrentUserId(), "transactions.cancel", targetProject, cancellationToken, 0m);
+                var result = await correctionService.DeleteAsync("supplier-invoice", invoiceId, CurrentUserId(), globalAccess, hasPermission, cancellationToken, "transactions.cancel", request?.Reason, request?.PreviewStateVersion);
+                return result is null ? NotFound() : Ok(result);
+            }
             var deleted = await invoiceService.DeleteAsync(invoiceId, CurrentUserId(), await HasGlobalProjectAccess("transactions.cancel", cancellationToken), cancellationToken);
             return deleted ? NoContent() : NotFound();
         }

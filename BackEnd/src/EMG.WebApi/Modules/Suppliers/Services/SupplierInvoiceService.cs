@@ -83,19 +83,30 @@ public sealed class SupplierInvoiceService(EmgDbContext db, IWebHostEnvironment 
             await db.SaveChangesAsync(cancellationToken);
             db.SupplierInvoiceLines.Add(new SupplierInvoiceLine { InvoiceId = invoice.Id, SupplierSupplyId = supply.Id, LineNumber = ++lineNumber });
         }
+        SupplierPayment? initialPayment = null;
         if (request.InitialPayment > 0)
         {
-            db.SupplierPayments.Add(new SupplierPayment
+            initialPayment = new SupplierPayment
             {
                 SupplierId = request.SupplierId, ProjectId = request.ProjectId, InvoiceId = invoice.Id,
                 Amount = request.InitialPayment, PaymentDate = invoice.InvoiceDate,
                 PaymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod) ? "نقدي" : request.PaymentMethod.Trim(),
                 Reference = request.PaymentReference?.Trim(), Notes = string.IsNullOrWhiteSpace(request.Notes) && paymentSource == "مالك مباشر" ? "تخليص حساب" : request.Notes?.Trim(),
                 PaymentSource = paymentSource, Status = "مرحّل", CreatedByUserId = userId
-            });
+            };
+            db.SupplierPayments.Add(initialPayment);
         }
         db.WorkflowActions.Add(new WorkflowAction { EntityType = "supplier-invoice", EntityId = invoice.Id, Action = "ترحيل مباشر", FromStatus = "", ToStatus = "مرحّل", UserId = userId, Notes = "فاتورة مورد مرتبطة بحركة الموقع" });
         await db.SaveChangesAsync(cancellationToken);
+        if (initialPayment is not null)
+        {
+            db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
+            {
+                UserId = userId, Action = "supplier-invoice.initial-payment", EntityType = "supplier-invoice", EntityId = invoice.Id,
+                Details = System.Text.Json.JsonSerializer.Serialize(new { PaymentId = initialPayment.Id, initialPayment.Amount, initialPayment.PaymentSource })
+            });
+            await db.SaveChangesAsync(cancellationToken);
+        }
         await transaction.CommitAsync(cancellationToken);
         return await GetAsync(invoice.Id, userId, globalAccess, cancellationToken);
     }
@@ -176,6 +187,9 @@ public sealed class SupplierInvoiceService(EmgDbContext db, IWebHostEnvironment 
             .Include(item => item.Payments).SingleOrDefaultAsync(item => item.Id == invoiceId, cancellationToken);
         if (invoice is null || !await CanManage(invoice.ProjectId, invoice.CreatedByUserId, invoice.Status, userId, globalAccess,
                 invoice.Lines.Sum(item => item.SupplierSupply.TotalAmount), "transactions.cancel", cancellationToken)) return false;
+        // A cancelled posted invoice still owns its historical lines and attachments.
+        // A repeated cancellation must never enter the draft deletion path.
+        if (invoice.Status == "ملغى") return false;
         if (invoice.Status is "معتمد" or "مرحّل" or "مقبول فنياً")
         {
             var effectivePayments = invoice.Payments.Where(payment => payment.Status is "معتمد" or "مرحّل").ToList();

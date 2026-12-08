@@ -94,6 +94,7 @@ public sealed class SupplierInvoiceTests
         await db.Database.EnsureCreatedAsync();
         var project = new Project { Name = "Supplier invoice QA", Code = $"INV-QA-{paid}" };
         var supplier = new Supplier { Name = $"Invoice supplier {paid}" };
+        db.Users.Add(new EMG.Domain.Security.AppUser { Id = 7, UserName = "invoice-creator", Email = "invoice@example.test", DisplayName = "Invoice creator", PasswordHash = "test" });
         db.AddRange(project, supplier);
         await db.SaveChangesAsync();
 
@@ -105,6 +106,8 @@ public sealed class SupplierInvoiceTests
         Assert.Equal(supplied, result!.TotalAmount);
         Assert.Equal(paid, result.PaidAmount);
         Assert.Equal(outstanding, result.OutstandingAmount);
+        var origin = await db.SecurityAuditLogs.SingleOrDefaultAsync(x => x.Action == "supplier-invoice.initial-payment" && x.EntityId == result.Id);
+        Assert.Equal(paid > 0, origin != null);
         Assert.StartsWith($"INV-{project.Id}-{supplier.Id}-", result.InvoiceNumber);
         Assert.Single(result.Lines);
         Assert.Equal(paid > 0, await db.SupplierPayments.AnyAsync(item => item.InvoiceId == result.Id && item.Amount == paid));
