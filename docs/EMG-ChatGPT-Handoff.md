@@ -318,3 +318,10 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - Added allocation precision/decimal(18,2) and persisted-limit checks, posted-source eligibility for correction, and immutable creation audit attribution.
 - Disposable PostgreSQL concurrency allocation test: 1/1 PASS. Focused allocation suite: 3/3 PASS. Release build: PASS.
 - Full PRO-08 numerical HTTP/XLSX campaign remains pending; no acceptance claim is made for skipped PostgreSQL HTTP or XLSX gates.
+
+## 2026-12-08 — PRO-08.4 canonical liquidity integration
+
+- Replaced the ledger's parallel raw supplier/contractor settlement sums with the existing canonical supplier and contractor party readers. This prevents reservation, refund, credit and credit-consumption effects from being double counted.
+- Populated project/currency supplier and contractor outstanding liabilities, unrestricted party credit and custodian-level engineer positions. Corrected office fee liquidity to use actual office fee payments rather than allocated office funding.
+- Preserved the existing API shape and allocation behavior; no migration and no production access were used.
+- Focused evidence: Release API build PASS; allocation integrity/target and project accounting tests 10/10 PASS. Dedicated PostgreSQL authenticated HTTP and XLSX reconciliation for the full PRO-08.4 campaign remain pending, so PRO-08 is not yet marked backend-ready.

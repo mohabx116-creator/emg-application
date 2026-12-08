@@ -1,6 +1,9 @@
 using System.Data;
 using EMG.Api.Modules.Advances.Dtos;
+using EMG.Api.Modules.Contractors.Dtos;
 using EMG.Api.Modules.FinalAccounts.Services;
+using EMG.Api.Modules.Suppliers.Dtos;
+using EMG.Api.Modules.Security.Authorization;
 using Microsoft.EntityFrameworkCore;
 
 namespace EMG.Api.Modules.Advances.Services;
@@ -89,26 +92,8 @@ public sealed partial class AdvancesService
                     ? await db.SupplierMaterialReservations.AsNoTracking().Where(item => item.ProjectId == id && item.Currency == currencyTotal.Currency && item.Status == "فعّال")
                         .SumAsync(item => (decimal?)item.RemainingFundedAmount, ct) ?? 0m
                     : 0m;
-                var reservedDeliverySettlements = await db.SupplierMaterialReservationDeliveries.AsNoTracking()
-                    .Where(item => item.Reservation.ProjectId == id && item.Reservation.Currency == currencyTotal.Currency &&
-                        (item.Status == "مرحّل" || item.Status == "معتمد"))
-                    .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
-                var ordinarySupplierSettlements = await db.SupplierPayments.AsNoTracking()
-                    .Where(item => item.ProjectId == id && item.SupplyId == null && (item.Status == "مرحّل" || item.Status == "معتمد"))
-                    .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
-                ordinarySupplierSettlements += await db.SupplierPayments.AsNoTracking()
-                    .Where(item => item.ProjectId == id && item.Supply != null && item.Supply.ReservationId == null && (item.Status == "مرحّل" || item.Status == "معتمد"))
-                    .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
-                var contractorSettlements = await db.ContractorPayments.AsNoTracking()
-                    .Where(item => item.ProjectId == id && item.Currency == currencyTotal.Currency && item.Status != "ملغى")
-                    .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
-                var siteSettlements = await db.SiteMovementSettlements.AsNoTracking()
-                    .Where(item => item.ProjectId == id && item.Currency == currencyTotal.Currency && (item.Status == "مرحّل" || item.Status == "معتمد"))
-                    .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
-                var consumedCredits = await db.FinancialResolutions.AsNoTracking()
-                    .Where(item => item.ProjectId == id && item.Currency == currencyTotal.Currency && item.ResolutionType == "credit-consumption" && item.Status == "فعّال")
-                    .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
-                var effectiveSettlements = ordinarySupplierSettlements + reservedDeliverySettlements + contractorSettlements + siteSettlements + consumedCredits;
+                var canonical = await ReadCanonicalPartyLiquidityAsync(id, currencyTotal.Currency, userId, isAdmin, ct);
+                var effectiveSettlements = canonical.EffectivePaid;
                 var refundsToEngineers = cash?.ActualRefundsToEngineers ?? 0m;
                 var liquidity = new AdvanceLiquidityDetail(
                     currencyTotal.Payments,
@@ -131,12 +116,17 @@ public sealed partial class AdvancesService
                     cash is null ? 0m : cash.ConfirmedOfficePosition + cash.ConfirmedEngineerPosition,
                     currencyTotal.CashBalance,
                     currencyTotal.OfficeFee,
-                    currencyTotal.OfficePayments,
-                    currencyTotal.Currency == "EGP" ? account.SupplierOutstanding : null,
-                    null,
-                    null,
+                    // OfficePayments is allocated funding, not an actual fee payment.
+                    // The liquidity ledger must expose cash paid for fees separately.
+                    currencyTotal.OfficeActualPayments,
+                    canonical.SupplierOutstanding,
+                    canonical.ContractorOutstanding,
+                    canonical.AvailableCredit,
                     account.HistoricalFundingUnknown,
-                    account.FinancialWarnings);
+                    account.FinancialWarnings)
+                {
+                    EngineerCustodyPositions = cash?.EngineerCustodyPositions
+                };
                 totals.Add(new AdvanceCurrencyTotal(currencyTotal.Currency,currencyTotal.Works,currencyTotal.Payments,
                     currencyTotal.Currency == "EGP" && account.Sections.Any(s => s.FundingUnknown) ? null : allocated,currencyTotal.CashBalance)
                 {
@@ -178,6 +168,51 @@ public sealed partial class AdvancesService
 
     private sealed record RecoveredReceipt(long LineId,int ReceiptId);
 
+    private sealed record CanonicalPartyLiquidity(decimal EffectivePaid, decimal SupplierOutstanding,
+        decimal ContractorOutstanding, decimal AvailableCredit);
+
+    private async Task<CanonicalPartyLiquidity> ReadCanonicalPartyLiquidityAsync(
+        int projectId, string currency, int? userId, bool isAdmin, CancellationToken ct)
+    {
+        var global = isAdmin || await db.HasGlobalProjectAccessAsync(userId, "suppliers.view", ct);
+        decimal supplierPaid = 0m, supplierOutstanding = 0m, contractorPaid = 0m, contractorOutstanding = 0m, credit = 0m;
+
+        // Direct unit-test construction may omit the application readers. In that
+        // isolated case there are no party rows to reconcile; the HTTP/DI path
+        // always supplies both canonical readers.
+        if (suppliers is null || contractors is null)
+            return new(0m, 0m, 0m, 0m);
+        var supplierParties = await suppliers.GetSuppliersAsync(userId, global, ct);
+        foreach (var supplier in supplierParties)
+        {
+            var obligations = await suppliers.GetObligationsAsync(supplier.Id, userId, global, ct);
+            foreach (var row in obligations.Where(row => row.ProjectId == projectId && row.Currency == currency))
+            {
+                supplierPaid += row.PaidAmount;
+                supplierOutstanding += row.RemainingAmount;
+            }
+            var credits = await suppliers.GetCreditsAsync(supplier.Id, userId, global, ct);
+            credit += credits.Where(row => row.ProjectId == projectId && row.Currency == currency)
+                .Sum(row => row.RemainingAmount);
+        }
+
+        var contractorParties = await contractors.GetContractorsAsync(userId, global, ct);
+        foreach (var contractor in contractorParties)
+        {
+            var balances = contractor.AccountBalances.Where(row => row.ProjectId == projectId && row.Currency == currency);
+            foreach (var row in balances)
+            {
+                contractorPaid += row.Paid;
+                contractorOutstanding += Math.Max(0m, row.Obligation - row.Paid);
+            }
+            credit += contractor.AccountSources
+                .Where(row => row.ProjectId == projectId && row.Currency == currency && row.SourceType == "contractor-credit")
+                .Sum(row => Math.Max(0m, row.Paid - row.Obligation));
+        }
+
+        return new(supplierPaid + contractorPaid, supplierOutstanding, contractorOutstanding, credit);
+    }
+
     private static AdvanceLiquidityDetail? AggregateLiquidity(IReadOnlyList<AdvanceLiquidityDetail?> values)
     {
         var present = values.Where(value => value is not null).Select(value => value!).ToList();
@@ -186,6 +221,10 @@ public sealed partial class AdvancesService
             ? present.Sum(value => value.RecognizedOwnerFunding!.Value) : null;
         decimal? unallocated = present.All(value => value.UnallocatedReceiptCapacity.HasValue)
             ? present.Sum(value => value.UnallocatedReceiptCapacity!.Value) : null;
+        var engineerCustody = present.SelectMany(value => value.EngineerCustodyPositions ??
+                new Dictionary<int, decimal>())
+            .GroupBy(item => item.Key)
+            .ToDictionary(group => group.Key, group => group.Sum(item => item.Value));
         return new(
             recognizedFunding,
             present.Sum(value => value.OfficeReceipts),
@@ -212,6 +251,7 @@ public sealed partial class AdvancesService
             present.All(value => value.OutstandingContractorObligations.HasValue) ? present.Sum(value => value.OutstandingContractorObligations!.Value) : null,
             present.All(value => value.UnrestrictedPartyCredit.HasValue) ? present.Sum(value => value.UnrestrictedPartyCredit!.Value) : null,
             present.Any(value => value.HistoricalFundingUnknown),
-            present.SelectMany(value => value.Warnings).Distinct(StringComparer.Ordinal).ToList());
+            present.SelectMany(value => value.Warnings).Distinct(StringComparer.Ordinal).ToList(),
+            engineerCustody);
     }
 }

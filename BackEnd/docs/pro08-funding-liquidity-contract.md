@@ -1,6 +1,6 @@
 # PRO-08 Funding and Liquidity Backend Contract
 
-Status: backend slice implemented on `18908ccff1984be0d7a8fd8402d7868055405e59` plus the current PRO-08 changes. Frontend implementation is out of scope for Codex.
+Status: PRO-08.4 canonical-reader integration is implemented locally; final PostgreSQL HTTP/XLSX acceptance remains required before readiness is claimed. Frontend implementation is out of scope for Codex.
 
 ## Canonical endpoints
 
@@ -18,7 +18,7 @@ The existing funding ledger is the authoritative read model; no second ledger is
 
 `currency` is optional and currently accepts `EGP` or `USD`. Invalid values return `404` from the ledger action without exposing project data. Project scope is enforced before data is returned. A missing project assignment does not authorize access through a direct ID.
 
-`AdvanceLedger.Totals[*].Liquidity` is the additive canonical liquidity projection. It contains `recognizedOwnerFunding`, `officeReceipts`, `engineerReceipts`, `unattributedReceipts`, `directOwnerSettlements`, `activeAllocations`, `unallocatedReceiptCapacity`, `recognizedWorks`, `effectiveSettlements`, `actualOutgoingPayments`, `actualRefundsToOffice`, `actualRefundsToEngineers`, `totalActualCustodyRefunds`, `netActualCustodyExpenditure`, `restrictedMaterialReservationBalance`, `officeCash`, `engineerCash`, `combinedConfirmedCustody`, `clientAccountingBalance`, `officeFeeEntitlement`, `officeFeePayments`, `outstandingSupplierObligations`, `outstandingContractorObligations`, `unrestrictedPartyCredit`, `historicalFundingUnknown` and `warnings`. `officeCash`/`engineerCash` come from `ConfirmedCashMovements`; `clientAccountingBalance` is the existing accounting balance and must not be presented as physical cash. Supplier obligations are populated from the canonical final-account reader where supported; contractor obligations and unrestricted party credit remain nullable until a shared project-level party reader is available.
+`AdvanceLedger.Totals[*].Liquidity` is the additive canonical liquidity projection. It contains `recognizedOwnerFunding`, `officeReceipts`, `engineerReceipts`, `unattributedReceipts`, `directOwnerSettlements`, `activeAllocations`, `unallocatedReceiptCapacity`, `recognizedWorks`, `effectiveSettlements`, `actualOutgoingPayments`, `actualRefundsToOffice`, `actualRefundsToEngineers`, `totalActualCustodyRefunds`, `netActualCustodyExpenditure`, `restrictedMaterialReservationBalance`, `officeCash`, `engineerCash`, `combinedConfirmedCustody`, `clientAccountingBalance`, `officeFeeEntitlement`, `officeFeePayments`, `outstandingSupplierObligations`, `outstandingContractorObligations`, `unrestrictedPartyCredit`, `historicalFundingUnknown`, `warnings` and `engineerCustodyPositions`. Effective settlements, supplier/contractor liability and available credit are read through the existing supplier and contractor party readers; they are not reconstructed by summing raw payment tables. `officeFeePayments` is actual fee cash paid, while allocated office funding remains a separate funding field. `officeCash`/`engineerCash` come from `ConfirmedCashMovements`; `clientAccountingBalance` must not be presented as physical cash.
 
 ## Financial semantics
 
@@ -33,6 +33,13 @@ The existing funding ledger is the authoritative read model; no second ledger is
 - Internal custody transfers, allocations, reservation deliveries and credit consumption are not additional owner receipts.
 
 The ledger preserves historical unknowns and warnings. It does not convert currencies or turn incomplete historical opening/closing balances into zero.
+
+## PRO-08.4 integration notes
+
+- `effectiveSettlements` uses the canonical supplier obligations and contractor account-source readers, including their accepted reservation, refund, credit and credit-consumption semantics. Raw supplier/contractor payment sums are not used for this field.
+- `actualOutgoingPayments` remains the confirmed physical external/engineer custody outflow. Effective settlement and cash expenditure are intentionally separate.
+- `outstandingSupplierObligations`, `outstandingContractorObligations` and `unrestrictedPartyCredit` are project/currency isolated. `engineerCustodyPositions` preserves the custodian-level positions from the confirmed-cash reader.
+- The application DI path supplies the canonical readers. Direct unit-test construction without those readers is supported only as a zero-party fixture fallback; production/API resolution always uses the injected readers.
 
 ## Mutation rules and errors
 

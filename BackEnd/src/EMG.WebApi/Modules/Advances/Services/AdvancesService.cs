@@ -3,11 +3,14 @@ using System.Data;
 using EMG.Api.Modules.Advances.Dtos;
 using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
+using EMG.Api.Modules.Suppliers.Services;
+using EMG.Api.Modules.Contractors.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace EMG.Api.Modules.Advances.Services;
 
-public sealed partial class AdvancesService(EmgDbContext db) : IAdvancesService
+public sealed partial class AdvancesService(EmgDbContext db, ISuppliersService? suppliers = null,
+    IContractorStatementService? contractors = null) : IAdvancesService
 {
     private const decimal MaxPersistedAmount = 9999999999999999.99m;
     private static readonly HashSet<string> AccountCategories = new(StringComparer.Ordinal)

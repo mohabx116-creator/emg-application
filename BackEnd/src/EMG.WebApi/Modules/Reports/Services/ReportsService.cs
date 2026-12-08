@@ -7,10 +7,13 @@ using EMG.Infrastructure.Db;
 using EMG.Api.Modules.FinalAccounts.Services;
 using Microsoft.EntityFrameworkCore;
 using EMG.Api.Modules.UniversalImports;
+using EMG.Api.Modules.Suppliers.Services;
+using EMG.Api.Modules.Contractors.Services;
 
 namespace EMG.Api.Modules.Reports.Services;
 
-public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalAccountsService) : IReportsService
+public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalAccountsService,
+    ISuppliersService? suppliers = null, IContractorStatementService? contractors = null) : IReportsService
 {
     public async Task<HistoricalProjectReport?> GetHistoricalProjectReportAsync(int projectId, int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
@@ -120,7 +123,7 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
             list.Add(new(id, w.WorkDate, w.Party, w.Category, w.Description, w.Description, w.Unit,
                 w.Quantity, w.Rate, amount, "", "", "", "مرحّل", reference, w.Family, w.Progress, w.Currency));
         }
-        var ledger = await new AdvancesService(db).GetLedgerAsync(projectId, null, userId, isAdmin, cancellationToken);
+        var ledger = await new AdvancesService(db, suppliers, contractors).GetLedgerAsync(projectId, null, userId, isAdmin, cancellationToken);
         if (ledger is null) return null;
         var recognized = ledger.FundingEntries.Select(entry => entry switch
         {

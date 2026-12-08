@@ -39,7 +39,8 @@ public sealed record AdvanceLiquidityDetail(
     decimal? OutstandingContractorObligations,
     decimal? UnrestrictedPartyCredit,
     bool HistoricalFundingUnknown,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    IReadOnlyDictionary<int, decimal>? EngineerCustodyPositions = null);
 public sealed record HistoricalAdvanceRow(long Id, int ProjectId, string ProjectName, string Workbook, string Sheet, string Cell,
     DateTime? Date, string Description, string Category, decimal Amount, string Currency, string Basis, bool FundsProject,
     bool IsAllocation, int? ReceiptId);
