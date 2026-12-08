@@ -531,6 +531,7 @@ def main():
                 else:
                     raise RuntimeError("QA health check timed out")
                 verify(origin + "/api", container, database, options.browser)
+                print("PRO-08 SIGNED CASH ACCEPTANCE: PASS", flush=True)
             finally:
                 server.terminate()
                 server.wait(timeout=20)

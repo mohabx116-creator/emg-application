@@ -57,6 +57,31 @@ public sealed class AdvanceAllocationIntegrityTests
         Assert.Equal(60m, setup.AdvancePayments.Single(item => item.Id == advanceId).Allocations.Sum(item => item.Amount));
     }
 
+    [Fact]
+    public async Task Summary_ExcludesCancelledAllocations_FromLiquidityTotals()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = CreateDb(connection);
+        await db.Database.EnsureCreatedAsync();
+        var advance = new AdvancePayment
+        {
+            Project = new Project { Name = "summary", Code = "TEST-SUMMARY" },
+            ClientName = "c", PayerName = "p", Amount = 100m, Status = "مرحّل"
+        };
+        advance.Allocations.Add(new AdvanceAllocation { Amount = 30m, AccountCategory = "الموقع", Status = "فعّال" });
+        advance.Allocations.Add(new AdvanceAllocation { Amount = 20m, AccountCategory = "المكتب", Status = "ملغى" });
+        db.Add(advance);
+        await db.SaveChangesAsync();
+
+        var summary = Assert.Single(await new AdvancesService(db).GetAsync(null, null, true, CancellationToken.None));
+
+        Assert.Equal(30m, summary.AllocatedAmount);
+        Assert.Equal(70m, summary.UnallocatedAmount);
+        Assert.Equal(0m, summary.DueFromPayer);
+        Assert.Equal("مسجلة", summary.BalanceStatus);
+    }
+
     private static AllocateAdvanceRequest Request(decimal amount) => new(null, null, amount, null, "test", "المكتب");
 
     private static EmgDbContext CreateDb(SqliteConnection connection) => new(new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options);

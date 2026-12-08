@@ -78,7 +78,7 @@ public sealed class ProjectAccountingLifecycleTests
             Assert.Equal((works, funding, balance), (card.TotalWorks, card.TotalPayments, card.CashBalance));
             Assert.Equal((funding, balance), (card.RecognizedOwnerFunding, card.ClientBalance));
             Assert.Equal((funding, balance), (account.RecognizedOwnerFunding, account.ClientBalance));
-            var ledger = (await advances.GetLedgerAsync(project.Id, user.Id, false, default))!;
+            var ledger = (await advances.GetLedgerAsync(project.Id, null, user.Id, false, default))!;
             var egp = ledger.Totals.Single(s => s.Currency == "EGP");
             Assert.Equal((works, funding, allocation, balance), (egp.Works, egp.Payments, egp.Allocated, egp.CashBalance));
             var parties = await supplierAccounts.GetSuppliersAsync(user.Id, false, default);

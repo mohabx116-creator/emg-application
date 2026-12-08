@@ -265,6 +265,80 @@ EMG uses direct action permissions and authorized project scope. No financial am
 
 Completed the remaining backend and frontend direct-posting integration on top of `4e880fc96685f766ca5c155d4b1b78da8f3b315e`: removed `GET /api/workflow/review-queue`, `POST /api/projects/{id}/import-approval`, `POST /api/projects/{id}/import-rejection`, and obsolete approval/rejection/technical/financial/submit/post transitions in `WorkflowService`; blocked generic `WorkflowService` and `FinancialResolutionService` bypasses on reservation-linked supplies and funding payments; stripped obsolete approval permissions (including `project-imports.approve/reject`, while preserving `project-imports.import-approved-history` and `suppliers.post*`) and `AmountLimit` configuration from `RolesController`/`UsersController` and the Roles UI; cleaned up `SupplierMaterialReservationsPanel.tsx` and `FrontEnd/src/api/emg.ts` to single-step direct receipt posting; and updated all affected acceptance scripts. Diagnosed GitHub Actions `startup_failure` on `068fb5b`/`0e72957` as a critical GitHub-wide incident (`Actions: major_outage`, public repo with Actions enabled). Closed all remaining acceptance gates locally against disposable PostgreSQL 16 + Release API + production `FrontEnd/dist` (`52/52` focused unit tests, `2/2` PostgreSQL `WorkflowAtomicTransitionTests`, `tsc && vite build`, `ALL_UNIFIED_OPERATION_POSTGRES_BROWSER_ACCEPTANCE_PASSED`, `PRO-04B authenticated browser user-management acceptance: PASS`), complementing verified Ubuntu CI passes from `367dd09` (`PRO-07.3-C`, `PRO-07 9/9 browser + 4-project reconciliation`, `Reporting`, `Execution Monitoring`, `PRO-04A/B`). Deployed roadmap remains 7/14 (50%). Ready for authorized PRO-07.4 deployment once GitHub Actions recovers for release image build/CI stamp; no production access or deployment occurred.
 
+## 2026-12-07 — PRO-07.4 deployment attempt blocked at SSH KEX (no production mutation)
+
+- **Accepted PRO-07 application SHA:** `9bf3ecb786abafc1c9a3f07995f6ce55f0a5e4fd` (4/4 GitHub CI workflows green; subsequent docs-only commits do not change the accepted application SHA or require rebuilding images).
+- **Published immutable GHCR images (workflow run `47910021378`, `linux/amd64`, verified):**
+  - Backend: `ghcr.io/mohabx116-creator/emg-application/backend@sha256:90801611347806dd52fae625c4aaef0fb1ef2ce0c3c868c4f87d97a330516904`
+  - Frontend: `ghcr.io/mohabx116-creator/emg-application/frontend@sha256:849e1e7983edff02147ca91c5686a2c3319e9b07168678baf0a0a93618df07aa`
+- **Authorized pending additive migration:** `20261207085215_SupplierMaterialReservations` (not yet applied).
+- **Deployment status:** `DEPLOYMENT BLOCKED — NO PRODUCTION MUTATION`. Production `https://emg-juzor.online` remains live and healthy (`GET /api/health` → `200 {"status":"ok","service":"EMG.Api"}`) on the prior PRO-04 revision (`1b2a75627fb35c87d14d0f40570a423ff8ae7004`). Deployed roadmap remains **7/14 phases (50%)**.
+- **SSH blocker evidence:** Using the established Main PC native PowerShell mechanism (`%USERPROFILE%\.ssh\emg_hostinger`, strict host-key verification, `ssh-agent` running with `emg-hostinger` loaded), TCP port 22 connects and the server sends its banner (`SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20`) and `SSH2_MSG_KEXINIT`, but all 15 bounded retries (60-second cadence, `22:58–23:12 +0200`) timed out during key exchange (`ssh_dispatch_run_fatal: Connection to 2.24.154.82 port 22: Connection timed out` before authentication). No Hostinger CLI/API or secondary laptop checkout is available on this workstation.
+- **Runbook & skill update:** Added the `SSH connectivity recovery` section to `docs/DEP-08.3-Deployment-Runbook.md` and referenced it from `.agents/skills/emg-production-deployment/SKILL.md`.
+- **Next owner action:** Verify SSH from an interactive workstation session or inspect `srv2193601` read-only via the authorized Hostinger hPanel browser console (`systemctl status ssh`, `journalctl -u ssh -n 50`, resources/connection limits) before retrying PRO-07.4 using the already-published GHCR digests.
+
+## 2026-12-08 — PRO-07.4 deployed with recovered migration artifact
+
+- Production SSH was verified through the permanent port `2222` using strict host verification and the approved root key. Port 22 remained unavailable.
+- The original backend artifact `90801611347806dd52fae625c4aaef0fb1ef2ce0c3c868c4f87d97a330516904` did not contain migration `20261207085215_SupplierMaterialReservations`; it was not used for deployment.
+- A forced official GHCR rebuild from application SHA `9bf3ecb786abafc1c9a3f07995f6ce55f0a5e4fd` produced and validated backend digest `sha256:1fc7d08a492418a0ff4e238d5df0ba52ea1e6f3d0646a3ad3f91f4f07b2d9259` and frontend digest `sha256:2653ca97277233d52f091016983a33eb5bf6b9404120b89999d40576b7f2dd2c` (linux/amd64, revision label verified).
+- The authorized additive migration `20261207085215_SupplierMaterialReservations` was applied once. The production history now ends with that migration; project/user/payment control counts remained 41/16/4/1.
+- Production is running only the corrected API and Frontend images. PostgreSQL, Caddy and persistent volumes remain in service; automatic migrations and admin bootstrap remain disabled.
+- Automated post-deployment checks passed: HTTPS 200, API health 200, CSRF 200 at `/api/account/csrf`, anonymous `/api/account/me` 401, sitemap 200 and robots 200. Manual owner browser acceptance remains pending.
+- Pre-deployment backup: `/opt/emg/backups/manual/emg-20261207T234551+0200`, independently checksum-verified on the main workstation. Post-deployment backup: `/opt/emg/backups/manual/emg-20261208T003206+0200`; server-side COMPLETE/SHA256SUMS are present and the workstation transfer is being verified separately.
+
+## 2026-12-08 — PRO-07.4 post-deployment closure
+
+- Final status heading: **PRO-07.4 — DEPLOYED / MANUAL OWNER ACCEPTANCE PENDING**. This is not a PRO-04 report and does not claim authenticated owner acceptance.
+- The complete post-deployment backup is present on the main workstation at `E:\mohabx_116\EMG-backups\manual\emg-20261208T003206+0200`; all four encrypted artifacts match the server `SHA256SUMS` independently.
+- The helper abort was caused by using a generated Compose config whose release-directory identity differed from the established `emg-dep03b` project. The future-safe fix is the `COMPOSE_OVERRIDE_FILE` path in `BackEnd/deployment/deploy-approved-images.sh`, tested by the disposable deployment safety smoke. API/Frontend replacement remains `--no-deps`; PostgreSQL and Caddy are not eligible for recreation.
+- The migration invocation changed the PostgreSQL container ID but reused `emg-dep03b_emg_postgres_data`; the container was healthy afterward and control counts remained 41 projects, 16 users, 4 supplier payments and 1 contractor payment. This procedural deviation is retained as evidence; future migrations require an isolated migration invocation that does not recreate managed services.
+- Verified SSH/SCP uses port `2222` with `HostKeyAlias=2.24.154.82`; port 22 remains unavailable.
+- CI results for documentation SHA `15b776eda8d963ad0c84a24ed1ac0daf849089c9`: EMG CI, Reporting Acceptance and Execution Monitoring Acceptance passed; Unified Operation Entry PostgreSQL Acceptance was still running at closure. No duplicate workflow was launched.
+
+## 2026-12-08 — PRO-08 backend started
+
+- Starting checkpoint: `18908ccff1984be0d7a8fd8402d7868055405e59`. No production access or deployment was performed.
+- Fixed allocation summaries and import validation to exclude cancelled allocations consistently. Added optional currency filtering to the existing `/api/advances/ledger` read model without changing existing response shapes.
+- Focused `AdvanceAllocationIntegrityTests`: 3 passed, 0 failed, 0 skipped. The PostgreSQL concurrency case remains environment-gated and is not claimed as passed.
+- Added the backend/frontend contract at `BackEnd/docs/pro08-funding-liquidity-contract.md` and the Excel evidence record at `docs/PRO-08-Excel-Evidence-and-Acceptance.md`.
+- Only one original workbook is available locally; `191.xlsx`, `Q315` and `عرابي.xlsx` are unavailable, so complete workbook parity is not certified.
+
+## 2026-12-08 — PRO-08.2 liquidity projection
+
+- Extended `AdvanceLedger.Totals[*]` with additive `Liquidity` details sourced from existing final-account, confirmed-custody, allocation and reservation readers. Added optional `currency` filtering to the ledger while preserving existing endpoint response fields.
+- The available workbook was identified by its full filename and matched the audited Q315 controls: `دفعات تحت الحساب!J148=9,936,400`, `K151=10,300,020`, `O150=7,985,420`, `Q150=18,056 USD`.
+- Focused allocation tests remain 3/3 PASS; full PostgreSQL PRO-08 numerical/concurrency and XLSX export acceptance are still required before claiming complete PRO-08 acceptance.
+
+## 2026-12-08 — PRO-08.3 correction slice
+
+- Fixed portfolio ledger aggregation so serialized portfolio responses retain populated `Liquidity` objects and nullable unknown values.
+- Separated effective settlements from actual outgoing custody payments; reservation deliveries count as effective settlement while reservation funding remains physical outgoing cash.
+- Restricted unallocated receipt capacity to posted `AdvancePayment` receipts minus active allocations, excluding direct-owner settlements and historical schedules.
+- Added allocation precision/decimal(18,2) and persisted-limit checks, posted-source eligibility for correction, and immutable creation audit attribution.
+- Disposable PostgreSQL concurrency allocation test: 1/1 PASS. Focused allocation suite: 3/3 PASS. Release build: PASS.
+- Full PRO-08 numerical HTTP/XLSX campaign remains pending; no acceptance claim is made for skipped PostgreSQL HTTP or XLSX gates.
+
+## 2026-12-08 — PRO-08.4 canonical liquidity integration
+
+- Replaced the ledger's parallel raw supplier/contractor settlement sums with the existing canonical supplier and contractor party readers. This prevents reservation, refund, credit and credit-consumption effects from being double counted.
+- Populated project/currency supplier and contractor outstanding liabilities, unrestricted party credit and custodian-level engineer positions. Corrected office fee liquidity to use actual office fee payments rather than allocated office funding.
+- Preserved the existing API shape and allocation behavior; no migration and no production access were used.
+- Focused evidence: Release API build PASS; allocation integrity/target and project accounting tests 10/10 PASS. Dedicated PostgreSQL authenticated HTTP and XLSX reconciliation for the full PRO-08.4 campaign remain pending, so PRO-08 is not yet marked backend-ready.
+
+## 2026-12-08 — PRO-08.5 acceptance attempt
+
+- Added posted standalone site settlements exactly once to canonical effective settlements, coalesced empty operational receipt capacity to zero, and cached canonical party reads per project/currency within a ledger request.
+- Release build passed and focused allocation, target, project-accounting and site-settlement regressions passed 15/15.
+- The real PostgreSQL authenticated HTTP/XLSX runner could not start on this workstation because Python is unavailable (`python` resolves only to the Windows Store alias and `py` is absent). This is an execution-environment blocker, not a financial test result. PRO-08 remains not backend-ready until that campaign runs.
+
+## 2026-12-08 — PRO-08 mandatory acceptance execution
+
+- Python 3.12.10 was installed through winget and the real `signed_cash.py` campaign completed with explicit `PRO-08 SIGNED CASH ACCEPTANCE: PASS` and exit code `0`, including authenticated HTTP, persisted PostgreSQL checks and existing XLSX cells.
+- Added and executed `BackEnd/tests/acceptance/run_pro08_reservation_qa.ps1` against disposable PostgreSQL 16 and Release API. Reservation acceptance passed: monetary funding/delivery, effective settlement versus cash, restricted balance, refund, fixed-quantity validation and reversal, concurrent competing deliveries, authorization, generic bypass rejection and exact XLSX numeric values.
+- Reservation XLSX evidence: restricted funding `2,000,000`, consumed `700,000`, remaining `1,300,000`; no external workbook links were present.
+- The complete PRO-08.5 A–G matrix still requires a dedicated currency/multi-project/portfolio authorization runner and explicit query-count measurement; these are not inferred from the signed-cash or reservation scripts. PRO-08 is therefore not yet marked backend-ready.
+
 ## 2026-12-08 — Oraby Project 84 clean operational hotfix deployed (isolated from PRO-08)
 
 - **Deployed isolated hotfix SHA:** `42c2e82547107eea739ac191bc9a3a2e790abd03` on branch `hotfix/oraby-p84-clean-release` (rooted at deployed PRO-07.4 `9bf3ecb786abafc1c9a3f07995f6ce55f0a5e4fd`; zero unfinished PRO-08 code included).
@@ -275,5 +349,5 @@ Completed the remaining backend and frontend direct-posting integration on top o
   - **Project-type-aware section navigation (`WorkSectionShell.tsx`, `Finishing/index.tsx`, `sectionFinancials.ts`):** Finishing projects display `حركة الموقع اليومية`, their configured finishing sections (`الجبس`, `السباكة`, `الكهرباء`, `المحارة`, `الأرضيات`), and `الدفعات تحت الحساب` (never structural tabs `أعمال الحفر`, `الخرسانات`, `الحديد`); structural projects retain structural tabs.
   - **Compact RTL financial summary cards (`FinancialSummary.tsx`):** Removed `whiteSpace: 'nowrap'` overflow; Arabic labels wrap cleanly without overlap across desktop (1440px) and mobile (390px).
   - **Default operational receipt custody (`AdvancesService.cs`, `WorkbookImportService.cs`):** Unspecified receipt recipients default to Office (`ReceivingCustody = 'office'`, `ReceivingCustodyBasis = 'policy_default'`); explicit engineer recipients remain unchanged. Added `الجبس` and `الأرضيات` to `AdvancesService.AccountCategories`.
-- **Project 84 (`تشطيب فيلا عرابي`) controlled cleanup & reconciliation:** Rehearsed in disposable PG 16 + Release API + headless Chrome CDP screenshots, then executed atomically on production: `8` receipts attributed to Office (`559,403.00`, `0` unattributed), `11` cancelled legacy rows removed (`4` site, `6` finishing incl. `10363`, `1` advance; `7` attachments preserved on Project 84), plumbing return `-7,911.00` reconciled into strictly positive operational net records (`150,986.00`), total works `528,822.08`, allocations `527,652.50`, client balance `30,580.92`, office fee `26,441.10` (`0.00` paid), all `40` other projects unchanged.
+- **Project 84 (`تشطيب فيلا عرابي`) controlled cleanup & reconciliation:** Rehearsed in disposable PG 16 + Release API + headless Chrome CDP screenshots, then executed atomically on production: `8` receipts attributed to Office (`559,403.00`, `0` unattributed), `11` cancelled legacy rows removed (`4` site, `6` finishing incl. `10363`, `1` advance; `7` attachments preserved on Project 84), plumbing return `-7,911.00` reconciled into strictly positive operational net records (`150,986.00`) while preserving original transaction dates (`2026-11-02` / `2026-11-03`) and Excel row provenance (`صف 10` / `صف 11`, `G4` / `G12`) in record descriptions and notes, total works `528,822.08`, allocations `527,652.50`, client balance `30,580.92`, office fee `26,441.10` (`0.00` paid), all `40` other projects unchanged.
 - **Production acceptance:** Technical checks passed (`health` 200, `csrf` 200, anonymous `401`, `0` restarts, `49` migrations intact, pre/post encrypted backups verified); manual owner browser verification on `https://emg-juzor.online/emg/projects/84` remains pending per DEP-08.3 routine mode.

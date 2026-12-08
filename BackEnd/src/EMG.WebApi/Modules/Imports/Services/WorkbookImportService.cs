@@ -853,7 +853,7 @@ public sealed partial class WorkbookImportService : IWorkbookImportService
     {
         var invalid = context.ChangeTracker.Entries<AdvancePayment>()
             .Select(entry => entry.Entity)
-            .Where(item => item.Allocations.Sum(allocation => allocation.Amount) > item.Amount)
+            .Where(item => item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) > item.Amount)
             .Select(item => item.Amount)
             .FirstOrDefault();
         if (invalid > 0)
