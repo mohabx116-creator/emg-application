@@ -44,12 +44,78 @@ const moneyFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 export const formatWorkMoney = (value: number) => `${moneyFmt.format(value || 0)} ج.م`;
 
 export const WORK_SECTION_TABS = [
-  { key: 'movements', label: 'حركة الموقع اليومية' },
-  { key: 'excavation', label: 'أعمال الحفر' },
-  { key: 'concrete', label: 'الخرسانات' },
-  { key: 'steel', label: 'الحديد' },
-  { key: 'finishing', label: 'التشطيبات' }
+  { key: 'movements', label: 'حركة الموقع اليومية', permission: 'site-movements.view' },
+  { key: 'excavation', label: 'أعمال الحفر', permission: 'excavation.view' },
+  { key: 'concrete', label: 'الخرسانات', permission: 'concrete.view' },
+  { key: 'steel', label: 'الحديد', permission: 'steel.view' },
+  { key: 'finishing', label: 'التشطيبات', permission: 'finishing.view' }
 ] as const;
+
+const DEFAULT_FINISHING_SECTIONS = ['الجبس', 'السباكة', 'الكهرباء', 'المحارة', 'الأرضيات'] as const;
+const STRUCTURAL_SECTION_NAMES = new Set(['أعمال الموقع', 'الحفر', 'الخرسانة', 'الخرسانات', 'الحديد']);
+
+export type ResolvedSectionNavItem = {
+  id: string;
+  label: string;
+  to: string;
+  isActive: boolean;
+};
+
+export function resolveWorkSectionNavItems(
+  project: EmgProject,
+  activeSection: 'movements' | 'excavation' | 'concrete' | 'steel' | 'finishing',
+  activeFinishingSection: string | undefined,
+  canViewSection: (permission: string) => boolean
+): ResolvedSectionNavItem[] {
+  const enabledNames = (project.executionSections ?? []).map((s) => s.trim()).filter(Boolean);
+
+  if (project.projectType === 'Finishing') {
+    const items: ResolvedSectionNavItem[] = [];
+    if (canViewSection('site-movements.view')) {
+      items.push({
+        id: 'movements',
+        label: 'حركة الموقع اليومية',
+        to: `/emg/projects/${project.id}/movements`,
+        isActive: activeSection === 'movements'
+      });
+    }
+    if (canViewSection('finishing.view')) {
+      const finishingNames = (enabledNames.length > 0 ? enabledNames : [...DEFAULT_FINISHING_SECTIONS]).filter(
+        (name) => name !== 'أعمال الموقع' && name !== 'الموقع'
+      );
+      for (const secName of finishingNames) {
+        items.push({
+          id: `finishing:${secName}`,
+          label: secName,
+          to: `/emg/projects/${project.id}/finishing?section=${encodeURIComponent(secName)}`,
+          isActive: activeSection === 'finishing' && (activeFinishingSection || '').trim() === secName
+        });
+      }
+    }
+    return items;
+  }
+
+  if (project.projectType === 'Structural') {
+    const hasCustomFinishing = enabledNames.some((n) => !STRUCTURAL_SECTION_NAMES.has(n));
+    return WORK_SECTION_TABS.filter((sec) => {
+      if (!canViewSection(sec.permission)) return false;
+      if (sec.key === 'finishing' && !hasCustomFinishing) return false;
+      return true;
+    }).map((sec) => ({
+      id: sec.key,
+      label: sec.label,
+      to: `/emg/projects/${project.id}/${sec.key}`,
+      isActive: sec.key === activeSection
+    }));
+  }
+
+  return WORK_SECTION_TABS.filter((sec) => canViewSection(sec.permission)).map((sec) => ({
+    id: sec.key,
+    label: sec.label,
+    to: `/emg/projects/${project.id}/${sec.key}`,
+    isActive: sec.key === activeSection
+  }));
+}
 
 export function WorkStatusChip({ status }: { status?: string | null }) {
   const s = status || 'مسودة';
@@ -111,6 +177,8 @@ type WorkSectionShellProps = {
   createModalContent: ReactNode;
   /** Optional typed section-specific financial summary (from backend section endpoint). Never falls back to project totals. */
   sectionSummary?: SectionFinancialSummary | null;
+  /** Optional active finishing sub-section name (e.g. 'الجبس', 'السباكة') for highlighting project-type-aware tabs */
+  activeFinishingSection?: string;
   /** Allows specialized modals (e.g. New Transaction Modal) to render their own custom header & spacing */
   customModalLayout?: boolean;
 };
@@ -150,6 +218,7 @@ export default function WorkSectionShell({
   onCloseCreateModal,
   createModalContent,
   sectionSummary = null,
+  activeFinishingSection,
   customModalLayout = false
 }: WorkSectionShellProps) {
   void totalAmount;
@@ -224,8 +293,11 @@ export default function WorkSectionShell({
                 onChange={(e) => {
                   const nextId = Number(e.target.value);
                   if (nextId && nextId !== project.id) {
+                    const nextProject = projects.find((p) => p.id === nextId);
+                    const isStructuralSection = activeSection === 'excavation' || activeSection === 'concrete' || activeSection === 'steel';
+                    const targetSection = nextProject?.projectType === 'Finishing' && isStructuralSection ? 'movements' : activeSection;
                     setActiveProjectId(nextId);
-                    navigate(`/emg/projects/${nextId}/${activeSection}`);
+                    navigate(`/emg/projects/${nextId}/${targetSection}`);
                   }
                 }}
                 sx={{ borderRadius: 2, bgcolor: 'background.paper', fontWeight: 700 }}
@@ -262,29 +334,26 @@ export default function WorkSectionShell({
         </Stack>
       </Stack>
 
-      {/* Quick Section Switcher Bar */}
+      {/* Quick Section Switcher Bar (project-type-aware) */}
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2.5 }}>
-        {WORK_SECTION_TABS.map((sec) => {
-          const isActive = sec.key === activeSection;
-          return (
-            <Button
-              key={sec.key}
-              component={Link}
-              to={`/emg/projects/${project.id}/${sec.key}`}
-              size="small"
-              variant={isActive ? 'contained' : 'outlined'}
-              color={isActive ? 'primary' : 'inherit'}
-              sx={{
-                borderRadius: 2,
-                fontWeight: 700,
-                borderColor: isActive ? undefined : 'divider',
-                bgcolor: isActive ? undefined : 'background.paper'
-              }}
-            >
-              {sec.label}
-            </Button>
-          );
-        })}
+        {resolveWorkSectionNavItems(project, activeSection, activeFinishingSection, (perm) => hasPermission(user, perm)).map((sec) => (
+          <Button
+            key={sec.id}
+            component={Link}
+            to={sec.to}
+            size="small"
+            variant={sec.isActive ? 'contained' : 'outlined'}
+            color={sec.isActive ? 'primary' : 'inherit'}
+            sx={{
+              borderRadius: 2,
+              fontWeight: 700,
+              borderColor: sec.isActive ? undefined : 'divider',
+              bgcolor: sec.isActive ? undefined : 'background.paper'
+            }}
+          >
+            {sec.label}
+          </Button>
+        ))}
         {canAdvances && (
           <Button
             component={Link}

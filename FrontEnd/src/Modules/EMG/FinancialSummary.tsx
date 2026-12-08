@@ -114,14 +114,30 @@ export default function FinancialSummary({
     ];
 
     return (
-      <Grid container spacing={1.25} aria-label="الملخص المالي المختصر">
+      <Grid container spacing={1.25} alignItems="stretch" aria-label="الملخص المالي المختصر">
         {items.map((item) => (
-          <Grid key={item.label} size={4}>
-            <Box sx={{ minWidth: 0 }}>
+          <Grid key={item.label} size={{ xs: 4 }} sx={{ display: 'flex' }}>
+            <Box
+              sx={{
+                minWidth: 0,
+                width: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                textAlign: 'start'
+              }}
+            >
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ display: 'block', fontWeight: 600, fontSize: { xs: '0.7rem', sm: '0.75rem' }, whiteSpace: 'nowrap' }}
+                sx={{
+                  display: 'block',
+                  fontWeight: 600,
+                  fontSize: { xs: '0.68rem', sm: '0.73rem' },
+                  lineHeight: 1.35,
+                  overflowWrap: 'break-word',
+                  wordBreak: 'break-word'
+                }}
               >
                 {item.label}
               </Typography>
@@ -131,10 +147,11 @@ export default function FinancialSummary({
                   fontWeight: 800,
                   color: item.color,
                   fontVariantNumeric: 'tabular-nums',
-                  fontSize: { xs: '0.88rem', sm: '0.98rem' },
+                  fontSize: { xs: '0.84rem', sm: '0.94rem' },
                   lineHeight: 1.35,
-                  mt: 0.2,
-                  overflowWrap: 'anywhere'
+                  mt: 0.4,
+                  overflowWrap: 'anywhere',
+                  unicodeBidi: 'isolate'
                 }}
               >
                 {item.value}{currency !== 'EGP' && item.value !== 'غير محدد' ? ` ${currency}` : ''}
