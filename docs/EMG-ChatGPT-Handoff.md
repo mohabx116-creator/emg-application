@@ -339,6 +339,12 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - Reservation XLSX evidence: restricted funding `2,000,000`, consumed `700,000`, remaining `1,300,000`; no external workbook links were present.
 - The complete PRO-08.5 A–G matrix still requires a dedicated currency/multi-project/portfolio authorization runner and explicit query-count measurement; these are not inferred from the signed-cash or reservation scripts. PRO-08 is therefore not yet marked backend-ready.
 
+## 2026-12-08 — PRO-08 final acceptance closure
+
+- On integrated main `bde6ad3`, the remaining party/project campaign passed against a fresh PostgreSQL 16 database and Release API: supplier and contractor `100,000 / 45,000 / 55,000` reconciliation, 100-project pagination, EGP/USD isolation, direct-ID/project scope rejection, dated opening `20,000` + period obligations `30,000` − settlements `15,000` = closing `35,000`, invoice `400+600=1,000` without duplication, contractor deductions, and typed supplier/contractor XLSX exports.
+- The campaign now asserts PRO-08 liquidity directly: Project A recognized funding `200,000`, effective settlements `20,000`, actual outgoing `20,000`, unallocated receipt capacity `200,000`, and engineer custody-position field presence.
+- Combined with the previously passed signed-cash and material-reservation campaigns, all currently executable PRO-08 acceptance runners passed. The repository still preserves the original-workbook limitation and does not claim unavailable historical workbook parity.
+
 ## 2026-12-08 — Oraby Project 84 clean operational hotfix deployed (isolated from PRO-08)
 
 - **Deployed isolated hotfix SHA:** `42c2e82547107eea739ac191bc9a3a2e790abd03` on branch `hotfix/oraby-p84-clean-release` (rooted at deployed PRO-07.4 `9bf3ecb786abafc1c9a3f07995f6ce55f0a5e4fd`; zero unfinished PRO-08 code included).

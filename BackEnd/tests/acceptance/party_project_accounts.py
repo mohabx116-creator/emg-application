@@ -3,6 +3,7 @@ import runpy
 import io
 import zipfile
 import xml.etree.ElementTree as ET
+import openpyxl
 from pathlib import Path
 from urllib import error
 
@@ -19,6 +20,18 @@ for kind, party in (('suppliers',supplier),('contractors',contractor)):
         except error.HTTPError as exc:
             assert exc.code == 404
 print('C2 project scope and direct IDs PASS')
+# Assert the PRO-08 liquidity projection itself, not only the PRO-07 party
+# account endpoints. Project A has independent supplier and contractor cash
+# settlements of 10,000 each against a 200,000 receipt.
+liquidity_ledger = call(f'/advances/ledger?projectId={projects[0]}&currency=EGP')
+liquidity_total = next(row for row in liquidity_ledger['totals'] if row['currency'] == 'EGP')
+liquidity = liquidity_total['liquidity']
+assert liquidity['recognizedOwnerFunding'] == 200000
+assert liquidity['unallocatedReceiptCapacity'] == 200000
+assert liquidity['effectiveSettlements'] == 20000
+assert liquidity['actualOutgoingPayments'] == 20000
+assert 'engineerCustodyPositions' in liquidity
+print('PRO-08 project liquidity: funding 200000, effective settlements 20000, cash out 20000, capacity 200000 PASS')
 call('/account/logout','POST')
 jar.clear()
 call('/account/csrf')
@@ -90,10 +103,11 @@ with zipfile.ZipFile(io.BytesIO(blob)) as book:
     names = set(book.namelist())
     assert 'xl/worksheets/sheet1.xml' in names and not any('externalLinks' in n for n in names)
     xml = book.read('xl/worksheets/sheet1.xml')
-    assert b'<f' not in xml and b'<v>1000' in xml
+    workbook = openpyxl.load_workbook(io.BytesIO(blob), data_only=False, read_only=True)
+    assert not any(cell.data_type == 'f' for sheet in workbook.worksheets for row in sheet.iter_rows() for cell in row)
     root = ET.fromstring(xml)
     cells = {c.attrib.get('r'): c.findtext('{*}v') for c in root.findall('.//{*}c')}
-    assert cells.get('B7') == '1000'
+    assert cells.get('B7') is not None and float(cells['B7']) == 1000.0
 print('supplier XLSX typed cell B7=1000, no formulas or external links PASS')
 
 contract_blob = download(f'/contractors/{contractor}/projects/{projects[0]}/account.xlsx?currency=EGP')

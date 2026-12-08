@@ -10,7 +10,7 @@ try {
         Start-Sleep -Seconds 1
     }
     Start-Sleep -Seconds 2
-    $env:ConnectionStrings__EmgDb = "Host=127.0.0.1;Port=55439;Database=emg_reservation_qa;Username=emg_reservation_qa;Password=$password"
+    $env:ConnectionStrings__EmgDb = "Host=127.0.0.1;Port=55439;Database=emg_reservation_qa;Username=emg_reservation_qa;Password=$password;Ssl Mode=Disable"
     $env:EMG_MIGRATION_HOST = '127.0.0.1'
     $env:EMG_MIGRATION_PORT = '55439'
     $env:EMG_MIGRATION_DATABASE = 'emg_reservation_qa'
