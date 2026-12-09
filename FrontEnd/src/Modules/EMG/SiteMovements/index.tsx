@@ -38,16 +38,19 @@ import {
   EmgEntrySuggestion,
   EmgSiteMovement,
   getEmgSiteMovements,
-  getEmgContractors,
   createEmgContractor,
-  EmgContractor,
   getEmgWorkCategories,
   createEmgWorkCategory,
   suggestEmgEntry,
   uploadEmgAttachment
 } from 'api/emg';
 import useAuth from 'hooks/useAuth';
-import { invalidateEmgCache, invalidateEmgFinancialCaches, useEmgSuppliersCache } from 'hooks/useEmgData';
+import {
+  invalidateEmgCache,
+  invalidateEmgFinancialCaches,
+  useEmgContractorDirectoryCache,
+  useEmgSupplierDirectoryCache
+} from 'hooks/useEmgData';
 import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 import WorkSectionShell, { WorkSectionSkeleton, WorkStatusChip } from '../WorkSectionShell';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
@@ -121,10 +124,10 @@ export default function EmgSiteMovements() {
   const canCreateSupplier = Boolean(user?.permissions?.includes('suppliers.create') || user?.permissions?.includes('suppliers.manage'));
   const id = Number(projectId);
 
-  const { data: cachedSuppliers = [], mutate: mutateSuppliers } = useEmgSuppliersCache(true);
+  const { data: cachedSuppliers = [], mutate: mutateSuppliers } = useEmgSupplierDirectoryCache(true);
+  const { data: contractors = [], mutate: mutateContractors } = useEmgContractorDirectoryCache(true);
 
   const { project, projectError, records: movements, historical, warnings, loading, load } = useProjectWork(id, 'movements', getEmgSiteMovements);
-  const [contractors, setContractors] = useState<EmgContractor[]>([]);
   const [workCategories, setWorkCategories] = useState<string[]>([]);
   const [header, setHeader] = useState<InvoiceHeaderForm>(createInitialHeader);
   const [lines, setLines] = useState<InvoiceLine[]>([createEmptyLine()]);
@@ -168,15 +171,6 @@ export default function EmgSiteMovements() {
   useEffect(() => {
     setPage(0);
   }, [id]);
-
-  useEffect(() => {
-    let active = true;
-    setContractors([]);
-    if (user?.permissions?.includes('suppliers.view')) {
-      void getEmgContractors().then(rows => { if (active) setContractors(rows); }).catch(() => undefined);
-    }
-    return () => { active = false; };
-  }, [user]);
   useEffect(() => {
     if (!Number.isInteger(id)) return;
     let active = true;
@@ -270,6 +264,7 @@ export default function EmgSiteMovements() {
       });
       await mutateSuppliers();
       await invalidateEmgCache('emg/suppliers');
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       updateHeader('supplierId', String(created.id));
       setInlineSupplierName('');
       setInlineSupplierPhone('');
@@ -292,7 +287,8 @@ export default function EmgSiteMovements() {
         taxNumber: null,
         notes: null
       });
-      setContractors((current) => [...current.filter((item) => item.id !== created.id), created]);
+      await mutateContractors();
+      await invalidateEmgFinancialCaches().catch(() => undefined);
       updateHeader('contractorId', String(created.id));
       setInlineContractorName('');
       setInlineContractorPhone('');

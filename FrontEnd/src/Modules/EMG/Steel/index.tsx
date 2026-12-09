@@ -1,4 +1,4 @@
-import { invalidateEmgFinancialCaches, useEmgSuppliersCache } from 'hooks/useEmgData';
+import { invalidateEmgFinancialCaches, useEmgSupplierDirectoryCache } from 'hooks/useEmgData';
 import { useActiveProject } from 'contexts/ActiveProjectContext';
 import { getLocalIsoDate } from 'utils/emgFormatting';
 import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
@@ -61,7 +61,7 @@ export default function EmgSteel() {
   const canCreate = !user?.permissions || user.permissions.includes('steel.create') || user.permissions.includes('steel.manage');
 
   const { project, projectError, records, historical, warnings, loading, load } = useProjectWork(id, 'steel', getEmgSteel);
-  const { data: suppliers = [] } = useEmgSuppliersCache();
+  const { data: suppliers = [] } = useEmgSupplierDirectoryCache();
   const [saving, setSaving] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const draft = useAttachmentPreparation(`${id}:${createOpen}`);

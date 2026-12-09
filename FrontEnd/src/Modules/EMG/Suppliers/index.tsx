@@ -11,7 +11,7 @@ import {
   TextField
 } from '@mui/material';
 import { IconPlus } from '@tabler/icons-react';
-import { createEmgSupplier, EmgSupplier, getEmgSuppliers } from 'api/emg';
+import { createEmgSupplier, EmgSupplierDirectoryItem, getEmgSupplierDirectory } from 'api/emg';
 import useAuth from 'hooks/useAuth';
 import PartiesAccountTable from '../PartyAccounts/PartiesAccountTable';
 
@@ -21,7 +21,7 @@ const emptyForm: SupplierForm = { name: '', supplierType: '', phone: '', taxNumb
 export default function EmgSuppliers() {
   const { user } = useAuth();
   const canCreate = user?.permissions?.includes('suppliers.create');
-  const [suppliers, setSuppliers] = useState<EmgSupplier[]>([]);
+  const [suppliers, setSuppliers] = useState<EmgSupplierDirectoryItem[]>([]);
   const [form, setForm] = useState<SupplierForm>(emptyForm);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -30,7 +30,7 @@ export default function EmgSuppliers() {
 
   useEffect(() => {
     if (!open) return;
-    getEmgSuppliers()
+    getEmgSupplierDirectory()
       .then(setSuppliers)
       .catch(() => undefined);
   }, [open]);
@@ -52,11 +52,9 @@ export default function EmgSuppliers() {
       .filter((supplier) => {
         const supplierName = normalize(supplier.name);
         const supplierPhone = supplier.phone.replace(/\D/g, '');
-        const supplierTax = normalize(supplier.taxNumber);
         const nameMatch = name.length >= 3 && (supplierName.includes(name) || name.includes(supplierName));
         const phoneMatch = phone.length >= 7 && supplierPhone === phone;
-        const taxMatch = taxNumber.length >= 3 && supplierTax === taxNumber;
-        return nameMatch || phoneMatch || taxMatch;
+        return nameMatch || phoneMatch;
       })
       .slice(0, 5);
   }, [form.name, form.phone, form.taxNumber, suppliers]);

@@ -2,10 +2,14 @@ import useSWR, { mutate as globalMutate } from 'swr';
 import {
   EmgAdvance,
   EmgAttendance,
+  EmgContractorDirectoryItem,
   EmgProject,
   EmgSupplier,
+  EmgSupplierDirectoryItem,
   getEmgAdvances,
+  getEmgContractorDirectory,
   getEmgProjects,
+  getEmgSupplierDirectory,
   getEmgSuppliers,
   getTodayAttendance
 } from 'api/emg';
@@ -30,6 +34,18 @@ export function useEmgSuppliersCache(enabled = true) {
   const allowed = enabled && isLoggedIn && (hasPermission(user, 'suppliers.view') || hasPermission(user, 'suppliers.manage'));
   const key = allowed && user?.id ? ['emg/suppliers', user.id] : null;
   return useSWR<EmgSupplier[]>(key, () => getEmgSuppliers(), DEFAULT_SWR_OPTIONS);
+}
+
+export function useEmgSupplierDirectoryCache(enabled = true) {
+  const { user, isLoggedIn } = useAuth();
+  const key = enabled && isLoggedIn && user?.id ? ['emg/suppliers/directory', user.id] : null;
+  return useSWR<EmgSupplierDirectoryItem[]>(key, () => getEmgSupplierDirectory(), DEFAULT_SWR_OPTIONS);
+}
+
+export function useEmgContractorDirectoryCache(enabled = true) {
+  const { user, isLoggedIn } = useAuth();
+  const key = enabled && isLoggedIn && user?.id ? ['emg/contractors/directory', user.id] : null;
+  return useSWR<EmgContractorDirectoryItem[]>(key, () => getEmgContractorDirectory(), DEFAULT_SWR_OPTIONS);
 }
 
 export function useTodayAttendanceCache(enabled = true) {

@@ -56,6 +56,7 @@ import {
 import { useActiveProject } from 'contexts/ActiveProjectContext';
 import useAuth from 'hooks/useAuth';
 import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
+import useVirtualKeyboardOpen from 'hooks/useVirtualKeyboardOpen';
 import { invalidateEmgFinancialCaches } from 'hooks/useEmgData';
 import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
 import { getLocalIsoDate } from 'utils/emgFormatting';
@@ -117,6 +118,7 @@ export default function UnifiedOperationModal({
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const keyboardOpen = useVirtualKeyboardOpen(isMobile && open);
   const { user } = useAuth();
   const { projects, activeProjectId, setActiveProjectId } = useActiveProject();
   const canCreateParty = Boolean(user?.permissions?.includes('suppliers.create'));
@@ -1624,58 +1626,63 @@ export default function UnifiedOperationModal({
           </Stack>
         </Box>
 
-        {/* Separate Non-Overlapping Save Footer */}
-        <Box
-          sx={{
-            px: { xs: 2, sm: 3 },
-            py: 1.5,
-            pb: { xs: 'calc(14px + env(safe-area-inset-bottom, 0px))', sm: 1.5 },
-            borderTop: '1px solid',
-            borderColor: 'divider',
-            bgcolor: surfaceBg,
-            flexShrink: 0
-          }}
-        >
-          <Grid container spacing={1}>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <Button
-                fullWidth
-                type="submit"
-                disabled={saving || draft.preparing || !selectedSection}
-                variant="contained"
-                startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <IconCheck size={18} />}
-                sx={{
-                  minHeight: 46,
-                  borderRadius: 2.25,
-                  fontWeight: 850,
-                  bgcolor: '#2563eb',
-                  color: '#ffffff',
-                  '&:hover': { bgcolor: '#1d4ed8' }
-                }}
-              >
-                {saving ? 'جاري الحفظ...' : 'حفظ العملية'}
-              </Button>
+        {/* Separate Non-Overlapping Save Footer (hidden on mobile while virtual keyboard is open) */}
+        {!(isMobile && keyboardOpen) && (
+          <Box
+            data-testid="unified-operation-footer"
+            sx={{
+              px: { xs: 2, sm: 3 },
+              py: 1.5,
+              pb: { xs: 'calc(14px + env(safe-area-inset-bottom, 0px))', sm: 1.5 },
+              borderTop: '1px solid',
+              borderColor: 'divider',
+              bgcolor: surfaceBg,
+              flexShrink: 0
+            }}
+          >
+            <Grid container spacing={1}>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <Button
+                  fullWidth
+                  type="submit"
+                  disabled={saving || draft.preparing || !selectedSection}
+                  variant="contained"
+                  startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <IconCheck size={18} />}
+                  sx={{
+                    minHeight: 46,
+                    borderRadius: 2.25,
+                    fontWeight: 850,
+                    bgcolor: '#2563eb',
+                    color: '#ffffff',
+                    '&:hover': { bgcolor: '#1d4ed8' }
+                  }}
+                >
+                  {saving ? 'جاري الحفظ...' : 'حفظ العملية'}
+                </Button>
+              </Grid>
+              {!isMobile && (
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <Button
+                    fullWidth
+                    type="submit"
+                    value="another"
+                    disabled={saving || draft.preparing || !selectedSection}
+                    variant="outlined"
+                    sx={{
+                      minHeight: 46,
+                      borderRadius: 2.25,
+                      fontWeight: 800,
+                      borderColor: fieldBorder,
+                      color: 'text.primary'
+                    }}
+                  >
+                    حفظ وإضافة أخرى
+                  </Button>
+                </Grid>
+              )}
             </Grid>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <Button
-                fullWidth
-                type="submit"
-                value="another"
-                disabled={saving || draft.preparing || !selectedSection}
-                variant="outlined"
-                sx={{
-                  minHeight: 46,
-                  borderRadius: 2.25,
-                  fontWeight: 800,
-                  borderColor: fieldBorder,
-                  color: 'text.primary'
-                }}
-              >
-                حفظ وإضافة أخرى
-              </Button>
-            </Grid>
-          </Grid>
-        </Box>
+          </Box>
+        )}
       </Box>
       </Dialog>
 

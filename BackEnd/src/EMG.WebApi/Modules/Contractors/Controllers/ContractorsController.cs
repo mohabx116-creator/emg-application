@@ -14,9 +14,10 @@ public sealed class ContractorsController(IContractorStatementService service, E
 {
     private static readonly string[] DirectoryPermissions =
     [
-        "suppliers.view", "suppliers.create", "suppliers.manage", "suppliers.post",
-        "site-movements.create", "site-movements.view", "finishing.create",
-        "excavation.create", "concrete.create", "steel.create"
+        "projects.view", "suppliers.view", "suppliers.create", "suppliers.manage", "suppliers.post",
+        "site-movements.create", "site-movements.view", "site-movements.manage",
+        "finishing.create", "finishing.view", "excavation.create", "excavation.view",
+        "concrete.create", "concrete.view", "steel.create", "steel.view", "work-items.create"
     ];
 
     [HttpGet("directory")]

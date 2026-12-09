@@ -47,7 +47,7 @@ import {
 } from 'api/emg';
 import type { EmgFinishing } from 'api/emg';
 import useAuth from 'hooks/useAuth';
-import { invalidateEmgFinancialCaches, useEmgSuppliersCache } from 'hooks/useEmgData';
+import { invalidateEmgFinancialCaches, useEmgSupplierDirectoryCache } from 'hooks/useEmgData';
 import {
   APPROVED_FINISHING_CATEGORIES,
   FinishingCategoryOption,
@@ -67,7 +67,7 @@ export default function EmgFinishing() {
   const theme = useTheme();
   const downMD = useMediaQuery(theme.breakpoints.down('md'));
   const { user } = useAuth();
-  const { data: suppliers = [] } = useEmgSuppliersCache(true);
+  const { data: suppliers = [] } = useEmgSupplierDirectoryCache(true);
   const canCreate = !user?.permissions || user.permissions.includes('finishing.create') || user.permissions.includes('finishing.manage');
 
   const { project, projectError, records, historical, warnings, loading, load } = useProjectWork(id, 'finishing', getEmgFinishing);

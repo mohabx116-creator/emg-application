@@ -17,9 +17,10 @@ public sealed class SuppliersController(ISuppliersService suppliersService, ISup
 {
     private static readonly string[] DirectoryPermissions =
     [
-        "suppliers.view", "suppliers.create", "suppliers.manage", "suppliers.supplies-create",
-        "site-movements.create", "site-movements.view", "finishing.create",
-        "excavation.create", "concrete.create", "steel.create"
+        "projects.view", "suppliers.view", "suppliers.create", "suppliers.manage", "suppliers.supplies-create", "suppliers.post",
+        "site-movements.create", "site-movements.view", "site-movements.manage",
+        "finishing.create", "finishing.view", "excavation.create", "excavation.view",
+        "concrete.create", "concrete.view", "steel.create", "steel.view", "work-items.create"
     ];
 
     private SupplierMaterialReservationService ReservationService => new(db);

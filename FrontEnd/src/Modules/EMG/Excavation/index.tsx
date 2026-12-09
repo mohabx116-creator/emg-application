@@ -1,4 +1,4 @@
-import { invalidateEmgFinancialCaches, useEmgSuppliersCache } from 'hooks/useEmgData';
+import { invalidateEmgFinancialCaches, useEmgSupplierDirectoryCache } from 'hooks/useEmgData';
 import { useActiveProject } from 'contexts/ActiveProjectContext';
 import { getLocalIsoDate } from 'utils/emgFormatting';
 import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
@@ -61,7 +61,7 @@ export default function EmgExcavation() {
   const canCreate = !user?.permissions || user.permissions.includes('excavation.create') || user.permissions.includes('excavation.manage');
 
   const { project, projectError, records, historical, warnings, loading, load } = useProjectWork(id, 'excavation', getEmgExcavation);
-  const { data: suppliers = [] } = useEmgSuppliersCache();
+  const { data: suppliers = [] } = useEmgSupplierDirectoryCache();
   const [saving, setSaving] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);

@@ -37,8 +37,9 @@ import {
   IconUserPlus,
   IconX
 } from '@tabler/icons-react';
-import { EmgContractor, EmgEntrySuggestion, EmgProject, EmgSupplier } from 'api/emg';
+import { EmgContractorDirectoryItem, EmgEntrySuggestion, EmgProject, EmgSupplierDirectoryItem } from 'api/emg';
 import useAuth from 'hooks/useAuth';
+import useVirtualKeyboardOpen from 'hooks/useVirtualKeyboardOpen';
 import { formatFinancialAmount } from '../FinancialSummary';
 import EmgAttachmentQualityControl, { type EmgPreparedAttachment } from 'ui-component/emg/EmgAttachmentQualityControl';
 
@@ -104,8 +105,8 @@ type NewTransactionModalFormProps = {
   header: InvoiceHeaderForm;
   lines: InvoiceLine[];
   attachments: File[];
-  activeSuppliers: EmgSupplier[];
-  activeContractors: EmgContractor[];
+  activeSuppliers: EmgSupplierDirectoryItem[];
+  activeContractors: EmgContractorDirectoryItem[];
   workCategories: string[];
   canCreateSupplier: boolean;
   saving: boolean;
@@ -199,6 +200,7 @@ export default function NewTransactionModalForm({
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const keyboardOpen = useVirtualKeyboardOpen(isMobile);
   const { user } = useAuth();
   const canCreateWorkCategory = Boolean(user?.permissions?.includes('work-items.manage'));
   const workCategoryInputRef = useRef<HTMLInputElement | null>(null);
@@ -1286,63 +1288,68 @@ export default function NewTransactionModalForm({
         </Stack>
       </Box>
 
-      {/* Sticky Accessible Save Actions Footer (never obstructed by Berry gear or mobile bottom nav) */}
-      <Box
-        sx={{
-          px: { xs: 2, sm: 3 },
-          py: 2,
-          pb: { xs: 'calc(16px + env(safe-area-inset-bottom, 0px))', sm: 2 },
-          borderTop: '1px solid',
-          borderColor: 'divider',
-          bgcolor: surfaceBg,
-          position: isMobile ? 'sticky' : 'static',
-          bottom: 0,
-          zIndex: 5
-        }}
-      >
-        <Grid container spacing={1.25}>
-          <Grid size={{ xs: 12, sm: 6 }}>
-            <Button
-              fullWidth
-              type="submit"
-              disabled={saving || preparingAttachments}
-              variant="contained"
-              startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <IconCheck size={18} />}
-              sx={{
-                minHeight: 46,
-                borderRadius: 2.25,
-                fontWeight: 850,
-                fontSize: '0.95rem',
-                bgcolor: '#2563eb',
-                color: '#ffffff',
-                boxShadow: '0 6px 16px rgba(37, 99, 235, 0.32)',
-                '&:hover': { bgcolor: '#1d4ed8' }
-              }}
-            >
-              {saving ? 'جاري الحفظ...' : 'حفظ الحركة'}
-            </Button>
+      {/* Sticky Accessible Save Actions Footer (hidden on mobile while virtual keyboard is open) */}
+      {!(isMobile && keyboardOpen) && (
+        <Box
+          data-testid="site-movement-footer"
+          sx={{
+            px: { xs: 2, sm: 3 },
+            py: 2,
+            pb: { xs: 'calc(16px + env(safe-area-inset-bottom, 0px))', sm: 2 },
+            borderTop: '1px solid',
+            borderColor: 'divider',
+            bgcolor: surfaceBg,
+            position: isMobile ? 'sticky' : 'static',
+            bottom: 0,
+            zIndex: 5
+          }}
+        >
+          <Grid container spacing={1.25}>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <Button
+                fullWidth
+                type="submit"
+                disabled={saving || preparingAttachments}
+                variant="contained"
+                startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <IconCheck size={18} />}
+                sx={{
+                  minHeight: 46,
+                  borderRadius: 2.25,
+                  fontWeight: 850,
+                  fontSize: '0.95rem',
+                  bgcolor: '#2563eb',
+                  color: '#ffffff',
+                  boxShadow: '0 6px 16px rgba(37, 99, 235, 0.32)',
+                  '&:hover': { bgcolor: '#1d4ed8' }
+                }}
+              >
+                {saving ? 'جاري الحفظ...' : 'حفظ الحركة'}
+              </Button>
+            </Grid>
+            {!isMobile && (
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <Button
+                  fullWidth
+                  type="submit" value="another"
+                  disabled={saving || preparingAttachments}
+                  variant="outlined"
+                  sx={{
+                    minHeight: 46,
+                    borderRadius: 2.25,
+                    fontWeight: 800,
+                    fontSize: '0.92rem',
+                    borderColor: fieldBorder,
+                    color: 'text.primary',
+                    '&:hover': { borderColor: '#3b82f6', bgcolor: 'action.hover' }
+                  }}
+                >
+                  حفظ وإضافة أخرى
+                </Button>
+              </Grid>
+            )}
           </Grid>
-          <Grid size={{ xs: 12, sm: 6 }}>
-            <Button
-              fullWidth
-              type="submit" value="another"
-              disabled={saving || preparingAttachments}
-              variant="outlined"
-              sx={{
-                minHeight: 46,
-                borderRadius: 2.25,
-                fontWeight: 800,
-                fontSize: '0.92rem',
-                borderColor: fieldBorder,
-                color: 'text.primary',
-                '&:hover': { borderColor: '#3b82f6', bgcolor: 'action.hover' }
-              }}
-            >
-              حفظ وإضافة أخرى
-            </Button>
-          </Grid>
-        </Grid>
-      </Box>
+        </Box>
+      )}
     </Box>
   );
 }
