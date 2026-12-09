@@ -64,6 +64,22 @@ try {
     };
     const sql = input => run('docker', ['exec', '-i', container, 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', 'emg_pro09a_qa'], { input });
 
+    // Wait for PostgreSQL to finish initdb and accept real TCP connections (avoids 57P03 during startup).
+    let pgReady = false;
+    const probePg = () => run('docker', ['exec', '-e', `PGPASSWORD=${password}`, container, 'psql', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'emg_pro09a_qa', '-XAtq', '-c', 'select 1'], { stdio: 'pipe' });
+    for (let attempt = 0; attempt < 60; attempt++) {
+        try {
+            if (probePg() === '1') {
+                await delay(300);
+                if (probePg() === '1') { pgReady = true; break; }
+            }
+        } catch {
+            // PostgreSQL still initializing or restarting after initdb.
+        }
+        await delay(500);
+    }
+    assert.ok(pgReady, 'Disposable PostgreSQL container did not become ready for TCP connections.');
+
     const firstOrigin = await startServer({ ...baseEnv, Database__ApplyMigrations: 'true' });
     await fetch(`${firstOrigin}/api/health`);
     await stopServer();
