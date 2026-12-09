@@ -94,10 +94,13 @@ with session.open(request.Request(api+f'/suppliers/{supplier}/projects/{project}
             if any(label in str(cell.value) for cell in row for label in ('تمويل الحجز المقيد','المستهلك من الحجز','الرصيد المقيد المتبقي')):
                 print('XLSX reservation row:', [cell.value for cell in row])
     print('XLSX numeric values:', sorted(value for value in numeric if abs(value) >= 100000)[:20])
-    # The QA project also has the 1,000,000 EGP office advance created above;
-    # total restricted funding = 2,000,000, consumed = 700,000, remaining = 1,300,000.
-    assert 2000000 in numeric and 700000 in numeric and 1300000 in numeric
+    # Ordinary project office advance (1,000,000 EGP) is independent and must NOT be added
+    # to restricted supplier reservation funding: funded = 1,000,000, consumed = 700,000, remaining = 300,000.
+    assert 1000000 in numeric and 700000 in numeric and 300000 in numeric
+    assert 2000000 not in numeric and 1300000 not in numeric
     assert not workbook_values._external_links
+advances_list=call(f'/advances?projectId={project}')
+assert any(a['amount']==1000000 and a['currency']=='EGP' and a['status']=='مرحّل' for a in advances_list)
 print('Direct-posting monetary lifecycle and XLSX: PASS')
 r=approver_call(f'/suppliers/{supplier}/reservations/{r["id"]}/refund','POST',{'amount':300000,'reason':'unused balance returned','reference':'REF'+suffix,'directOwnerRecipient':False})
 assert r['remainingFundedAmount']==0
