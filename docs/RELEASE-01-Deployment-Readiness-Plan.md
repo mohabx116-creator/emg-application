@@ -83,3 +83,22 @@
   - Post-deployment: `emg-20261209T104155+0200` (`E:\mohabx_116\EMG-backups\manual\emg-20261209T104155+0200`)
 - **Application-Only Rollout (`DEP-08.3`):** Replaced `api` and `frontend` only (`--no-deps --no-build --pull never`); PostgreSQL untouched (`50` migrations, `41` projects, `16` users, `6` roles, `40` historical batches, `139` suppliers, `20` contractors); `Database__ApplyMigrations=false`, `Security__BootstrapAdmin__Enabled=false`; rollback override preserved at `/opt/emg/deploy-state/emg-dep03b-images.override.yml.bak-f61c792-20261209T083927`.
 - **Read-Only Oraby Reconciliation:** Documented in `docs/HOTFIX-01-Oraby-Excel-Reconciliation.md` (**no LIVE business data modified**; awaits separate owner approval).
+
+---
+
+## HOTFIX-02 Production Deployment Record (`2026-12-09`)
+
+- **Deployed Application SHA:** `2852c88241cace6f3ff06e0663384a56308c15e3` (`main`, zero schema/migration changes — remains on 50-migration baseline).
+- **Verified CI Runs (4/4 SUCCESS):**
+  - `EMG CI`: `48271821615`
+  - `EMG Reporting Acceptance`: `48271821619`
+  - `Project Execution Monitoring Acceptance`: `48271821764`
+  - `Unified Operation Entry PostgreSQL Acceptance`: `48271821574`
+- **Immutable GHCR Images (`build-images.yml` Run `48274159915`, `linux/amd64`, OCI revision `2852c88241cace6f3ff06e0663384a56308c15e3`):**
+  - Backend: `ghcr.io/mohabx116-creator/emg-application/backend@sha256:7258eb7ba70add136837a011cf4f6224ef1ad880679bc2627ec26db91e28cc59`
+  - Frontend: `ghcr.io/mohabx116-creator/emg-application/frontend@sha256:437d1650684b340eae3abb5d05496b442fdebc17f352787fe3065b60d993f84e`
+- **Verified Encrypted Backups (VPS + off-host SHA-256 verified):**
+  - Pre-deployment: `emg-20261209T114709+0200` (`E:\mohabx_116\EMG-backups\manual\emg-20261209T114709+0200`)
+  - Post-deployment: `emg-20261209T115340+0200` (`E:\mohabx_116\EMG-backups\manual\emg-20261209T115340+0200`)
+- **Application-Only Rollout (`DEP-08.3`):** Replaced `api` and `frontend` only (`--no-deps --no-build --pull never`); PostgreSQL untouched (`50` migrations, `41` projects, `16` users, `6` roles, `40` historical batches, `139` suppliers, `20` contractors); `Database__ApplyMigrations=false`, `Security__BootstrapAdmin__Enabled=false`; rollback override preserved at `/opt/emg/deploy-state/emg-dep03b-images.override.yml.bak-830c80a-*`.
+- **Comprehensive Read-Only Oraby Reconciliation:** Documented in `docs/HOTFIX-02-Oraby-Excel-Reconciliation.md` (**no LIVE business data modified**; awaits separate owner approval).

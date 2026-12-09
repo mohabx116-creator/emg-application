@@ -449,3 +449,25 @@ Completed the remaining backend and frontend direct-posting integration on top o
   1. Manual owner authenticated browser acceptance on `https://emg-juzor.online` (verify shared party selection in `UnifiedOperationModal` and project-linked Supplier/Contractor Accounts).
   2. Owner visual Excel inspection of REV-02F evidence workbooks (`E:\mohabx_116\EMG-backups\qa-ag01\rev02f-final-evidence\`).
   3. Owner classification & explicit approval for the separate LIVE Project 84 party-linking plan in `docs/HOTFIX-01-Oraby-Excel-Reconciliation.md`.
+
+## 2026-12-09 — HOTFIX-02 PRODUCTION DEPLOYED (GLOBAL DIRECTORY ACROSS ALL MODALS, MOBILE KEYBOARD UX & ORABY RECONCILIATION PLAN)
+
+- **Deployed Application SHA:** `2852c88241cace6f3ff06e0663384a56308c15e3` on `main` (supersedes `830c80a76ca6c100960000fc74699a06d6610947`; zero schema/migration changes, 50-migration baseline intact, 9/14 phases deployed = **64.29%**).
+- **Changes Delivered:**
+  - Expanded shared party directory permissions (`GET /api/suppliers/directory`, `GET /api/contractors/directory`) for all operational/project roles without granting admin privileges or exposing any cross-project financial data.
+  - Switched all remaining operation modals & work sections (`SiteMovements/index.tsx` / `NewTransactionModalForm.tsx`, `Concrete`, `Excavation`, `Finishing`, `Steel`, and `Suppliers` duplicate check) to `useEmgSupplierDirectoryCache` / `useEmgContractorDirectoryCache` so site engineers can discover and reuse existing shared parties across every screen.
+  - Added `FrontEnd/src/hooks/useVirtualKeyboardOpen.ts` (strict `window.visualViewport` shrinkage detection for iOS Safari & Android Chrome) and applied mobile form UX fixes to `UnifiedOperationModal.tsx` and `NewTransactionModalForm.tsx`: hides the fixed/sticky save footer while the mobile virtual keyboard is open, restores it when closed, hides `"حفظ وإضافة أخرى"` on mobile (one clear primary Save action), and preserves desktop behavior.
+  - Added 5-role authorization, global directory, project-scoped accounts, duplicate prevention, and idempotent Oraby reconciliation tests (`Hotfix02GlobalDirectoryAndAccountsTests.cs`; Safe Regression Tests: `301 passed, 0 failed, 11 skipped`), plus full 6-step PostgreSQL 16 + Release API + XLSX party lifecycle verification (`ALL_6_LIFECYCLE_STEPS_PG16_PASS=true`).
+  - Produced comprehensive row-by-row read-only Oraby Excel reconciliation & idempotent import plan at `docs/HOTFIX-02-Oraby-Excel-Reconciliation.md` (**no LIVE business data modified**).
+- **Verified CI Runs on `2852c88` (4/4 SUCCESS):** `EMG CI` (`48271821615`), `EMG Reporting Acceptance` (`48271821619`), `Project Execution Monitoring Acceptance` (`48271821764`), `Unified Operation Entry PostgreSQL Acceptance` (`48271821574`).
+- **Verified Immutable GHCR Images (`build-images.yml` Run `48274159915`, `linux/amd64`, OCI revision `2852c88241cace6f3ff06e0663384a56308c15e3`):**
+  - Backend: `ghcr.io/mohabx116-creator/emg-application/backend@sha256:7258eb7ba70add136837a011cf4f6224ef1ad880679bc2627ec26db91e28cc59`
+  - Frontend: `ghcr.io/mohabx116-creator/emg-application/frontend@sha256:437d1650684b340eae3abb5d05496b442fdebc17f352787fe3065b60d993f84e`
+- **Production Rollout (`srv2193601`, `emg-dep03b`, `DEP-08.3`):**
+  - Pre-deployment encrypted backup: `emg-20261209T114709+0200` (VPS + off-host `E:\mohabx_116\EMG-backups\manual\emg-20261209T114709+0200` SHA-256 verified).
+  - Application-only replacement (`api` + `frontend` only, `--no-deps --no-build --pull never`); PostgreSQL untouched (`Up 35 hours (healthy)`, `50` migrations, control counts `41` projects / `16` users / `6` roles / `40` historical batches / `139` suppliers / `20` contractors); `Database__ApplyMigrations=false`, `Security__BootstrapAdmin__Enabled=false`; `0` restarts; HTTPS `/api/health=200`, `/api/account/csrf=200`, `/=200`, anonymous `/api/projects=401`, `/api/suppliers/directory=401`, `/api/contractors/directory=401`.
+  - Post-deployment encrypted backup: `emg-20261209T115340+0200` (VPS + off-host `E:\mohabx_116\EMG-backups\manual\emg-20261209T115340+0200` SHA-256 verified).
+- **Pending Owner Gates:**
+  1. Manual owner authenticated browser & mobile acceptance on `https://emg-juzor.online` (verify site engineer global party selection across all modals, mobile keyboard footer hiding & single Save button, and project-linked Supplier/Contractor Accounts).
+  2. Owner visual Excel inspection of REV-02F evidence workbooks (`E:\mohabx_116\EMG-backups\qa-ag01\rev02f-final-evidence\`).
+  3. Owner classification & explicit approval for the separate LIVE Project 84 party-linking / settlement plan in `docs/HOTFIX-02-Oraby-Excel-Reconciliation.md`.
