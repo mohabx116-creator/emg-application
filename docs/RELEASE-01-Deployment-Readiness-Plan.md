@@ -6,10 +6,11 @@
 ## 1. Release Scope & Baseline
 
 - **Target Release:** Integrated Accounting Stabilization (`REV-01` through `REV-05`) + Funding & Liquidity Workspace (`PRO-08`).
-- **Source Branch:** `main` (current local HEAD `357454c` + verified unpublished working tree).
+- **Application Candidate SHA:** `1a39319c0cfba7daea152411efa138e69e11dd8b` on `main` (following integrated release `48ddfdc550638b5cb85942fb91b33ff7f8bcb632`; subsequent docs-only commits do not replace the application candidate).
 - **Pre-Release Local Recovery Backup:** `E:\mohabx_116\EMG-backups\release-01-20261209\` (`emg-repo.bundle`, `working-tree.patch`, `untracked-implementation.zip`, `SHA256-MANIFEST.txt`).
 - **Current Production Baseline:**
   - Host: `srv2193601` (`2.24.154.82`, SSH port `2222`, Compose project `emg-dep03b`, DB `emg`).
+  - Running revision: restored Oraby checkpoint `42c2e82547107eea739ac191bc9a3a2e790abd03` (`41` projects, `16` users, `17` attachments, `23` uploads).
   - Migration baseline: **49 migrations**, ending at `20261207085215_SupplierMaterialReservations`.
   - Automatic startup migrations remain **strictly disabled** (`DATABASE_APPLY_MIGRATIONS=false`).
   - Admin bootstrap remains **strictly disabled** (`SECURITY_BOOTSTRAP_ADMIN_ENABLED=false`).
@@ -30,14 +31,14 @@
 
 ## 3. Required CI & Immutable Image Gates (Before Deployment)
 
-1. Owner authorizes commit and normal fast-forward push to `origin/main` (excluding `.codex-prod02-stamp.txt` and `docs/EMG-comprehensive-system-audit-20261209.zip`).
-2. Wait for all required GitHub Actions workflows to pass green on the exact release SHA:
-   - `EMG CI`
-   - `Reporting Acceptance`
-   - `Execution Monitoring Acceptance`
-   - `Unified Operation Entry PostgreSQL Acceptance`
-3. Build/verify immutable `linux/amd64` GHCR Backend & Frontend images tagged by SHA and pinned by `@sha256:...` digest, confirming:
-   - `org.opencontainers.image.revision` matches the exact accepted commit SHA.
+1. Application candidate `1a39319c0cfba7daea152411efa138e69e11dd8b` is pushed on `origin/main` (excluding `.codex-prod02-stamp.txt` and `docs/EMG-comprehensive-system-audit-20261209.zip`).
+2. Confirm all four required GitHub Actions workflows pass green on candidate SHA `1a39319c0cfba7daea152411efa138e69e11dd8b`:
+   - `EMG CI` (run `48208543101`)
+   - `Reporting Acceptance` (run `48208543461`)
+   - `Execution Monitoring Acceptance` (run `48208543180`)
+   - `Unified Operation Entry PostgreSQL Acceptance` (run `48208543249`)
+3. Dispatch `build-images.yml` with `source_ref=1a39319c0cfba7daea152411efa138e69e11dd8b` and verify immutable `linux/amd64` GHCR Backend & Frontend digests (`@sha256:...`), confirming:
+   - `org.opencontainers.image.revision` matches `1a39319c0cfba7daea152411efa138e69e11dd8b`.
    - Backend image contains migration `20261209000550_AddAdvanceAllocationSourceLink`.
 
 ## 4. Authorized Production Rollout Sequence (`DEP-08.3` Migration Mode)
@@ -52,5 +53,5 @@
 
 ## 5. Recovery & Rollback Policy
 
-- **Application-only rollback:** Restore the timestamped previous `/opt/emg/deploy-state/emg-dep03b-images.override.yml` and recreate only `api` and `frontend` with `--no-deps --no-build --pull never`. Because migration #50 adds only nullable columns and an index, the previous 49-migration API image remains 100% compatible with the 50-migration database without running any `Down()` migration.
+- **Application-only rollback:** Restore the timestamped previous `/opt/emg/deploy-state/emg-dep03b-images.override.yml` and recreate only `api` and `frontend` with `--no-deps --no-build --pull never`. While migration #50 adds only nullable columns and an index (technically backward-compatible with the 49-migration API image), any application rollback after new writes to `SourceEntityType`/`SourceEntityId` requires semantic review and explicit owner authorization.
 - **No automatic database downgrade or restore:** Never run `dotnet ef database update <previous>` or restore a DB dump automatically. Any database restore requires separate explicit owner authorization and verified encrypted backup validation.

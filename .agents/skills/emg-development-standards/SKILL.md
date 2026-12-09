@@ -64,3 +64,8 @@ EMG uses direct action permissions and authorized project scope. No financial am
 
 ## Mandatory history and economical verification
 Before any implementation, ChatGPT, Codex and Antigravity must read the handoff, applicable skills, prior owner decisions, relevant contracts and git history. Resolve contradictions against the latest explicit owner decision before changing behavior. Reuse verified CI evidence for unchanged code; documentation-only and unrelated changes require no redundant local build or test run. For behavioral changes run focused affected tests and one final integrated CI on the final revision; do not repeatedly run full suites or delegate duplicate verification. Never skip necessary accounting/security regression coverage.
+
+
+## Owner decision — 2026-12-09 (REV-05 atomic erroneous-entry cancellation & integrated release handoff)
+- Erroneously recorded operations must be cancellable in one explicit user action (`إلغاء الحركة بالكامل` with mandatory reason) inside a single serializable transaction that resolves the canonical operation root, reverses only attributable works, settlements, custody, operation-specific allocations, and reservation consumption, preserves independent receipts/transfers/unrelated allocations, records immutable audit history, and never fabricates artificial cash refunds. Genuine external financial refunds and credit resolutions remain separate from erroneous-entry cancellation.
+- Always check the latest `AUTHORITATIVE CURRENT CHECKPOINT` at the end of `docs/EMG-ChatGPT-Handoff.md` for current application candidate SHA, temporary agent-ownership exceptions, roadmap status, and pending owner gates. Keep docs-only commits distinct from application release commits.
