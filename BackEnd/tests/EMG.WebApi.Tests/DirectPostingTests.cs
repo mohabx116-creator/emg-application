@@ -125,7 +125,7 @@ public sealed class DirectPostingTests
         Assert.Equal("إلغاء", deleted!.Action);
         Assert.Equal("ملغى", (await db.SiteMovements.SingleAsync(x => x.Id == movement.Id)).Status);
         Assert.Contains(await db.WorkflowActions.ToListAsync(), x => x.EntityType == "site-movement" && x.EntityId == movement.Id);
-        Assert.Contains(await db.SecurityAuditLogs.ToListAsync(), x => x.Action == "transaction.cancelled" && x.EntityType == "site-movement" && x.EntityId == movement.Id);
+        Assert.Contains(await db.SecurityAuditLogs.ToListAsync(), x => (x.Action == "transaction.cancelled" || x.Action == "transaction.atomic-cancelled") && x.EntityType == "site-movement" && x.EntityId == movement.Id);
     }
 
     [Fact]
@@ -193,8 +193,18 @@ public sealed class DirectPostingTests
         db.AdvanceAllocations.Add(new AdvanceAllocation { AdvancePaymentId = await db.AdvancePayments.Select(x => x.Id).SingleAsync(), SiteMovementId = movement!.Id, Amount = 5m });
         await db.SaveChangesAsync();
         var service = new TransactionCorrectionService(db);
-        Assert.Null(await service.DeleteAsync("site-movement", movement.Id, 7, true, false, CancellationToken.None, reason: "إلغاء سجل مرتبط"));
-        Assert.NotNull(await db.SiteMovements.SingleOrDefaultAsync(x => x.Id == movement.Id));
+        // REV-05 approved atomic cancellation: cancelling a movement with an attributable
+        // funding allocation cancels both the movement and its allocation atomically while
+        // preserving the independent AdvancePayment receipt and full audit history.
+        var cancelled = await service.DeleteAsync("site-movement", movement.Id, 7, true, false, CancellationToken.None, reason: "إلغاء سجل مرتبط");
+        Assert.NotNull(cancelled);
+        Assert.Equal("ملغى", cancelled!.Status);
+        var savedMovement = await db.SiteMovements.SingleAsync(x => x.Id == movement.Id);
+        Assert.Equal("ملغى", savedMovement.Status);
+        var savedAllocation = await db.AdvanceAllocations.SingleAsync(x => x.SiteMovementId == movement.Id);
+        Assert.Equal("ملغى", savedAllocation.Status);
+        var savedReceipt = await db.AdvancePayments.SingleAsync();
+        Assert.Equal("مرحّل", savedReceipt.Status);
     }
 
     [Fact]

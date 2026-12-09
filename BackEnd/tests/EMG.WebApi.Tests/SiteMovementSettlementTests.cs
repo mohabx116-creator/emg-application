@@ -195,7 +195,7 @@ public sealed class SiteMovementSettlementTests
 
         var otherMovement = await CreateMovement(db, otherProject.Id, 500m);
         Assert.Null(await new SiteMovementSettlementsService(db).GetAsync(otherMovement!.Id, 7, false, CancellationToken.None));
-        Assert.NotNull(await new TransactionCorrectionService(db).DeleteAsync("site-settlement", settlement.Id, 7, true, false, CancellationToken.None));
+        Assert.NotNull(await new TransactionCorrectionService(db).DeleteAsync("site-settlement", settlement.Id, 7, true, false, CancellationToken.None, reason: "إلغاء تسوية للاختبار"));
         Assert.Equal(0m, await db.SiteMovementSettlementAllocations.Where(item => item.SiteMovementId == movement.Id && item.Settlement.Status != "ملغى").SumAsync(item => item.Amount));
         Assert.Equal("ملغى", await db.SiteMovementSettlements.Where(item => item.Id == settlement.Id).Select(item => item.Status).SingleAsync());
         Assert.False(await db.SiteMovements.Where(item => item.Id == movement.Id).Select(item => item.IsPaid).SingleAsync());

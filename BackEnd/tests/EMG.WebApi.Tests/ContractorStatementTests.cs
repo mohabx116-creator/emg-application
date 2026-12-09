@@ -198,7 +198,7 @@ public sealed class ContractorStatementTests
         Assert.NotNull(payment);
         Assert.Equal(60m, await fixture.Db.ContractorStatements.Select(item => item.NetAmount).SingleAsync());
         var corrections = new TransactionCorrectionService(fixture.Db);
-        await corrections.DeleteAsync("contractor-payment", payment!.Id, fixture.UserId, true, true, default);
+        await corrections.DeleteAsync("contractor-payment", payment!.Id, fixture.UserId, true, true, default, reason: "إلغاء دفعة مقاول للاختبار");
         Assert.Equal("ملغى", await fixture.Db.ContractorPayments.Select(item => item.Status).SingleAsync());
         Assert.Equal(100m, await fixture.Db.ContractorStatements.Select(item => item.NetAmount).SingleAsync());
     }
