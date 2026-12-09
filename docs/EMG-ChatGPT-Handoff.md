@@ -470,4 +470,20 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - **Pending Owner Gates:**
   1. Manual owner authenticated browser & mobile acceptance on `https://emg-juzor.online` (verify site engineer global party selection across all modals, mobile keyboard footer hiding & single Save button, and project-linked Supplier/Contractor Accounts).
   2. Owner visual Excel inspection of REV-02F evidence workbooks (`E:\mohabx_116\EMG-backups\qa-ag01\rev02f-final-evidence\`).
-  3. Owner classification & explicit approval for the separate LIVE Project 84 party-linking / settlement plan in `docs/HOTFIX-02-Oraby-Excel-Reconciliation.md`.
+
+## 2026-12-09 — ORABY-REBUILD PHASE 2 EXECUTED ON LIVE PRODUCTION (PROJECT 84 ONLY — ZERO DEPLOYMENT / ZERO MIGRATION)
+
+- **Scope & Authorization:** Owner-authorized atomic `SERIALIZABLE` operational & financial rebuild of **Project 84 (`oraby` — `تشطيب فيلا عرابي`)** ONLY from `شيت عرابي نهائي.xlsx` (SHA-256 `CF888F6F37631E018CB066E8B1B1509852E47FE4435B8268AA24F55D81E35918`). Application SHA remains `2852c88241cace6f3ff06e0663384a56308c15e3` (`50` migrations, 9/14 phases deployed = **64.29%**).
+- **Encrypted Backups (VPS + Off-Host SHA-256 Verified):**
+  - Pre-rebuild: `emg-20261209T132932+0200` (`E:\mohabx_116\EMG-backups\manual\emg-20261209T132932+0200`).
+  - Post-rebuild: `emg-20261209T133933+0200` (`E:\mohabx_116\EMG-backups\manual\emg-20261209T133933+0200`).
+- **Verified LIVE Post-Commit State (Project 84):**
+  - `OfficeSharePercentage = 20.00%`; Total Works = **`528,822.08 EGP`** (`14` `site_movements = 71,620.00` + `28` `finishing_records = 457,202.08`); Owner Receipts = **`559,403.00 EGP`** (`8` `advance_payments`, `office` custody); Active Allocations = **`527,652.50 EGP`** (`33` `advance_allocations`); Client Balance = **`+30,580.92 EGP`**; Office Share (20%) = **`105,764.42 EGP`**.
+  - **Parties & Balances (0 duplicates; shared `suppliers.Id = 187 / 1209` preserved untouched for other projects):**
+    - `9` Material Suppliers (`Id 1373..1381`, `23` `supplier_payments = 386,652.08 EGP`): `شركة ال البيت` remaining **`170.00 EGP`**, all other 8 = `0.00`.
+    - `4` Contractors (`Id 1055..1058`: `أبو سمير`, `هلال`, `ايهاب الكهربائي`, `محمد السباك`; `16` `contractor_payments = 140,400.00 EGP`): `أبو سمير` remaining **`1,000.00 EGP`**, all other 3 = `0.00`.
+    - `2` Partyless Expenses (`الأمن 100`, `عربية نقل 500`): `2` `site_movement_settlements = 600.00 EGP` (`مكتب`), reconciling Office Custody to **`31,750.92 EGP`** (`559,403.00 - 527,652.08`, EGP `0.00` discrepancy).
+  - **Attachments & Controls:** `7` exclusive legacy P84 accounting attachments (`#93..#99`) & physical files removed after `POST_COMMIT_DB_REFS_FOR_7_FILES=0`; `2` P84 execution-update photos (`#108`, `#109`) & `16` remaining files preserved; all 40 other projects, 16 users, 6 roles, and 4 P84 assignments 100% untouched; HTTPS `/api/health=200`, `/api/account/csrf=200`, anonymous `/api/final-accounts/projects/84=401`, `0` API errors.
+- **Documentation:** `docs/oraby-rebuild/ORABY-REBUILD-INVENTORY.md`, `ORABY-REBUILD-MAPPING.xlsx`, `ORABY-REBUILD-EXECUTION-PLAN.md`, `ORABY-REBUILD-ROLLBACK-PLAN.md`.
+- **Known Non-Blocking Backend Follow-Up (Codex):** `AdvancesService.Ledger.cs` (`ReadCanonicalPartyLiquidityAsync`) omits `site_movements` with `SupplierId != null` from `effectiveSettlements` & `outstandingSupplierObligations` (while `FinalAccountsService`, `PartyAccountsController`, and `officeCash` are 100% exact).
+- **Pending Owner Gate:** Manual owner authenticated browser & XLSX inspection of Project 84 on `https://emg-juzor.online`.
