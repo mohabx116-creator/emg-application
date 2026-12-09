@@ -48,10 +48,12 @@ import {
 import MainCard from 'ui-component/cards/MainCard';
 import {
   downloadEmgProjectWorkbook,
+  EmgAdvanceLedger,
   EmgOperationalAudit,
   EmgProject,
   EmgProjectReport,
   EmgSiteMovement,
+  getEmgAdvanceLedger,
   getEmgProject,
   getEmgProjectAudit,
   getEmgProjectReport,
@@ -67,6 +69,7 @@ import CustodyDesignations from './CustodyDesignations';
 import OfficeFeePayments from './OfficeFeePayments';
 import CustodyTransfers from './CustodyTransfers';
 import FinancialSummary from '../FinancialSummary';
+import FundingLiquidityOverview from '../Advances/FundingLiquidityOverview';
 import { extractSectionFinancialSummary, WorkSectionKey } from '../sectionFinancials';
 
 const formatMoney = (value: number | null | undefined) => formatEmgMoney(value);
@@ -385,7 +388,7 @@ function ProjectDetails({ id }: { id: number }) {
       </MainCard>
 
       {hasPermission(user, 'final-accounts.view') && <OfficeFeePayments projectId={id} arabic={isArabic} onChange={() => refreshFinancials(v => v + 1)} />}
-      <FinancialPanels key={financialRevision} project={project} canViewReports={canViewReports} isArabic={isArabic} allowedSections={allowedSections} />
+      <FinancialPanels key={financialRevision} project={project} canViewReports={canViewReports} canViewAdvances={hasPermission(user, 'advances.view')} isArabic={isArabic} allowedSections={allowedSections} />
       {hasPermission(user, 'custody.view') && <CustodyTransfers projectId={id} arabic={isArabic} changed={() => refreshFinancials(v => v + 1)} />}
       <Dialog open={editOpen} onClose={() => !editSaving && setEditOpen(false)} fullWidth maxWidth="sm" dir="rtl">
         <DialogTitle>تعديل بيانات المشروع</DialogTitle>
@@ -416,11 +419,13 @@ const SECTION_CARDS_META: Record<WorkSectionKey, { icon: React.ReactNode; color:
 function FinancialPanels({
   project,
   canViewReports,
+  canViewAdvances,
   isArabic,
   allowedSections
 }: {
   project: EmgProject;
   canViewReports: boolean;
+  canViewAdvances: boolean;
   isArabic: boolean;
   allowedSections: typeof workSections;
 }) {
@@ -429,6 +434,22 @@ function FinancialPanels({
   const [audit, setAudit] = useState<EmgOperationalAudit | 'failed' | null>(null);
   const [recentMovements, setRecentMovements] = useState<EmgSiteMovement[] | null>(null);
   const [movementSearch, setMovementSearch] = useState('');
+  const [projectLedger, setProjectLedger] = useState<EmgAdvanceLedger | null>(null);
+
+  useEffect(() => {
+    if (!canViewAdvances) {
+      setProjectLedger(null);
+      return;
+    }
+    const controller = new AbortController();
+    getEmgAdvanceLedger(projectId, '', controller.signal)
+      .then((data) => setProjectLedger(data))
+      .catch((error: any) => {
+        if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
+        setProjectLedger(null);
+      });
+    return () => controller.abort();
+  }, [projectId, canViewAdvances]);
 
   useEffect(() => {
     let active = true;
@@ -488,6 +509,14 @@ function FinancialPanels({
             <ForeignCurrencySummaries accounts={project.currencies} />
 
             {project.financialWarnings?.map(warning => <Alert key={warning} severity="warning">{warning}</Alert>)}
+            {canViewAdvances && projectLedger && (
+              <FundingLiquidityOverview
+                totals={projectLedger.totals}
+                warnings={projectLedger.warnings}
+                projectId={projectId}
+                compact
+              />
+            )}
             {/* Clickable Project Section Financial Cards (Works / Payments / Balance before entering) */}
             {allowedSections.some((s) => s.path !== 'advances') && (
               <Box>
@@ -802,37 +831,7 @@ function FinancialPanels({
                           )}
                         </TableCell>
                         <TableCell align="right" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                          <Typography component="div" sx={{ fontWeight: 700 }}>{formatEmgMoney(movement.amount, movement.currency)}</Typography>
-                          <Stack direction="row" spacing={0.5} justifyContent="flex-end" sx={{ mt: 0.5 }}>
-                            {movement.supplierInvoiceId && movement.supplierId && (
-                              <Button component={Link} to={`/emg/suppliers/${movement.supplierId}/projects/${projectId}?action=settle&sourceEntityType=site-movement&sourceEntityId=${movement.id}&invoiceId=${movement.supplierInvoiceId}&currency=${encodeURIComponent(movement.currency)}`} size="small" variant="outlined" sx={{ minWidth: 0, px: 0.75, fontSize: '0.7rem' }}>
-                                تسجيل سداد
-                              </Button>
-                            )}
-                            {movement.contractorId && (
-                              <Button component={Link} to={`/emg/contractors/${movement.contractorId}/projects/${projectId}?action=settle&sourceEntityType=site-movement&sourceEntityId=${movement.id}&currency=${encodeURIComponent(movement.currency)}`} size="small" variant="outlined" sx={{ minWidth: 0, px: 0.75, fontSize: '0.7rem' }}>
-                                تسجيل سداد
-                              </Button>
-                            )}
-                            {!movement.supplierInvoiceId && !movement.contractorId && (
-                              <Button component={Link} to={`/emg/site-movements/${movement.id}?action=settle`} size="small" variant="outlined" sx={{ minWidth: 0, px: 0.75, fontSize: '0.7rem' }}>
-                                تسجيل سداد
-                              </Button>
-                            )}
-                            {movement.supplierInvoiceId && movement.supplierId && (
-                              <Button component={Link} to={`/emg/suppliers/${movement.supplierId}/projects/${projectId}`} size="small" variant="outlined" sx={{ minWidth: 0, px: 0.75, fontSize: '0.7rem' }}>
-                                حساب المورد
-                              </Button>
-                            )}
-                            {movement.contractorId && (
-                              <Button component={Link} to={`/emg/contractors/${movement.contractorId}/projects/${projectId}`} size="small" variant="outlined" sx={{ minWidth: 0, px: 0.75, fontSize: '0.7rem' }}>
-                                حساب المقاول
-                              </Button>
-                            )}
-                            <Button component={Link} to={`/emg/site-movements/${movement.id}`} size="small" sx={{ minWidth: 0, px: 0.75, fontSize: '0.7rem' }}>
-                              عرض الحركة
-                            </Button>
-                          </Stack>
+                          {formatEmgMoney(movement.amount, movement.currency)}
                         </TableCell>
                       </TableRow>
                     ))}

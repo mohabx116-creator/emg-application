@@ -304,7 +304,7 @@ const MainRoutes = {
     { path: '/emg/projects/:projectId/advances', element: emgGuard(['advances.manage', 'advances.view'], <EmgAdvances />) },
     {
       path: '/emg/advances',
-      element: emgGuard(['advances.manage', 'advances.view'], <ActiveProjectRedirect section="advances" />)
+      element: emgGuard(['advances.manage', 'advances.view'], <EmgAdvances />)
     },
     {
       path: '/emg/advances/:advanceId',

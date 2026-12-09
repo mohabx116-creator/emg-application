@@ -64,6 +64,9 @@ public sealed record SectionFinancialSummary(string Category, string Currency, d
     public decimal DirectOwnerFunding { get; init; }
     public decimal? RecognizedFunding { get; init; }
     public decimal? ClientBalance { get; init; }
+    public decimal RecognizedWorks => Works;
+    public decimal AllocatedReceiptFunding => AllocatedFunding;
+    public decimal? RecognizedSectionFunding => RecognizedFunding;
 }
 
 public sealed record CurrencyFinancialSummary(string Currency, decimal Works, decimal? Payments, decimal? CashBalance,

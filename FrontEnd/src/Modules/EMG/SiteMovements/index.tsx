@@ -51,6 +51,7 @@ import { invalidateEmgCache, invalidateEmgFinancialCaches, useEmgSuppliersCache 
 import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 import WorkSectionShell, { WorkSectionSkeleton, WorkStatusChip } from '../WorkSectionShell';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
+import OperationFinancialActions from 'ui-component/emg/OperationFinancialActions';
 import NewTransactionModalForm, { InvoiceHeaderForm, InvoiceLine } from './NewTransactionModalForm';
 
 function generateInvoiceNumber(): string {
@@ -521,21 +522,22 @@ export default function EmgSiteMovements() {
     setPendingDelete(movement);
   };
 
-  const confirmDeleteMovement = async (reason?: string) => {
+  const confirmDeleteMovement = async (reason?: string, previewStateVersion?: string) => {
     const movement = pendingDelete;
-    if (!movement) return;
-    if (!movement.invoiceId && !reason?.trim()) return;
+    if (!movement || !reason?.trim()) return;
     setPendingDelete(null);
     setMessage(null);
     try {
-      if (movement.invoiceId) await deleteEmgSupplierInvoice(movement.invoiceId);
-      else await deleteEmgTransaction('site-movement', movement.id, reason!.trim());
+      await deleteEmgTransaction(
+        movement.invoiceId ? 'supplier-invoice' : 'site-movement',
+        movement.invoiceId ?? movement.id,
+        reason.trim(),
+        previewStateVersion
+      );
       await invalidateEmgFinancialCaches();
       setMessage({
         severity: 'success',
-        text: movement.invoiceId
-          ? 'تم إلغاء فاتورة المورد المرتبطة وتحديث الأرصدة مع الاحتفاظ بسجل التدقيق.'
-          : 'تم تنفيذ الإلغاء المالي المدقق للحركة وتحديث الأرصدة مع الاحتفاظ بالمرفقات وسجل التدقيق.'
+        text: 'تم إلغاء الحركة وعكس جميع آثارها المحاسبية والارتباطات الخاصة بها تلقائياً.'
       });
       if (drawerMovement?.id === movement.id) setDrawerMovement(null);
       load();
@@ -723,6 +725,28 @@ export default function EmgSiteMovements() {
                             التفاصيل والتصحيح
                           </Button>
                         </Stack>
+                        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                          <OperationFinancialActions
+                            projectId={movement.projectId}
+                            entityType={movement.invoiceId ? 'supplier-invoice' : 'site-movement'}
+                            entityId={movement.invoiceId ?? movement.id}
+                            description={movement.description}
+                            totalAmount={movement.totalAmount}
+                            outstandingAmount={movement.isPaid ? 0 : undefined}
+                            currency={movement.currency}
+                            status={movement.status}
+                            supplierId={movement.supplierId}
+                            contractorId={movement.contractorId}
+                            partyName={movement.contractorName || movement.supplierName || undefined}
+                            invoiceId={movement.invoiceId}
+                            onMutated={load}
+                          />
+                          {canDelete && movement.status !== 'ملغى' && movement.status !== 'محذوف' && (
+                            <Button size="small" color="error" variant="outlined" onClick={() => void deleteMovement(movement)} startIcon={<IconTrash size={14} />}>
+                              إلغاء
+                            </Button>
+                          )}
+                        </Stack>
                       </Stack>
                     </CardContent>
                   </Card>
@@ -801,10 +825,25 @@ export default function EmgSiteMovements() {
                         <WorkStatusChip status={movement.status} />
                       </TableCell>
                       <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
-                        <Stack direction="row" spacing={0.5} justifyContent="center">
+                        <Stack direction="row" spacing={0.5} justifyContent="center" flexWrap="wrap" useFlexGap>
                           <Button component={Link} to={`/emg/site-movements/${movement.id}`} size="small" startIcon={<IconEye size={14} />}>
                             التفاصيل
                           </Button>
+                          <OperationFinancialActions
+                            projectId={movement.projectId}
+                            entityType={movement.invoiceId ? 'supplier-invoice' : 'site-movement'}
+                            entityId={movement.invoiceId ?? movement.id}
+                            description={movement.description}
+                            totalAmount={movement.totalAmount}
+                            outstandingAmount={movement.isPaid ? 0 : undefined}
+                            currency={movement.currency}
+                            status={movement.status}
+                            supplierId={movement.supplierId}
+                            contractorId={movement.contractorId}
+                            partyName={movement.contractorName || movement.supplierName || undefined}
+                            invoiceId={movement.invoiceId}
+                            onMutated={load}
+                          />
                           {canDelete && movement.status !== 'ملغى' && movement.status !== 'محذوف' && (
                             <Button size="small" color="error" onClick={() => void deleteMovement(movement)} startIcon={<IconTrash size={14} />}>
                               إلغاء
@@ -930,16 +969,17 @@ export default function EmgSiteMovements() {
       )}
       <ConfirmDialog
         open={Boolean(pendingDelete)}
-        title={pendingDelete?.invoiceId ? 'تأكيد إلغاء فاتورة المورد المرتبطة' : 'تأكيد إلغاء الحركة المالية'}
-        message={
-          pendingDelete?.invoiceId
-            ? `هذه الحركة مرتبطة بفاتورة مورد رقم #${pendingDelete.invoiceId}. سيؤدي هذا الإجراء إلى إلغاء الفاتورة بالكامل بكل بنودها (إن لم توجد دفعات تمنع ذلك). لتعديل بند واحد فقط، افتح التفاصيل لتسجيل تصحيح محاسبي.`
-            : 'سيتم تنفيذ إلغاء/عكس مالي مدقق لهذه الحركة وإخراجها من الأرصدة المرحّلة مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟'
+        title="إلغاء الحركة بالكامل"
+        message="سيتم إلغاء الحركة وعكس جميع آثارها المحاسبية والارتباطات الخاصة بها تلقائياً."
+        confirmLabel="إلغاء الحركة بالكامل"
+        requireReason
+        impactTarget={
+          pendingDelete
+            ? { entityType: pendingDelete.invoiceId ? 'supplier-invoice' : 'site-movement', entityId: pendingDelete.invoiceId ?? pendingDelete.id }
+            : null
         }
-        confirmLabel="تأكيد الإلغاء"
-        requireReason={!pendingDelete?.invoiceId}
         onCancel={() => setPendingDelete(null)}
-        onConfirm={(reason) => void confirmDeleteMovement(reason)}
+        onConfirm={(reason, stateVersion) => void confirmDeleteMovement(reason, stateVersion)}
       />
     </>
   );

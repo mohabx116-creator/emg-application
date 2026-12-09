@@ -1,7 +1,7 @@
 import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
 import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
-import { invalidateEmgFinancialCaches } from 'hooks/useEmgData';
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { invalidateEmgFinancialCaches, useEmgProjectsCache } from 'hooks/useEmgData';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getAllocationTargets, type AllocationTarget } from 'api/allocationTargets';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -10,6 +10,7 @@ import {
   Button,
   Card,
   CardContent,
+  Chip,
   CircularProgress,
   Dialog,
   DialogActions,
@@ -47,17 +48,37 @@ import useAuth from 'hooks/useAuth';
 
 const money = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
+const FINISHING_ALLOCATION_CATEGORIES = ['الموقع', 'الجبس', 'السباكة', 'الكهرباء', 'المحارة', 'الأرضيات', 'العزل', 'المقاول', 'المكتب'];
+const STRUCTURAL_ALLOCATION_CATEGORIES = ['الموقع', 'العرب', 'المقاول', 'المحطة', 'الحديد', 'المباني', 'المحارة', 'العزل', 'الكهرباء', 'السباكة', 'المكتب'];
+const ALL_ALLOCATION_CATEGORIES = ['الموقع', 'العرب', 'المقاول', 'المحطة', 'الحديد', 'المباني', 'المحارة', 'العزل', 'الكهرباء', 'السباكة', 'الجبس', 'الأرضيات', 'المكتب'];
+
+function formatReceivingCustody(advance: EmgAdvance) {
+  if (advance.receivingCustody === 'office') {
+    return advance.receivingCustodyBasis === 'policy_default' ? 'عهدة المكتب (افتراضي)' : 'عهدة المكتب';
+  }
+  if (advance.receivingCustody === 'engineer') {
+    return advance.receivingCustodianId ? `عهدة المهندس #${advance.receivingCustodianId}` : 'عهدة المهندس';
+  }
+  return 'غير محدد المستلم';
+}
 
 export default function AdvanceDetails() {
   const navigate = useNavigate();
   const { advanceId } = useParams();
   const id = Number(advanceId);
   const { user } = useAuth();
+  const { data: projects = [] } = useEmgProjectsCache(true);
   const canEdit = !!user?.permissions?.includes('transactions.correct');
   const canDelete = !!user?.permissions?.includes('transactions.cancel');
   const editLock = useRef(false);
   const canAllocate = user?.permissions?.includes('advances.allocate');
   const [advance, setAdvance] = useState<EmgAdvance | null>(null);
+  const project = useMemo(() => (advance ? projects.find((p) => p.id === advance.projectId) ?? null : null), [projects, advance]);
+  const eligibleCategories = useMemo(() => {
+    if (project?.projectType === 'Finishing') return FINISHING_ALLOCATION_CATEGORIES;
+    if (project?.projectType === 'Structural') return STRUCTURAL_ALLOCATION_CATEGORIES;
+    return ALL_ALLOCATION_CATEGORIES;
+  }, [project?.projectType]);
   const fmt = (value: number) => `${money.format(value)} ${advance?.currency ?? 'EGP'}`;
   const sequence = useRef(0);
   const [loadError, setLoadError] = useState(false);
@@ -194,25 +215,32 @@ export default function AdvanceDetails() {
         notes
       });
       await invalidateEmgFinancialCaches().catch(() => undefined);
-      setMessage({ severity: 'success', text: 'تم حفظ التخصيص وتحديث المبلغ المتاح.' });
+      setMessage({ severity: 'success', text: 'تم حفظ التخصيص التمويلي وتحديث السعة المتاحة.' });
       setTargetId('');
       setAmount('');
       setNotes('');
-      load();
+      await load();
     } catch (e: any) {
-      setMessage({ severity: 'error', text: e?.message || 'تعذر تخصيص الدفعة.' });
+      setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر حفظ التخصيص التمويلي؛ تم تحديث الأرصدة المتاحة.' });
+      await load();
     } finally {
       setSaving(false);
     }
   };
   const saveAllocationEdit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!allocationEdit) return;
+    if (!allocationEdit || !allocationEdit.notes.trim()) {
+      setMessage({ severity: 'error', text: 'سبب تصحيح التخصيص التمويلي مطلوب.' });
+      return;
+    }
     setSaving(true);
     try {
-      await correctEmgAdvanceAllocation(id, allocationEdit.id, { amount: Number(allocationEdit.amount), accountCategory: allocationEdit.accountCategory, notes: allocationEdit.notes });
-      setAllocationEdit(null); setMessage({ severity: 'success', text: 'تم تعديل التخصيص وتحديث المبلغ المتاح.' }); await invalidateEmgFinancialCaches().catch(() => undefined); await load();
-    } catch (error: any) { setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر تعديل التخصيص.' }); }
+      await correctEmgAdvanceAllocation(id, allocationEdit.id, { amount: Number(allocationEdit.amount), accountCategory: allocationEdit.accountCategory, notes: allocationEdit.notes.trim() });
+      setAllocationEdit(null); setMessage({ severity: 'success', text: 'تم تصحيح التخصيص التمويلي وتحديث السعة المتاحة.' }); await invalidateEmgFinancialCaches().catch(() => undefined); await load();
+    } catch (error: any) {
+      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر تصحيح التخصيص التمويلي؛ تم تحديث السعة المتاحة.' });
+      await load();
+    }
     finally { setSaving(false); }
   };
   const confirmAllocationCancel = async () => {
@@ -220,8 +248,11 @@ export default function AdvanceDetails() {
     setSaving(true);
     try {
       await cancelEmgAdvanceAllocation(id, allocationCancel.id, allocationCancelReason.trim());
-      setAllocationCancel(null); setAllocationCancelReason(''); setMessage({ severity: 'success', text: 'تم تعديل التخصيص وتحديث المبلغ المتاح.' }); await invalidateEmgFinancialCaches().catch(() => undefined); await load();
-    } catch (error: any) { setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر إلغاء التخصيص.' }); }
+      setAllocationCancel(null); setAllocationCancelReason(''); setMessage({ severity: 'success', text: 'تم إلغاء التخصيص التمويلي وتحرير السعة المتاحة دون أي حركة نقدية.' }); await invalidateEmgFinancialCaches().catch(() => undefined); await load();
+    } catch (error: any) {
+      setMessage({ severity: 'error', text: error?.response?.data?.message || error?.message || 'تعذر إلغاء التخصيص التمويلي.' });
+      await load();
+    }
     finally { setSaving(false); }
   };
   if (loadError) return <Alert severity="error">تعذر تحميل تفاصيل الدفعة أو لا تملك صلاحية الوصول إليها.</Alert>;
@@ -246,14 +277,24 @@ export default function AdvanceDetails() {
             {advance.projectName} · الدافع: {advance.payerName || 'غير محدد'}
           </Typography>
         </Box>
-        <Stack direction="row" spacing={1}><Button disabled={!canEdit} onClick={openEdit} variant="outlined" startIcon={<IconEdit size={17} />}>تعديل</Button><Button disabled={!canDelete} onClick={() => void remove()} color="error" variant="outlined" startIcon={<IconTrash size={17} />}>إلغاء الدفعة</Button><Button component={Link} to={`/emg/projects/${advance.projectId}/advances`} endIcon={<IconArrowRight size={18} />} variant="outlined" sx={{ gap: 0.75 }}>كل الدفعات</Button></Stack>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          {canEdit && <Button onClick={openEdit} variant="outlined" startIcon={<IconEdit size={17} />}>تعديل</Button>}
+          {canDelete && <Button onClick={() => void remove()} color="error" variant="outlined" startIcon={<IconTrash size={17} />}>إلغاء الدفعة</Button>}
+          <Button component={Link} to={`/emg/projects/${advance.projectId}`} variant="outlined" color="secondary">تفاصيل المشروع</Button>
+          <Button component={Link} to={`/emg/projects/${advance.projectId}/advances`} endIcon={<IconArrowRight size={18} />} variant="outlined" sx={{ gap: 0.75 }}>كل الدفعات</Button>
+        </Stack>
       </Stack>
       <Card sx={{ mb: 2 }}>
         <CardContent>
           <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1.5}>
             <Box>
-              <Typography fontWeight={700}>حالة الدفعة: {advance.status}</Typography>
-              <Typography variant="body2" color="text.secondary">تُسجّل الدفعة مباشرة، ويمكن تصحيحها أو إلغاؤها مع الاحتفاظ بسجل التدقيق وفق الصلاحية ونطاق المشروع.</Typography>
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 0.5 }}>
+                <Typography fontWeight={700}>حالة الدفعة: {advance.status}</Typography>
+                <Chip size="small" label={formatReceivingCustody(advance)} color={advance.receivingCustody === 'office' ? 'primary' : advance.receivingCustody === 'engineer' ? 'secondary' : 'warning'} variant="outlined" sx={{ fontWeight: 700 }} />
+                {advance.reference && <Chip size="small" label={`المرجع: ${advance.reference}`} variant="outlined" />}
+                {advance.paymentDate && <Chip size="small" label={new Date(advance.paymentDate).toLocaleDateString('ar-EG-u-nu-latn')} variant="outlined" />}
+              </Stack>
+              <Typography variant="body2" color="text.secondary">تُسجّل الدفعة مباشرة، والتخصيص التمويلي ينسب سعتها لبنود أو مستهدفات المشروع دون إنشاء دفعة جديدة أو حركة نقدية إضافية.</Typography>
             </Box>
           </Stack>
         </CardContent>
@@ -292,15 +333,18 @@ export default function AdvanceDetails() {
       {canAllocate && (
         <Card component="form" onSubmit={submit} sx={{ mt: 2 }}>
           <CardContent>
-            <Typography variant="h3" sx={{ mb: 2 }}>
-              توزيع جزء من الدفعة
+            <Typography variant="h3" sx={{ mb: 0.5 }}>
+              إضافة تخصيص تمويلي
+            </Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2 }}>
+              التخصيص التمويلي لا يُنشئ دفعة جديدة ولا حركة نقدية، ويُخصم فقط من سعة الإيصال المتاحة للتخصيص.
             </Typography>
             <Stack spacing={2}>
               <FormControl fullWidth>
-                <InputLabel>نوع التخصيص</InputLabel>
+                <InputLabel>نوع التخصيص التمويلي</InputLabel>
                 <Select
                   value={targetType}
-                  label="نوع التخصيص"
+                  label="نوع التخصيص التمويلي"
                   onChange={(e) => {
                     setTargetType(e.target.value);
                     setTargetId('');
@@ -314,7 +358,7 @@ export default function AdvanceDetails() {
               <FormControl fullWidth required>
                 <InputLabel>بند الحساب</InputLabel>
                 <Select value={accountCategory} label="بند الحساب" onChange={(e) => setAccountCategory(e.target.value)}>
-                  {['الموقع', 'العرب', 'المقاول', 'المحطة', 'الحديد', 'المباني', 'المحارة', 'العزل', 'الكهرباء', 'السباكة', 'المكتب'].map(
+                  {eligibleCategories.map(
                     (category) => (
                       <MenuItem key={category} value={category}>
                         {category}
@@ -332,18 +376,18 @@ export default function AdvanceDetails() {
                     onChange={(e) => setTargetId(e.target.value)}
                   >
                     {targets.filter(item => item.kind === targetType).map(item => (
-                      <MenuItem key={item.id} value={String(item.id)}>{item.description} · {fmt(item.remaining)}</MenuItem>
+                      <MenuItem key={item.id} value={String(item.id)}>{item.description} · المتبقي {fmt(item.remaining)}</MenuItem>
                     ))}
                   </Select>
                 </FormControl>
               )}
-              <TextField required type="number" inputProps={{ step: 'any' }} label="قيمة التخصيص" value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <TextField required type="number" inputProps={{ step: '0.01', min: '0.01' }} label="قيمة التخصيص التمويلي" value={amount} onChange={(e) => setAmount(e.target.value)} />
               {targetRemaining !== null && <Alert severity="info">المتبقي على المستهدف: <strong>{fmt(targetRemaining)}</strong></Alert>}
               {targetWarning && <Alert severity="error">{targetWarning}</Alert>}
               {advanceWarning && <Alert severity="warning">{advanceWarning}</Alert>}
               <TextField label="ملاحظات" value={notes} onChange={(e) => setNotes(e.target.value)} />
               <Button type="submit" disabled={saving || !canSubmitAllocation} variant="contained" startIcon={<IconPlus size={18} />}>
-                {saving ? 'جاري الحفظ...' : 'حفظ التوزيع'}
+                {saving ? 'جاري الحفظ...' : 'حفظ التخصيص التمويلي'}
               </Button>
             </Stack>
           </CardContent>
@@ -351,7 +395,7 @@ export default function AdvanceDetails() {
       )}
       <Grid container spacing={2} sx={{ mt: 0.5 }}>
         <Grid size={{ xs: 12, md: 7 }}>
-          <MainCard title="سجل التخصيصات">
+          <MainCard title={`سجل التخصيصات التمويلية الفعالة (${allocations.length})`}>
             {allocations.map((item) => {
               const movement = targets.find(entry => entry.kind === 'movement' && entry.id === item.siteMovementId);
               const payment = targets.find(entry => entry.kind === 'supplier' && entry.id === item.supplierPaymentId);
@@ -367,18 +411,24 @@ export default function AdvanceDetails() {
               return (
                 <Card key={item.id} variant="outlined" sx={{ mb: 1 }}>
                   <CardContent>
-                    <Stack direction="row" justifyContent="space-between">
-                      <Box>
-                        <Typography fontWeight={700}>{label}</Typography>
+                    <Stack direction="row" justifyContent="space-between" spacing={1}>
+                      <Box sx={{ minWidth: 0 }}>
+                        {item.siteMovementId ? (
+                          <Typography component={Link} to={`/emg/site-movements/${item.siteMovementId}`} fontWeight={700} color="primary.main" sx={{ textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}>
+                            {label}
+                          </Typography>
+                        ) : (
+                          <Typography fontWeight={700}>{label}</Typography>
+                        )}
                         <Typography variant="body2" color="text.secondary">
-                          {item.accountCategory} · {new Date(item.allocationDate).toLocaleDateString('ar-EG-u-nu-latn')} ·{' '}
+                          تخصيص تمويلي · {item.accountCategory} · {new Date(item.allocationDate).toLocaleDateString('ar-EG-u-nu-latn')} ·{' '}
                           {item.notes || 'بدون ملاحظات'}
                         </Typography>
                       </Box>
-                      <Stack alignItems="flex-end" spacing={0.5}>
-                        <Typography fontWeight={700} color="primary">{fmt(item.amount)}</Typography>
+                      <Stack alignItems="flex-end" spacing={0.5} sx={{ flexShrink: 0 }}>
+                        <Typography fontWeight={700} color="primary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{fmt(item.amount)}</Typography>
                         {canAllocate && <Stack direction="row" spacing={0.5}>
-                          <Button size="small" onClick={() => setAllocationEdit({ id: item.id, amount: String(item.amount), accountCategory: item.accountCategory, notes: item.notes || '' })}>تصحيح</Button>
+                          <Button size="small" onClick={() => setAllocationEdit({ id: item.id, amount: String(item.amount), accountCategory: item.accountCategory, notes: '' })}>تصحيح</Button>
                           <Button size="small" color="error" onClick={() => { setAllocationCancel(item); setAllocationCancelReason(''); }}>إلغاء</Button>
                         </Stack>}
                       </Stack>
@@ -387,7 +437,7 @@ export default function AdvanceDetails() {
                 </Card>
               );
             })}
-            {!allocations.length && <Typography color="text.secondary">لا توجد تخصيصات حتى الآن.</Typography>}
+            {!allocations.length && <Typography color="text.secondary">لا توجد تخصيصات تمويلية فعالة حتى الآن.</Typography>}
           </MainCard>
         </Grid>
         <Grid size={{ xs: 12, md: 5 }}>
@@ -471,19 +521,30 @@ export default function AdvanceDetails() {
         <DialogActions><Button onClick={() => !saving && setEditOpen(false)}>إلغاء</Button><Button type="submit" form="advance-edit-form" disabled={saving} variant="contained">حفظ</Button></DialogActions>
       </Dialog>
       <Dialog open={allocationEdit !== null} onClose={() => !saving && setAllocationEdit(null)} fullWidth maxWidth="sm">
-        <DialogTitle>تصحيح التخصيص</DialogTitle>
+        <DialogTitle>تصحيح التخصيص التمويلي</DialogTitle>
         <DialogContent dividers>
           <Stack component="form" id="allocation-edit-form" spacing={2} sx={{ pt: 1 }} onSubmit={saveAllocationEdit}>
-            <TextField required type="number" inputProps={{ step: '0.01', min: '0.01' }} label="قيمة التخصيص" value={allocationEdit?.amount ?? ''} onChange={(e) => allocationEdit && setAllocationEdit({ ...allocationEdit, amount: e.target.value })} />
-            <TextField required label="بند الحساب" value={allocationEdit?.accountCategory ?? ''} onChange={(e) => allocationEdit && setAllocationEdit({ ...allocationEdit, accountCategory: e.target.value })} />
-            <TextField label="سبب/ملاحظات التصحيح" multiline minRows={2} value={allocationEdit?.notes ?? ''} onChange={(e) => allocationEdit && setAllocationEdit({ ...allocationEdit, notes: e.target.value })} />
+            <TextField required type="number" inputProps={{ step: '0.01', min: '0.01' }} label="قيمة التخصيص التمويلي" value={allocationEdit?.amount ?? ''} onChange={(e) => allocationEdit && setAllocationEdit({ ...allocationEdit, amount: e.target.value })} />
+            <FormControl fullWidth required>
+              <InputLabel>بند الحساب</InputLabel>
+              <Select
+                value={allocationEdit?.accountCategory ?? ''}
+                label="بند الحساب"
+                onChange={(e) => allocationEdit && setAllocationEdit({ ...allocationEdit, accountCategory: e.target.value })}
+              >
+                {Array.from(new Set([...eligibleCategories, ...(allocationEdit?.accountCategory ? [allocationEdit.accountCategory] : [])])).map((cat) => (
+                  <MenuItem key={cat} value={cat}>{cat}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            <TextField required label="سبب التصحيح (مطلوب)" multiline minRows={2} value={allocationEdit?.notes ?? ''} onChange={(e) => allocationEdit && setAllocationEdit({ ...allocationEdit, notes: e.target.value })} />
           </Stack>
         </DialogContent>
-        <DialogActions><Button onClick={() => setAllocationEdit(null)}>إلغاء</Button><Button type="submit" form="allocation-edit-form" disabled={saving} variant="contained">حفظ التصحيح</Button></DialogActions>
+        <DialogActions><Button onClick={() => setAllocationEdit(null)}>إلغاء</Button><Button type="submit" form="allocation-edit-form" disabled={saving || !allocationEdit?.notes.trim()} variant="contained">حفظ التصحيح</Button></DialogActions>
       </Dialog>
       <Dialog open={allocationCancel !== null} onClose={() => !saving && setAllocationCancel(null)} fullWidth maxWidth="sm">
-        <DialogTitle>إلغاء التخصيص</DialogTitle>
-        <DialogContent dividers><Typography sx={{ mb: 2 }}>سيتم إلغاء هذا التخصيص وتحديث المبلغ المتاح للتخصيص دون إنشاء دفعة جديدة. السبب مطلوب.</Typography><TextField required fullWidth multiline minRows={2} label="سبب الإلغاء" value={allocationCancelReason} onChange={(e) => setAllocationCancelReason(e.target.value)} /></DialogContent>
+        <DialogTitle>إلغاء التخصيص التمويلي</DialogTitle>
+        <DialogContent dividers><Typography sx={{ mb: 2 }}>سيتم إلغاء هذا التخصيص التمويلي وتحرير السعة المتاحة للتخصيص دون إنشاء دفعة جديدة أو حركة نقدية. سبب الإلغاء مطلوب للتدقيق.</Typography><TextField required fullWidth multiline minRows={2} label="سبب الإلغاء (مطلوب)" value={allocationCancelReason} onChange={(e) => setAllocationCancelReason(e.target.value)} /></DialogContent>
         <DialogActions><Button onClick={() => setAllocationCancel(null)}>تراجع</Button><Button color="error" variant="contained" disabled={saving || !allocationCancelReason.trim()} onClick={() => void confirmAllocationCancel()}>تأكيد الإلغاء</Button></DialogActions>
       </Dialog>
       <Dialog open={Boolean(previewFile)} onClose={closePreview} fullWidth maxWidth="lg">

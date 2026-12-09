@@ -36,6 +36,7 @@ import { IconPaperclip, IconPlus, IconTrash, IconX } from '@tabler/icons-react';
 import { useParams } from 'react-router-dom';
 import AttachmentGallery from 'ui-component/emg/AttachmentGallery';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
+import OperationFinancialActions from 'ui-component/emg/OperationFinancialActions';
 import SmartEntryAdvisor from 'ui-component/emg/SmartEntryAdvisor';
 import {
   createEmgConcrete,
@@ -146,13 +147,13 @@ export default function EmgConcrete() {
     setPendingDelete(record);
   };
 
-  const confirmDeleteRecord = async (reason?: string) => {
+  const confirmDeleteRecord = async (reason?: string, previewStateVersion?: string) => {
     const record = pendingDelete;
     if (!record || !reason?.trim()) return;
     setPendingDelete(null);
     setMessage(null);
     try {
-      await deleteEmgTransaction('concrete', record.id, reason.trim());
+      await deleteEmgTransaction('concrete', record.id, reason.trim(), previewStateVersion);
       setMessage({ severity: 'success', text: 'تم إلغاء سجل الخرسانة ماليًا مع الاحتفاظ بسجل التدقيق وتحديث الأرصدة.' });
       await invalidateEmgFinancialCaches().catch(() => undefined);
       load();
@@ -415,9 +416,20 @@ export default function EmgConcrete() {
                     </TableCell>
                     <TableCell align="center"><WorkStatusChip status={record.status} /></TableCell>
                     <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
-                      <Stack direction="row" spacing={0.5} justifyContent="center">
+                      <Stack direction="row" spacing={0.5} justifyContent="center" flexWrap="wrap" useFlexGap>
+                        <OperationFinancialActions
+                          projectId={record.projectId}
+                          entityType="concrete"
+                          entityId={record.id}
+                          description={record.description || record.concreteType || `خرسانة #${record.id}`}
+                          totalAmount={record.totalAmount}
+                          status={record.status}
+                          supplierId={record.supplierId}
+                          partyName={record.supplierName || undefined}
+                          onMutated={load}
+                        />
                         <Button size="small" onClick={() => setAttachmentTarget(record.id)} startIcon={<IconPaperclip size={14} />}>المرفقات</Button>
-                        <Button size="small" color="error" onClick={() => void deleteRecord(record)} startIcon={<IconTrash size={14} />}>إلغاء</Button>
+                        {record.status !== 'ملغى' && <Button size="small" color="error" onClick={() => void deleteRecord(record)} startIcon={<IconTrash size={14} />}>إلغاء</Button>}
                       </Stack>
                     </TableCell>
                   </TableRow>
@@ -440,12 +452,13 @@ export default function EmgConcrete() {
       </Dialog>
       <ConfirmDialog
         open={Boolean(pendingDelete)}
-        title="تأكيد إلغاء سجل الخرسانة"
-        message="سيتم تنفيذ إلغاء مالي مدقق لهذا السجل وإخراجه من الأرصدة المرحّلة مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟"
-        confirmLabel="تأكيد الإلغاء"
+        title="إلغاء الحركة بالكامل"
+        message="سيتم إلغاء الحركة وعكس جميع آثارها المحاسبية والارتباطات الخاصة بها تلقائياً."
+        confirmLabel="إلغاء الحركة بالكامل"
         requireReason
+        impactTarget={pendingDelete ? { entityType: 'concrete', entityId: pendingDelete.id } : null}
         onCancel={() => setPendingDelete(null)}
-        onConfirm={(reason) => void confirmDeleteRecord(reason)}
+        onConfirm={(reason, stateVersion) => void confirmDeleteRecord(reason, stateVersion)}
       />
     </>
   );

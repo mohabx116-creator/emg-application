@@ -54,6 +54,13 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<int?>("SiteMovementId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("SourceEntityId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SourceEntityType")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -71,6 +78,8 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.HasIndex("SiteMovementId");
 
                     b.HasIndex("SupplierPaymentId");
+
+                    b.HasIndex("SourceEntityType", "SourceEntityId");
 
                     b.ToTable("advance_allocations", (string)null);
                 });

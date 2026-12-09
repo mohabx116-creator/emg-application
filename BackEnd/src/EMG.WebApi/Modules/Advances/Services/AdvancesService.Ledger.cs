@@ -66,6 +66,14 @@ public sealed partial class AdvancesService
                 p.PaymentSource == "مالك مباشر" && (p.Status == "مرحّل" || p.Status == "معتمد"))
             .Select(p => new DirectFundingRow(p.Id,p.ProjectId,p.Project.Name,"سداد المالك لحركة الموقع",p.PaymentSource,p.PaymentDate,
                 p.Amount,p.Currency,p.Reference ?? "")).ToListAsync(ct));
+        var directRefunds = await db.FinancialResolutions.AsNoTracking()
+            .Where(r => ids.Contains(r.ProjectId) && (normalizedCurrency == null || r.Currency == normalizedCurrency) &&
+                r.ResolutionType == "refund" && r.Status == "فعّال" && r.RecipientType == "direct-owner")
+            .OrderBy(r => r.Id)
+            .Select(r => new { r.Id, r.ProjectId, r.ResolutionDate, r.Amount, r.Currency, r.Reference, r.Reason })
+            .ToListAsync(ct);
+        directFunding.AddRange(directRefunds.Select(r => new DirectFundingRow(r.Id, r.ProjectId, accessible[r.ProjectId],
+            "استرداد مباشر للمالك", r.Reason, r.ResolutionDate, -r.Amount, r.Currency, r.Reference ?? "")));
         var accounts = new FinalAccountsService(db);
         var totals = new List<AdvanceCurrencyTotal>();
         var warnings = new List<string>();
@@ -177,7 +185,11 @@ public sealed partial class AdvancesService
             .OrderBy(a => a.Id)
             .Select(a => new ProjectAllocationEntry(a.AdvancePayment.ProjectId, a.AdvancePayment.Currency,
                 new AllocationSummary(a.Id, a.AdvancePaymentId, a.SiteMovementId, a.SupplierPaymentId,
-                    a.AccountCategory, a.Amount, a.AllocationDate, a.Notes ?? ""), null))
+                    a.AccountCategory, a.Amount, a.AllocationDate, a.Notes ?? "")
+                {
+                    SourceEntityType = a.SourceEntityType,
+                    SourceEntityId = a.SourceEntityId
+                }, null))
             .ToListAsync(ct);
         allocations.AddRange(components.Where(r => r.IsAllocation).Select(r =>
             new ProjectAllocationEntry(r.ProjectId, r.Currency, null, r)));

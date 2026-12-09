@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Box } from '@mui/material';
 import type { EmgProjectPartyAccount } from 'api/emg';
 import useAuth from 'hooks/useAuth';
+import DirectOperationSettlementDialog, { type DirectSettlementContext } from 'ui-component/emg/DirectOperationSettlementDialog';
 import ProjectPartyAccountView, { type ProjectPartyExtraTab } from './ProjectPartyAccountView';
 import SupplierMaterialReservationsPanel from './SupplierMaterialReservationsPanel';
 import SupplierDetails from '../SupplierDetails';
@@ -19,21 +20,71 @@ export default function SupplierProjectAccountPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [activeTab, setActiveTab] = useState('ledger');
   const [account, setAccount] = useState<EmgProjectPartyAccount | null>(null);
+  const [settlementContext, setSettlementContext] = useState<DirectSettlementContext | null>(null);
+  const consumedActionRef = useRef<string | null>(null);
 
+  // Entity-change initialization ONLY (never tied to searchParams)
   useEffect(() => {
     setAccount(null);
-    setActiveTab(searchParams.get('action') === 'settle' ? 'payments' : 'ledger');
-    if (searchParams.get('action') === 'settle') {
-      const next = new URLSearchParams(searchParams);
-      next.delete('action');
-      setSearchParams(next, { replace: true });
-    }
-  }, [sId, pId, searchParams, setSearchParams]);
+    setActiveTab('ledger');
+    setSettlementContext(null);
+    consumedActionRef.current = null;
+  }, [sId, pId]);
 
   const handleRefresh = useCallback(() => setRefreshKey((k) => k + 1), []);
   const handleAccountLoaded = useCallback((loaded: EmgProjectPartyAccount | null) => setAccount(loaded), []);
 
   const validAccount = account && account.partyId === sId && account.projectId === pId ? account : null;
+
+  // One-time action consumption ONLY after account loads & authorization is verified
+  useEffect(() => {
+    const action = searchParams.get('action');
+    if (action !== 'settle' || !validAccount) return;
+    const sourceEntityType = searchParams.get('sourceEntityType');
+    const sourceEntityId = Number(searchParams.get('sourceEntityId') || 0) || null;
+    const invoiceId = Number(searchParams.get('invoiceId') || 0) || null;
+    const supplyId = Number(searchParams.get('supplyId') || 0) || null;
+    const currency = searchParams.get('currency') || 'EGP';
+    const actionKey = `${sId}:${pId}:${action}:${sourceEntityType || ''}:${sourceEntityId || ''}:${invoiceId || ''}:${supplyId || ''}`;
+    if (consumedActionRef.current === actionKey) return;
+    consumedActionRef.current = actionKey;
+
+    if (canPay) {
+      const matchedItem = validAccount.items.find(
+        (item) =>
+          (invoiceId && item.sourceType === 'supplier-invoice' && item.sourceId === invoiceId) ||
+          (supplyId && item.sourceType === 'supplier-supply' && item.sourceId === supplyId) ||
+          (sourceEntityType && sourceEntityId && item.sourceType === sourceEntityType && item.sourceId === sourceEntityId)
+      );
+      const currencySummary = validAccount.current.find((c) => c.currency === currency) ?? validAccount.current[0];
+      setSettlementContext({
+        kind: 'supplier',
+        projectId: pId,
+        partyId: sId,
+        partyName: validAccount.partyName,
+        description: matchedItem
+          ? `${matchedItem.reference || matchedItem.sourceType} #${matchedItem.sourceId}`
+          : invoiceId
+            ? `فاتورة مورد #${invoiceId}`
+            : supplyId
+              ? `توريدة مورد #${supplyId}`
+              : `التزام مورد #${sourceEntityId || ''}`,
+        currency,
+        totalAmount: matchedItem?.amount,
+        outstandingAmount: matchedItem
+          ? Math.max(0, matchedItem.obligationEffect - matchedItem.settlementEffect) || matchedItem.amount
+          : currencySummary?.outstandingLiability ?? undefined,
+        invoiceId,
+        supplyId,
+        sourceEntityType,
+        sourceEntityId
+      });
+    }
+
+    const next = new URLSearchParams(searchParams);
+    next.delete('action');
+    setSearchParams(next, { replace: true });
+  }, [validAccount, canPay, sId, pId, searchParams, setSearchParams]);
 
   const extraTabs = useMemo<ProjectPartyExtraTab[]>(() => {
     if (!validAccount) return [];
@@ -112,6 +163,12 @@ export default function SupplierProjectAccountPage() {
         onActiveTabChange={setActiveTab}
         extraTabs={extraTabs}
         onAccountLoaded={handleAccountLoaded}
+      />
+      <DirectOperationSettlementDialog
+        open={Boolean(settlementContext)}
+        context={settlementContext}
+        onClose={() => setSettlementContext(null)}
+        onSettled={handleRefresh}
       />
     </Box>
   );

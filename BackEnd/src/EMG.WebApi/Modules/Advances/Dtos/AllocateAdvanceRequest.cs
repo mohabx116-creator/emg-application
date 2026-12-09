@@ -7,7 +7,9 @@ public sealed record AllocateAdvanceRequest(
     DateTime? AllocationDate,
     string? Notes,
     string? AccountCategory = null,
-    string? Currency = null);
+    string? Currency = null,
+    string? SourceEntityType = null,
+    int? SourceEntityId = null);
 
 public sealed record CorrectAllocationRequest(decimal Amount, string AccountCategory, string? Notes);
 public sealed record CancelAllocationRequest(string Reason);

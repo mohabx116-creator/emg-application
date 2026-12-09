@@ -416,6 +416,62 @@ public sealed class FinancialResolutionTests
         Assert.Contains(await db.SecurityAuditLogs.ToListAsync(), item => item.EntityType == "advance-allocation" && item.Action == "advance-allocation.cancelled");
     }
 
+    [Fact]
+    public async Task ResolutionDateNormalizationHandlesDateOnlyUtcOmittedAndInvalidInputs()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = NewDb(connection);
+        var project = new Project { Name = "Resolution date QA", Code = "REV02E1B-DATE" };
+        var supplier = new Supplier { Name = "Date QA supplier" };
+        db.AddRange(project, supplier);
+        await db.SaveChangesAsync();
+        var payment = new SupplierPayment
+        {
+            ProjectId = project.Id, SupplierId = supplier.Id, Amount = 100000m,
+            PaymentSource = "مالك مباشر", Status = "مرحّل", PaymentDate = new DateTime(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc)
+        };
+        db.SupplierPayments.Add(payment);
+        await db.SaveChangesAsync();
+
+        var service = new FinancialResolutionService(db);
+
+        // 1. Date-only input (Kind=Unspecified, as produced by System.Text.Json for "2026-12-08")
+        var dateOnlyRequest = JsonSerializer.Deserialize<FinancialResolutionRequest>(
+            """{"resolutionType":"refund","amount":10000,"currency":"EGP","reason":"date-only","resolutionDate":"2026-12-08","reference":"DATE-ONLY-1","directOwnerRecipient":true}""",
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        Assert.Equal(DateTimeKind.Unspecified, dateOnlyRequest.ResolutionDate!.Value.Kind);
+        var r1 = await service.CreateAsync("supplier-payment", payment.Id, dateOnlyRequest, 7, true, true, default);
+        Assert.NotNull(r1);
+        var saved1 = await db.FinancialResolutions.SingleAsync(item => item.Id == r1!.ResolutionId);
+        Assert.Equal(new DateTime(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc), saved1.ResolutionDate);
+        Assert.Equal(DateTimeKind.Utc, saved1.ResolutionDate.Kind);
+
+        // 2. Explicit UTC input ("2026-12-08T00:00:00Z")
+        var utcRequest = JsonSerializer.Deserialize<FinancialResolutionRequest>(
+            """{"resolutionType":"refund","amount":10000,"currency":"EGP","reason":"utc","resolutionDate":"2026-12-08T00:00:00Z","reference":"UTC-1","directOwnerRecipient":true}""",
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        var r2 = await service.CreateAsync("supplier-payment", payment.Id, utcRequest, 7, true, true, default);
+        Assert.NotNull(r2);
+        var saved2 = await db.FinancialResolutions.SingleAsync(item => item.Id == r2!.ResolutionId);
+        Assert.Equal(new DateTime(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc), saved2.ResolutionDate);
+        Assert.Equal(DateTimeKind.Utc, saved2.ResolutionDate.Kind);
+
+        // 3. Omitted resolution date (null)
+        var r3 = await service.CreateAsync("supplier-payment", payment.Id,
+            new FinancialResolutionRequest("refund", 10000m, "EGP", "omitted", null, "OMIT-1", null, true),
+            7, true, true, default);
+        Assert.NotNull(r3);
+        var saved3 = await db.FinancialResolutions.SingleAsync(item => item.Id == r3!.ResolutionId);
+        Assert.Equal(DateTime.UtcNow.Date, saved3.ResolutionDate);
+        Assert.Equal(DateTimeKind.Utc, saved3.ResolutionDate.Kind);
+
+        // 4. Invalid out-of-range date input (rejected via TransactionValidationException, never HTTP 500)
+        await Assert.ThrowsAsync<TransactionValidationException>(() => service.CreateAsync("supplier-payment", payment.Id,
+            new FinancialResolutionRequest("refund", 10000m, "EGP", "invalid-date", default(DateTime), "BAD-1", null, true),
+            7, true, true, default));
+    }
+
     private static EmgDbContext NewDb(SqliteConnection connection)
     {
         var options = new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options;

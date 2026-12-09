@@ -428,5 +428,6 @@ public sealed class XlsxExportIntegrityTests
             throw new XlsxExportCapacityException(sheet: "اختبار", actual: 2, capacity: 1);
         public Task<OperationalAuditSummary?> GetOperationalAuditAsync(int projectId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<OperationalAuditSummary?>(null);
         public Task<HistoricalProjectReport?> GetHistoricalProjectReportAsync(int projectId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<HistoricalProjectReport?>(null);
+        public Task<FinishingWorkbookProjection?> GetFinishingWorkbookProjectionAsync(int projectId, DateOnly? from, DateOnly? to, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<FinishingWorkbookProjection?>(null);
     }
 }

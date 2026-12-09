@@ -92,10 +92,10 @@ public sealed partial class PartyAccountsController
                 ($"العملة — {current.Currency} — المبالغ المستردة", cash?.ActualRefunded ?? 0m), ($"العملة — {current.Currency} — صافي المدفوع النقدي", cash?.NetCashPaid ?? 0m),
                 ($"العملة — {current.Currency} — الرصيد الدائن المتاح", current.AvailableCredit), ($"العملة — {current.Currency} — علينا", current.OwedByCompany), ($"العملة — {current.Currency} — لينا", current.OwedToCompany)
             };
-            var reservationPosition = account.Items.Where(i => (i.Category is "reservations" or "reservation-deliveries") && i.Currency == current.Currency).ToArray();
-            var funded = reservationPosition.Where(i => i.Category == "reservations").Sum(i => i.Amount);
-            var consumed = reservationPosition.Where(i => i.Category == "reservation-deliveries" && (i.Status is "مرحّل" or "معتمد")).Sum(i => i.Amount);
-            summary = [..summary, ($"العملة — {current.Currency} — تمويل الحجز المقيد", funded), ($"العملة — {current.Currency} — المستهلك من الحجز", consumed), ($"العملة — {current.Currency} — الرصيد المقيد المتبقي", funded - consumed)];
+            var reservationPosition = all.Where(i => (i.SourceType is "supplier-reservation" or "supplier-reservation-delivery") && i.Currency == current.Currency).ToArray();
+            var funded = reservationPosition.Where(i => i.SourceType == "supplier-reservation" && i.Status != "ملغى").Sum(i => i.Amount);
+            var consumed = reservationPosition.Where(i => i.SourceType == "supplier-reservation-delivery" && (i.Status is "مرحّل" or "معتمد")).Sum(i => i.Amount);
+            summary = [..summary, ($"العملة — {current.Currency} — تمويل الحجز المقيد", funded), ($"العملة — {current.Currency} — المستهلك من الحجز", consumed), ($"العملة — {current.Currency} — الرصيد المقيد المتبقي", current.RestrictedAdvanceBalance)];
             foreach (var item in summary) { sheet.Cell(row,1).Value = item.Label; sheet.Cell(row,2).Value = item.Value; row++; }
         }
         row++;
@@ -146,17 +146,20 @@ public sealed partial class PartyAccountsController
         {
             foreach (var obligation in (await suppliers.GetObligationsAsync(id,actor,await db.HasGlobalProjectAccessAsync(actor,"suppliers.view",ct),ct)).Where(o => o.ProjectId == projectId && o.SourceEntityType != "supplier-supply"))
                 Add(obligation.SourceEntityType,obligation.SourceEntityId,obligation.Currency,obligation.ObligationDate,obligation.Status,"obligations",obligation.TotalAmount,obligation.TotalAmount);
-            foreach (var supply in await db.SupplierSupplies.AsNoTracking().Where(s => s.SupplierId == id && s.ProjectId == projectId).ToListAsync(ct))
+            var supplies = await db.SupplierSupplies.AsNoTracking().Where(s => s.SupplierId == id && s.ProjectId == projectId).ToListAsync(ct);
+            var supplyIds = supplies.Select(s => s.Id).ToHashSet();
+            foreach (var supply in supplies)
                 Add("supplier-supply",supply.Id,"EGP",supply.SupplyDate,supply.Status,"obligations",supply.TotalAmount,supply.Status is "مرحّل" or "معتمد" ? supply.TotalAmount : 0);
             foreach (var reservationPayment in await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == id && p.ProjectId == projectId && p.SourceEntityType == "supplier-reservation").ToListAsync(ct))
-                Add("supplier-reservation-funding", reservationPayment.Id, "EGP", reservationPayment.PaymentDate, reservationPayment.Status, "reservations", reservationPayment.Amount, 0, 0, reservationPayment.Status is "مرحّل" or "معتمد" ? reservationPayment.Amount : 0);
+                Add("supplier-reservation-funding", reservationPayment.Id, "EGP", reservationPayment.PaymentDate, reservationPayment.Status, "reservation-funding", reservationPayment.Amount, 0, 0, reservationPayment.Status is "مرحّل" or "معتمد" ? reservationPayment.Amount : 0);
             foreach (var reservation in await db.SupplierMaterialReservations.AsNoTracking().Include(r => r.Deliveries).Where(r => r.SupplierId == id && r.ProjectId == projectId).ToListAsync(ct))
             {
                 rows.Add(new("supplier-reservation", reservation.Id, id, projectId, reservation.Currency, DateOnly.FromDateTime(reservation.BusinessDate), reservation.Status, "reservations", reservation.OriginalFundedAmount, 0, 0, 0, "supplier-reservation", reservation.Id, reservation.ReservationNumber));
                 foreach (var delivery in reservation.Deliveries.Where(d => d.Status is "للمراجعة" or "مرحّل" or "معتمد"))
                 {
                     var posted = delivery.Status is "مرحّل" or "معتمد";
-                    rows.Add(new("supplier-reservation-delivery", delivery.Id, id, projectId, reservation.Currency, DateOnly.FromDateTime(reservation.BusinessDate), delivery.Status, "reservation-deliveries", delivery.Amount, posted ? delivery.Amount : 0, posted ? delivery.Amount : 0, 0, "supplier-supply", delivery.SupplierSupplyId, reservation.ReservationNumber));
+                    var hasLinkedSupply = supplyIds.Contains(delivery.SupplierSupplyId);
+                    rows.Add(new("supplier-reservation-delivery", delivery.Id, id, projectId, reservation.Currency, DateOnly.FromDateTime(reservation.BusinessDate), delivery.Status, "reservation-deliveries", delivery.Amount, posted && !hasLinkedSupply ? delivery.Amount : 0, posted ? delivery.Amount : 0, 0, "supplier-supply", delivery.SupplierSupplyId, reservation.ReservationNumber));
                 }
             }
             foreach (var payment in await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == id && p.ProjectId == projectId && p.SourceEntityType != "supplier-reservation").ToListAsync(ct))
@@ -210,7 +213,9 @@ public sealed partial class PartyAccountsController
         foreach (var resolution in await db.FinancialResolutions.AsNoTracking().Where(r => r.ProjectId == projectId && r.PartyId == id && r.PartyType == (contractor ? "contractor" : "supplier") && (!contractor || r.OriginalPaymentEntityType != "supplier-reservation")).ToListAsync(ct))
         {
             var active = resolution.Status == "فعّال";
-            var settlement = active ? resolution.ResolutionType switch { "refund" or "credit" => -resolution.Amount, "credit-consumption" => resolution.Amount, _ => 0m } : 0m;
+            var settlement = active && resolution.OriginalPaymentEntityType != "supplier-reservation"
+                ? resolution.ResolutionType switch { "refund" or "credit" => -resolution.Amount, "credit-consumption" => resolution.Amount, _ => 0m }
+                : 0m;
             Add("financial-resolution",resolution.Id,resolution.Currency,resolution.ResolutionDate,resolution.Status,resolution.ResolutionType,resolution.Amount,0,settlement,active && resolution.ResolutionType == "refund" ? -resolution.Amount : 0);
             rows[^1] = rows[^1] with { RelatedSourceType = resolution.TargetEntityType ?? resolution.OriginalPaymentEntityType, RelatedSourceId = resolution.TargetEntityId ?? resolution.OriginalPaymentEntityId, Reference = resolution.Reference };
         }

@@ -93,6 +93,9 @@ export type EmgFinalAccount = {
     directOwnerFunding?: number;
     recognizedFunding?: number | null;
     clientBalance?: number | null;
+    recognizedWorks?: number;
+    allocatedReceiptFunding?: number;
+    recognizedSectionFunding?: number | null;
   }>;
   financialWarnings?: string[];
   historicalFundingUnknown?: boolean;
@@ -667,10 +670,22 @@ export type EmgAdvanceAllocation = {
   advancePaymentId: number;
   siteMovementId: number | null;
   supplierPaymentId: number | null;
+  sourceEntityType?: string | null;
+  sourceEntityId?: number | null;
   accountCategory: string;
   amount: number;
   allocationDate: string;
   notes: string;
+};
+
+export type EmgAdvanceAllocationTarget = {
+  kind: string;
+  id: number;
+  description: string;
+  currency: string;
+  amount: number;
+  remaining: number;
+  accountCategory?: string | null;
 };
 export type EmgAttendance = {
   id: number;
@@ -1161,6 +1176,43 @@ export async function getEmgSteel(projectId: number): Promise<EmgSteel[]> {
 export async function createEmgSteel(payload: Record<string, unknown>): Promise<EmgSteel> {
   return (await axios.post<EmgSteel>('/api/steel', payload)).data;
 }
+export type EmgAdvanceLiquidityDetail = {
+  recognizedOwnerFunding: number | null;
+  officeReceipts: number;
+  engineerReceipts: number;
+  unattributedReceipts: number;
+  directOwnerSettlements: number;
+  activeAllocations: number;
+  unallocatedReceiptCapacity: number | null;
+  recognizedWorks: number;
+  effectiveSettlements: number;
+  actualOutgoingPayments: number;
+  actualRefundsToOffice: number;
+  actualRefundsToEngineers: number;
+  totalActualCustodyRefunds: number;
+  netActualCustodyExpenditure: number;
+  restrictedMaterialReservationBalance: number;
+  officeCash: number;
+  engineerCash: number;
+  combinedConfirmedCustody: number;
+  clientAccountingBalance: number | null;
+  officeFeeEntitlement: number;
+  officeFeePayments: number;
+  outstandingSupplierObligations: number | null;
+  outstandingContractorObligations: number | null;
+  unrestrictedPartyCredit: number | null;
+  historicalFundingUnknown: boolean;
+  warnings: string[];
+  engineerCustodyPositions?: Record<string, number> | null;
+};
+export type EmgAdvanceCurrencyTotal = {
+  currency: string;
+  works: number;
+  payments: number | null;
+  allocated: number | null;
+  cashBalance: number | null;
+  liquidity?: EmgAdvanceLiquidityDetail | null;
+};
 export type EmgAdvanceLedger = {
   fundingEntries: Array<{ kind: 'advance' | 'historical' | 'direct'; advance: EmgAdvance | null;
     historical: EmgAdvanceLedger['historical'][number] | null; direct: EmgAdvanceLedger['directFunding'][number] | null }>;
@@ -1171,11 +1223,18 @@ export type EmgAdvanceLedger = {
   historical: Array<{ id: number; projectId: number; projectName: string; workbook: string; sheet: string; cell: string;
     date: string | null; description: string; category: string; amount: number; currency: string; basis: string;
     fundsProject: boolean; isAllocation: boolean; receiptId: number | null }>;
-  totals: Array<{ currency: string; works: number; payments: number | null; allocated: number | null; cashBalance: number | null }>;
+  totals: EmgAdvanceCurrencyTotal[];
   warnings: string[];
 };
-export async function getEmgAdvanceLedger(projectId?: number): Promise<EmgAdvanceLedger> {
-  const { data } = await axios.get<EmgAdvanceLedger>('/api/advances/ledger', { params: { projectId } });
+export async function getEmgAdvanceLedger(
+  projectId?: number,
+  currency?: 'EGP' | 'USD' | '',
+  signal?: AbortSignal
+): Promise<EmgAdvanceLedger> {
+  const params: Record<string, string | number> = {};
+  if (projectId) params.projectId = projectId;
+  if (currency) params.currency = currency;
+  const { data } = await axios.get<EmgAdvanceLedger>('/api/advances/ledger', { params, signal });
   if (!Array.isArray(data.fundingEntries) || !Array.isArray(data.allocationEntries)) throw new Error('تعذر تحميل دفتر الدفعات المحدث.');
   return data;
 }
@@ -1193,6 +1252,9 @@ export async function getEmgAdvance(id: number): Promise<EmgAdvance> {
 }
 export async function getEmgAdvanceAllocations(id: number): Promise<EmgAdvanceAllocation[]> {
   return (await axios.get<EmgAdvanceAllocation[]>(`/api/advances/${id}/allocations`)).data;
+}
+export async function getEmgAdvanceAllocationTargets(id: number): Promise<EmgAdvanceAllocationTarget[]> {
+  return (await axios.get<EmgAdvanceAllocationTarget[]>(`/api/advances/${id}/allocation-targets`)).data;
 }
 export async function allocateEmgAdvance(id: number, payload: Record<string, unknown>): Promise<EmgAdvanceAllocation> {
   return (await axios.post<EmgAdvanceAllocation>(`/api/advances/${id}/allocations`, payload)).data;

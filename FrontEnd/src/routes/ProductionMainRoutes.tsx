@@ -72,7 +72,7 @@ const ProductionMainRoutes = {
     { path: '/emg/contractor-statements', element: guard(['suppliers.view'], <ContractorStatements />) },
     { path: '/emg/contractors/:contractorId', element: guard(['suppliers.view'], <ContractorAccount />) },
     { path: '/emg/contractors/:contractorId/projects/:projectId', element: guard(['suppliers.view'], <ContractorProjectAccount />) },
-    { path: '/emg/advances', element: guard(['advances.manage', 'advances.view'], <ActiveProjectRedirect section="advances" />) },
+    { path: '/emg/advances', element: guard(['advances.manage', 'advances.view'], <Advances />) },
     { path: '/emg/advances/:advanceId', element: guard(['advances.manage', 'advances.view'], <AdvanceDetails />) },
     { path: '/emg/attendance', element: guard(['attendance.manage', 'attendance.view'], <Attendance />) },
     { path: '/emg/notifications', element: guard(['notifications.view'], <Notifications />) },

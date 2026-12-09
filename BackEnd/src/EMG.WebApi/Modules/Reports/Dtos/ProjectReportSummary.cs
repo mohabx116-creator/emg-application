@@ -22,9 +22,11 @@ public sealed record ProjectReportSummary(
     public IReadOnlyList<HistoricalSettlementDetail> HistoricalSettlements { get; init; } = [];
     public IReadOnlyList<ProjectContractorPaymentRow> ContractorPayments { get; init; } = [];
     public IReadOnlyList<ProjectSiteMovementSettlementRow> SiteMovementSettlements { get; init; } = [];
+    public IReadOnlyList<ProjectDirectOwnerSettlementRow> DirectOwnerSettlements { get; init; } = [];
 }
 
 public sealed record ProjectScheduleRow(DateTime? Date, string Category, decimal Amount, string Currency, string Narrative, string Reference);
+public sealed record ProjectDirectOwnerSettlementRow(int ProjectId, DateTime Date, string Category, string Party, string SourceEntityType, int SourceEntityId, decimal Amount, string Currency, string Narrative, string Reference);
 public sealed record ProjectFundingDetail(string Sheet, string Cell, string Stream, string Basis, string Category, string Currency, decimal Amount, DateTime? Date, string Narrative);
 public sealed record HistoricalWorkDetail(string Sheet, string Cell, string Family, string Category, string Currency,
     decimal Amount, DateTime? Date, string Description, string Party, string Unit, decimal? Quantity, decimal? Rate, decimal? Progress);

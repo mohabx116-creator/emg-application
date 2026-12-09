@@ -90,6 +90,7 @@ import {
 import { invalidateEmgFinancialCaches, useEmgProjectsCache } from 'hooks/useEmgData';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import FinancialResolutionDialog, { type FinancialResolutionSuccess } from 'ui-component/emg/FinancialResolutionDialog';
+import OperationFinancialActions from 'ui-component/emg/OperationFinancialActions';
 import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 
 type DraftLineInput = {
@@ -208,6 +209,7 @@ export default function ContractorStatements({
   const [editPaymentDate, setEditPaymentDate] = useState(getLocalIsoDate());
   const [editPaymentReference, setEditPaymentReference] = useState('');
   const [pendingCancelPayment, setPendingCancelPayment] = useState<EmgContractorPayment | null>(null);
+  const [pendingCancelStatement, setPendingCancelStatement] = useState<EmgContractorStatement | null>(null);
   const [resolutionPayment, setResolutionPayment] = useState<EmgContractorPayment | null>(null);
   const [resolutionStatement, setResolutionStatement] = useState<EmgContractorStatement | null>(null);
   const [resolutionMode, setResolutionMode] = useState<'deduction' | 'work' | 'cancel' | 'credit'>('cancel');
@@ -1241,11 +1243,28 @@ export default function ContractorStatements({
                             </Typography>
                           </Box>
                           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                            <OperationFinancialActions
+                              projectId={stmt.projectId}
+                              entityType="contractor-statement"
+                              entityId={stmt.id}
+                              description={`كشف مقاول #${stmt.id}`}
+                              totalAmount={stmt.netAmount}
+                              outstandingAmount={Math.max(0, stmt.netAmount - stmt.previousPaymentsAmount)}
+                              currency={stmt.currency}
+                              status={stmt.status}
+                              contractorId={stmt.contractorId}
+                              onMutated={() => void load(true)}
+                            />
                             {stmt.status === 'مسودة' && <Button size="small" variant="outlined" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'إرسال')} sx={{ borderRadius: 2, fontWeight: 700 }}>إرسال للمراجعة</Button>}
                             {stmt.status === 'للمراجعة' && <Button size="small" variant="outlined" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'اعتماد')} sx={{ borderRadius: 2, fontWeight: 700 }}>اعتماد</Button>}
                             {stmt.status === 'معتمد' && <Button size="small" variant="outlined" color="success" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'ترحيل')} sx={{ borderRadius: 2, fontWeight: 700 }}>ترحيل</Button>}
                             {isFinanciallyEffectiveStatement(stmt.status) && canCorrectPayment && <Button size="small" variant="outlined" disabled={saving} onClick={() => openStatementResolution(stmt, 'deduction')} sx={{ borderRadius: 2, fontWeight: 700 }}>تصحيح الخصم</Button>}
                             {isFinanciallyEffectiveStatement(stmt.status) && canCorrectPayment && stmt.lines.some(line => line.sourceEntityType === 'site-movement') && <Button size="small" variant="outlined" disabled={saving} onClick={() => openStatementResolution(stmt, 'work')} sx={{ borderRadius: 2, fontWeight: 700 }}>تصحيح العمل المصدر</Button>}
+                            {canCancelPayment && stmt.status !== 'ملغى' && (
+                              <Button size="small" variant="outlined" color="error" disabled={saving} onClick={() => setPendingCancelStatement(stmt)} startIcon={<IconTrash size={14} />} sx={{ borderRadius: 2, fontWeight: 700 }}>
+                                إلغاء الحركة بالكامل
+                              </Button>
+                            )}
                             {isFinanciallyEffectiveStatement(stmt.status) && stmt.previousPaymentsAmount > 0 && <Button size="small" variant="outlined" color="error" disabled={!canCancelPayment || saving} onClick={() => openStatementResolution(stmt, 'cancel')} sx={{ borderRadius: 2, fontWeight: 700 }}>إلغاء بحل مالي</Button>}
                             {['مسودة', 'للمراجعة', 'معتمد'].includes(stmt.status) && <Button size="small" variant="text" color="error" disabled={!canManage || saving} onClick={() => void changeStatementStatus(stmt, 'إلغاء')} sx={{ borderRadius: 2, fontWeight: 700 }}>إلغاء</Button>}
                             <Button size="small" variant="outlined" startIcon={<IconPaperclip size={16} />} onClick={() => void openAttachments('contractor-statement', stmt.id, `مرفقات كشف المقاول #${stmt.id}`)} sx={{ borderRadius: 2, fontWeight: 700 }}>
@@ -1646,6 +1665,33 @@ export default function ContractorStatements({
         message="سيتم تنفيذ إلغاء مالي مدقق لهذه الدفعة وإعادة احتساب رصيد المقاول والمشروع مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟"
         onCancel={() => setPendingCancelPayment(null)}
         onConfirm={() => void confirmCancelPayment()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingCancelStatement)}
+        title="إلغاء الحركة بالكامل"
+        message="سيتم إلغاء الحركة وعكس جميع آثارها المحاسبية والارتباطات الخاصة بها تلقائياً."
+        confirmLabel="إلغاء الحركة بالكامل"
+        requireReason
+        loading={saving}
+        impactTarget={pendingCancelStatement ? { entityType: 'contractor-statement', entityId: pendingCancelStatement.id } : null}
+        onCancel={() => !saving && setPendingCancelStatement(null)}
+        onConfirm={async (reason, stateVersion) => {
+          const target = pendingCancelStatement;
+          if (!target || !reason?.trim()) return;
+          setSaving(true);
+          try {
+            await deleteEmgTransaction('contractor-statement', target.id, reason.trim(), stateVersion);
+            setPendingCancelStatement(null);
+            setMessage('تم إلغاء الحركة وعكس جميع آثارها المحاسبية والارتباطات الخاصة بها تلقائياً.');
+            await invalidateEmgFinancialCaches().catch(() => undefined);
+            await load(true);
+          } catch (err: any) {
+            setError(err?.response?.data?.message || err?.message || 'تعذر إلغاء كشف المقاول.');
+          } finally {
+            setSaving(false);
+          }
+        }}
       />
 
       <Dialog open={!!editPayment} onClose={() => !saving && setEditPayment(null)} fullWidth maxWidth="xs" fullScreen={downSM}>

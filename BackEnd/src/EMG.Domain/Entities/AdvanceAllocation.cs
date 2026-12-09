@@ -9,6 +9,8 @@ public sealed class AdvanceAllocation
     public SiteMovement? SiteMovement { get; set; }
     public int? SupplierPaymentId { get; set; }
     public SupplierPayment? SupplierPayment { get; set; }
+    public string? SourceEntityType { get; set; }
+    public int? SourceEntityId { get; set; }
     public string AccountCategory { get; set; } = "غير محدد";
     public decimal Amount { get; set; }
     public DateTime AllocationDate { get; set; } = DateTime.UtcNow.Date;

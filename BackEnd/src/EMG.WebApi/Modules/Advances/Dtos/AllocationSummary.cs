@@ -8,4 +8,8 @@ public sealed record AllocationSummary(
     string AccountCategory,
     decimal Amount,
     DateTime AllocationDate,
-    string Notes);
+    string Notes)
+{
+    public string? SourceEntityType { get; init; }
+    public int? SourceEntityId { get; init; }
+}

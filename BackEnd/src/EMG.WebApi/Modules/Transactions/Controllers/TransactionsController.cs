@@ -31,7 +31,10 @@ public sealed class TransactionsController(ITransactionCorrectionService service
     {
         try
         {
-            var result = await service.PreviewAsync(entityType, entityId, request.Values, CurrentUserId(), GlobalAccess(), await HasPermissionAsync("transactions.correct"), cancellationToken);
+            var canCorrect = await HasPermissionAsync("transactions.correct");
+            var canCancel = await HasPermissionAsync("transactions.cancel");
+            var permissionCode = canCorrect ? "transactions.correct" : "transactions.cancel";
+            var result = await service.PreviewAsync(entityType, entityId, request.Values, CurrentUserId(), GlobalAccess(), canCorrect || canCancel, cancellationToken, permissionCode);
             return result is null ? Forbid() : Ok(result);
         }
         catch (TransactionValidationException exception) { return UnprocessableEntity(new { message = exception.Message, checks = exception.Errors }); }

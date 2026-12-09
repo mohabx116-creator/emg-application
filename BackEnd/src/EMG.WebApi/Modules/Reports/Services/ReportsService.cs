@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using EMG.Api.Modules.Advances.Dtos;
 using EMG.Api.Modules.Advances.Services;
 using EMG.Api.Modules.FinalAccounts.Dtos;
 using EMG.Api.Modules.Reports.Dtos;
@@ -12,7 +13,7 @@ using EMG.Api.Modules.Contractors.Services;
 
 namespace EMG.Api.Modules.Reports.Services;
 
-public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalAccountsService,
+public sealed partial class ReportsService(EmgDbContext db, IFinalAccountsService finalAccountsService,
     ISuppliersService? suppliers = null, IContractorStatementService? contractors = null) : IReportsService
 {
     public async Task<HistoricalProjectReport?> GetHistoricalProjectReportAsync(int projectId, int? userId, bool isAdmin, CancellationToken cancellationToken)
@@ -43,6 +44,12 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
     }
 
     public async Task<ProjectReportSummary?> GetProjectReportAsync(int projectId, int? userId, bool isAdmin, CancellationToken cancellationToken)
+    {
+        var pair = await GetProjectReportWithLedgerAsync(projectId, userId, isAdmin, cancellationToken);
+        return pair?.Report;
+    }
+
+    private async Task<(ProjectReportSummary Report, AdvanceLedger Ledger)?> GetProjectReportWithLedgerAsync(int projectId, int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
         var finalAccount = await finalAccountsService.GetAsync(projectId, userId, isAdmin, cancellationToken);
         if (finalAccount is null) return null;
@@ -84,7 +91,11 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
         var steels = await db.SteelRecords.AsNoTracking().Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل")).OrderBy(item => item.Id)
             .Select(item => new ProjectWorkRow(item.Id, item.OperationDate, item.Supplier == null ? string.Empty : item.Supplier.Name, item.AccountCategory, item.SteelType ?? item.OperationType, item.Description, item.Unit, item.Quantity, item.UnitPrice, item.TotalAmount, item.BarDiameter ?? string.Empty, item.Grade ?? string.Empty, item.DeliveryNoteNumber ?? string.Empty, item.Status, item.Notes ?? string.Empty)).ToListAsync(cancellationToken);
         var finishings = await db.FinishingRecords.AsNoTracking().Where(item => item.ProjectId == projectId && (item.Status == "معتمد" || item.Status == "مرحّل")).OrderBy(item => item.Id)
-            .Select(item => new ProjectWorkRow(item.Id, item.WorkDate, item.Supplier == null ? string.Empty : item.Supplier.Name, item.AccountCategory, item.WorkType, item.Description, item.Unit, item.Quantity, item.UnitPrice, item.TotalAmount, item.AreaName ?? string.Empty, string.Empty, string.Empty, item.Status, item.Notes ?? string.Empty)).ToListAsync(cancellationToken);
+            .Select(item => new ProjectWorkRow(item.Id, item.WorkDate,
+                item.Supplier != null ? item.Supplier.Name : (item.Contractor != null ? item.Contractor.Name : string.Empty),
+                item.AccountCategory, item.WorkType, item.Description, item.Unit, item.Quantity, item.UnitPrice, item.TotalAmount, item.AreaName ?? string.Empty,
+                item.SupplierId.HasValue ? "supplier" : (item.ContractorId.HasValue ? "contractor" : string.Empty),
+                string.Empty, item.Status, item.Notes ?? string.Empty)).ToListAsync(cancellationToken);
         var recovered = await db.HistoricalWorkLines.AsNoTracking().Where(w => w.Batch.ProjectId == projectId)
             .OrderBy(w => w.Sheet).ThenBy(w => w.SourceRow).ThenBy(w => w.Cell).ToListAsync(cancellationToken);
         // The source row retains its original date, category and narrative even when linked
@@ -131,7 +142,13 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
         {
             { Advance: { } r } => new ProjectScheduleRow(r.PaymentDate, "دفعة عميل", r.Amount, r.Currency, r.Notes, r.Reference),
             { Historical: { } h } => new ProjectScheduleRow(h.Date, h.Category, h.Amount, h.Currency, h.Description, $"{h.Sheet}!{h.Cell}"),
-            { Direct: { } d } => new ProjectScheduleRow(d.Date, d.Source, d.Amount, d.Currency, d.Party, d.Reference),
+            { Direct: { } d } => new ProjectScheduleRow(
+                d.Date,
+                d.Amount < 0m ? "استرداد مباشر للمالك" : "سداد مباشر من المالك",
+                d.Amount,
+                d.Currency,
+                string.IsNullOrWhiteSpace(d.Party) ? d.Source : $"{d.Source} — {d.Party}",
+                d.Reference),
             _ => throw new InvalidDataException("Missing recognized funding row.")
         }).ToList();
         var allocations = ledger.AllocationEntries.Select(entry => entry switch
@@ -142,7 +159,11 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
                 h.Amount, h.Currency, h.Description, $"{h.Sheet}!{h.Cell}"),
             _ => throw new InvalidDataException("Missing recognized allocation row.")
         }).ToList();
-        return new ProjectReportSummary(finalAccount, movements, advances, supplies, payments, excavations, concretes, steels, finishings) {
+        var directStatementRows = await new FinalAccountsService(db).ReadDirectOwnerStatementRowsAsync(projectId, cancellationToken);
+        var directOwnerSettlements = directStatementRows.Select(d => new ProjectDirectOwnerSettlementRow(
+            d.ProjectId, d.Date, d.Category, d.Party, d.SourceEntityType, d.SourceEntityId,
+            d.Amount, d.Currency, d.Narrative, d.Reference)).ToList();
+        var summary = new ProjectReportSummary(finalAccount, movements, advances, supplies, payments, excavations, concretes, steels, finishings) {
             ProjectType = await db.Projects.Where(p => p.Id == projectId).Select(p => p.ProjectType).SingleAsync(cancellationToken),
             ExecutionSections = await db.ProjectWorkCategories.Where(c => c.ProjectId == projectId && c.IsActive)
                 .OrderBy(c => c.Id).Select(c => c.Name).ToListAsync(cancellationToken),
@@ -160,8 +181,10 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
                 .Select(item => new ProjectFundingDetail(item.Sheet, item.Cell, item.Stream, item.Basis,
                     item.Category, item.Currency, item.Amount, item.SourceDate, item.Narrative))
                 .ToListAsync(cancellationToken),
-            SiteMovementSettlements = siteSettlements
+            SiteMovementSettlements = siteSettlements,
+            DirectOwnerSettlements = directOwnerSettlements
         };
+        return (summary, ledger);
     }
 
     public async Task<string?> ExportProjectMovementsCsvAsync(int projectId, int? userId, bool isAdmin, CancellationToken cancellationToken)
@@ -178,10 +201,17 @@ public sealed class ReportsService(EmgDbContext db, IFinalAccountsService finalA
 
     public async Task<byte[]?> ExportProjectWorkbookAsync(int projectId, int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
+        var projectType = await db.Projects.AsNoTracking()
+            .Where(p => p.Id == projectId)
+            .Select(p => p.ProjectType)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (projectType == EMG.Domain.Entities.ProjectTypeCatalog.Finishing)
+        {
+            var projection = await GetFinishingWorkbookProjectionAsync(projectId, null, null, userId, isAdmin, cancellationToken);
+            return projection is null ? null : FinishingWorkbookRenderer.Render(projection);
+        }
         var report = await GetProjectReportAsync(projectId, userId, isAdmin, cancellationToken);
         if (report is null) return null;
-        if (report.ProjectType == EMG.Domain.Entities.ProjectTypeCatalog.Finishing)
-            return FinishingReport.Build(report, null, null).Workbook();
         var audit = await GetOperationalAuditAsync(projectId, userId, isAdmin, cancellationToken);
         return XlsxBuilder.Build(report, audit);
     }

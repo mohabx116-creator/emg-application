@@ -37,6 +37,7 @@ import { IconCamera, IconPaperclip, IconPlus, IconTrash, IconX } from '@tabler/i
 import { useParams, useSearchParams } from 'react-router-dom';
 import AttachmentGallery from 'ui-component/emg/AttachmentGallery';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
+import OperationFinancialActions from 'ui-component/emg/OperationFinancialActions';
 import SmartEntryAdvisor from 'ui-component/emg/SmartEntryAdvisor';
 import {
   createEmgFinishing,
@@ -217,13 +218,13 @@ export default function EmgFinishing() {
     setPendingDelete(record);
   };
 
-  const confirmDeleteRecord = async (reason?: string) => {
+  const confirmDeleteRecord = async (reason?: string, previewStateVersion?: string) => {
     const record = pendingDelete;
     if (!record || !reason?.trim()) return;
     setPendingDelete(null);
     setMessage(null);
     try {
-      await deleteEmgTransaction('finishing', record.id, reason.trim());
+      await deleteEmgTransaction('finishing', record.id, reason.trim(), previewStateVersion);
       setMessage({ severity: 'success', text: 'تم إلغاء سجل التشطيبات ماليًا مع الاحتفاظ بسجل التدقيق وتحديث الأرصدة.' });
       await invalidateEmgFinancialCaches().catch(() => undefined);
       load();
@@ -568,15 +569,28 @@ export default function EmgFinishing() {
                           : `${record.quantity} ${record.unit} × ${record.unitPrice != null ? formatEmgMoney(record.unitPrice, '') : '—'}`}{' '}
                         · {record.areaName || '—'}
                       </Typography>
-                      <Stack direction="row" justifyContent="space-between" alignItems="center">
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" useFlexGap>
                         <WorkStatusChip status={record.status} />
-                        <Stack direction="row" spacing={0.75}>
+                        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                          <OperationFinancialActions
+                            projectId={record.projectId}
+                            entityType="finishing"
+                            entityId={record.id}
+                            description={record.description}
+                            totalAmount={record.totalAmount}
+                            status={record.status}
+                            supplierId={record.supplierId}
+                            partyName={record.supplierName || undefined}
+                            onMutated={load}
+                          />
                           <Button size="small" variant="outlined" onClick={() => setAttachmentTarget(record.id)} startIcon={<IconPaperclip size={14} />}>
                             المرفقات
                           </Button>
-                          <Button size="small" color="error" onClick={() => void deleteRecord(record)} startIcon={<IconTrash size={14} />}>
-                            إلغاء
-                          </Button>
+                          {record.status !== 'ملغى' && (
+                            <Button size="small" color="error" onClick={() => void deleteRecord(record)} startIcon={<IconTrash size={14} />}>
+                              إلغاء
+                            </Button>
+                          )}
                         </Stack>
                       </Stack>
                     </Stack>
@@ -650,13 +664,26 @@ export default function EmgFinishing() {
                         <WorkStatusChip status={record.status} />
                       </TableCell>
                       <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
-                        <Stack direction="row" spacing={0.5} justifyContent="center">
+                        <Stack direction="row" spacing={0.5} justifyContent="center" flexWrap="wrap" useFlexGap>
+                          <OperationFinancialActions
+                            projectId={record.projectId}
+                            entityType="finishing"
+                            entityId={record.id}
+                            description={record.description}
+                            totalAmount={record.totalAmount}
+                            status={record.status}
+                            supplierId={record.supplierId}
+                            partyName={record.supplierName || undefined}
+                            onMutated={load}
+                          />
                           <Button size="small" onClick={() => setAttachmentTarget(record.id)} startIcon={<IconPaperclip size={14} />}>
                             المرفقات
                           </Button>
-                          <Button size="small" color="error" onClick={() => void deleteRecord(record)} startIcon={<IconTrash size={14} />}>
-                            إلغاء
-                          </Button>
+                          {record.status !== 'ملغى' && (
+                            <Button size="small" color="error" onClick={() => void deleteRecord(record)} startIcon={<IconTrash size={14} />}>
+                              إلغاء
+                            </Button>
+                          )}
                         </Stack>
                       </TableCell>
                     </TableRow>
@@ -679,12 +706,13 @@ export default function EmgFinishing() {
       </Dialog>
       <ConfirmDialog
         open={Boolean(pendingDelete)}
-        title="تأكيد إلغاء سجل التشطيبات"
-        message="سيتم تنفيذ إلغاء مالي مدقق لهذا السجل وإخراجه من الأرصدة المرحّلة مع الاحتفاظ بالمرفقات وسجل التدقيق. هل تريد المتابعة؟"
-        confirmLabel="تأكيد الإلغاء"
+        title="إلغاء الحركة بالكامل"
+        message="سيتم إلغاء الحركة وعكس جميع آثارها المحاسبية والارتباطات الخاصة بها تلقائياً."
+        confirmLabel="إلغاء الحركة بالكامل"
         requireReason
+        impactTarget={pendingDelete ? { entityType: 'finishing', entityId: pendingDelete.id } : null}
         onCancel={() => setPendingDelete(null)}
-        onConfirm={(reason) => void confirmDeleteRecord(reason)}
+        onConfirm={(reason, stateVersion) => void confirmDeleteRecord(reason, stateVersion)}
       />
     </>
   );

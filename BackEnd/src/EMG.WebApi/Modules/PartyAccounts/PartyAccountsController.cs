@@ -125,7 +125,7 @@ public sealed partial class PartyAccountsController(EmgDbContext db, ISuppliersS
                     var obligation = obligations.Where(o => o.ProjectId == key.Item1 && o.Currency == key.Item2).Sum(o => o.TotalAmount) + history.Where(h => h.ProjectId == key.Item1 && h.Currency == key.Item2).Sum(h => h.Amount)
                         + site.Where(m => m.ProjectId == key.Item1 && m.Currency == key.Item2).Sum(m => m.TotalAmount);
                     var paid = payments.Where(p => p.ProjectId == key.Item1 && key.Item2 == "EGP").Sum(p => p.Amount) + reservationDeliveries.Where(d => d.Reservation.ProjectId == key.Item1 && d.Reservation.Currency == key.Item2).Sum(d => d.Amount) + settlements.Where(h => h.ProjectId == key.Item1 && h.Currency == key.Item2).Sum(h => h.Amount)
-                        - rs.Where(r => r.ResolutionType is "refund" or "credit").Sum(r => r.Amount) + rs.Where(r => r.ResolutionType == "credit-consumption").Sum(r => r.Amount);
+                        - rs.Where(r => r.ResolutionType is "refund" or "credit" && r.OriginalPaymentEntityType != "supplier-reservation").Sum(r => r.Amount) + rs.Where(r => r.ResolutionType == "credit-consumption").Sum(r => r.Amount);
                     var activeReservations = reservations.Where(r => r.ProjectId == key.Item1 && r.Currency == key.Item2).ToArray();
                     result.Add(new(party.Id, party.Name, key.Item1, projects[key.Item1], key.Item2, obligation, paid, Math.Max(0, obligation - paid),
                         rs.Where(r => r.ResolutionType == "credit").Sum(r => r.RemainingAmount), Math.Max(0, paid - obligation),

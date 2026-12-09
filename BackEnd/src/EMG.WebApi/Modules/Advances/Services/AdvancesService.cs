@@ -76,15 +76,48 @@ public sealed partial class AdvancesService(EmgDbContext db, ISuppliersService? 
         if (advance is null) return [];
         return await db.AdvanceAllocations.AsNoTracking().Where(item => item.AdvancePaymentId == advanceId && item.Status == "فعّال")
             .OrderByDescending(item => item.AllocationDate).Select(item => new AllocationSummary(
-                item.Id, item.AdvancePaymentId, item.SiteMovementId, item.SupplierPaymentId, item.AccountCategory, item.Amount, item.AllocationDate, item.Notes ?? string.Empty)).ToListAsync(cancellationToken);
+                item.Id, item.AdvancePaymentId, item.SiteMovementId, item.SupplierPaymentId, item.AccountCategory, item.Amount, item.AllocationDate, item.Notes ?? string.Empty)
+            {
+                SourceEntityType = item.SourceEntityType,
+                SourceEntityId = item.SourceEntityId
+            }).ToListAsync(cancellationToken);
     }
 
     public async Task<AllocationSummary?> AllocateAsync(int advanceId, AllocateAdvanceRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
+        var normalizedSourceType = string.IsNullOrWhiteSpace(request.SourceEntityType) ? null : request.SourceEntityType.Trim().ToLowerInvariant();
+        int? siteMovementId = request.SiteMovementId;
+        int? supplierPaymentId = request.SupplierPaymentId;
+        string? sourceEntityType = normalizedSourceType;
+        int? sourceEntityId = request.SourceEntityId;
+
+        if ((sourceEntityType is null) != (sourceEntityId is null)) return null;
+        if (sourceEntityType is "site-movement" or "movement" && sourceEntityId is int linkedMovementId)
+        {
+            siteMovementId ??= linkedMovementId;
+            sourceEntityType = null;
+            sourceEntityId = null;
+        }
+        else if (sourceEntityType == "supplier-invoice" && sourceEntityId is int linkedInvoiceId)
+        {
+            var invMovementId = await db.SupplierInvoices.AsNoTracking()
+                .Where(i => i.Id == linkedInvoiceId && i.Status != "ملغى")
+                .Select(i => i.SiteMovementId)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (invMovementId is null) return null;
+            siteMovementId = invMovementId;
+            sourceEntityType = null;
+            sourceEntityId = null;
+        }
+
+        var targetCount = (siteMovementId.HasValue ? 1 : 0) + (supplierPaymentId.HasValue ? 1 : 0) + (sourceEntityId.HasValue ? 1 : 0);
+        if (targetCount > 1) return null;
+        if (sourceEntityType is not null && sourceEntityType is not ("excavation" or "concrete" or "steel" or "finishing" or "supplier-supply")) return null;
+
         var category = string.IsNullOrWhiteSpace(request.AccountCategory) ? "غير محدد" : request.AccountCategory.Trim();
         if (request.Amount <= 0 || request.Amount > MaxPersistedAmount || request.Amount != decimal.Round(request.Amount, 2) ||
-            (request.SiteMovementId is not null && request.SupplierPaymentId is not null) ||
-            (request.SiteMovementId is null && request.SupplierPaymentId is null && category == "غير محدد") || !AccountCategories.Contains(category)) return null;
+            (targetCount == 0 && category == "غير محدد") ||
+            (!AccountCategories.Contains(category) && targetCount == 0)) return null;
 
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         try
@@ -99,21 +132,26 @@ public sealed partial class AdvancesService(EmgDbContext db, ISuppliersService? 
             var alreadyAllocatedToAdvance = await db.AdvanceAllocations.Where(item => item.AdvancePaymentId == advanceId && item.Status == "فعّال").SumAsync(item => item.Amount, cancellationToken);
             if (request.Amount > advance.Amount - alreadyAllocatedToAdvance) return null;
 
-            if ((request.SiteMovementId ?? request.SupplierPaymentId) is int targetId)
+            if (targetCount == 1)
             {
-                // Different receipts can fund the same invoice through its movement or a supplier payment.
+                // Different receipts can fund the same operation or invoice through its movement or a supplier payment.
                 // Serialize target validation across receipts in this project. The receipt lock above still applies.
                 if (db.Database.IsNpgsql())
                     await db.Database.ExecuteSqlInterpolatedAsync(
                         $"SELECT pg_advisory_xact_lock(hashtext('emg.advance-allocation'), {advance.ProjectId})", cancellationToken);
-                var kind = request.SiteMovementId.HasValue ? "movement" : "supplier";
+                var kind = siteMovementId.HasValue ? "movement" : supplierPaymentId.HasValue ? "supplier" : sourceEntityType!;
+                var targetId = siteMovementId ?? supplierPaymentId ?? sourceEntityId!.Value;
                 var targets = await ReadTargetsAsync(advance, cancellationToken);
                 var target = targets.SingleOrDefault(item => item.Kind == kind && item.Id == targetId);
                 if (target == null || request.Amount > target.Remaining) return null;
+                if (category == "غير محدد" && !string.IsNullOrWhiteSpace(target.AccountCategory) && AccountCategories.Contains(target.AccountCategory))
+                    category = target.AccountCategory;
             }
+            if (!AccountCategories.Contains(category)) return null;
             var allocation = new AdvanceAllocation
             {
-                AdvancePaymentId = advanceId, SiteMovementId = request.SiteMovementId, SupplierPaymentId = request.SupplierPaymentId,
+                AdvancePaymentId = advanceId, SiteMovementId = siteMovementId, SupplierPaymentId = supplierPaymentId,
+                SourceEntityType = sourceEntityType, SourceEntityId = sourceEntityId,
                 AccountCategory = category,
                 Amount = request.Amount, AllocationDate = request.AllocationDate is null ? DateTime.UtcNow.Date : DateTime.SpecifyKind(request.AllocationDate.Value.Date, DateTimeKind.Utc), Notes = request.Notes?.Trim()
             };
@@ -125,11 +163,15 @@ public sealed partial class AdvancesService(EmgDbContext db, ISuppliersService? 
                 Action = "advance-allocation.created",
                 EntityType = "advance-allocation",
                 EntityId = allocation.Id,
-                Details = System.Text.Json.JsonSerializer.Serialize(new { allocation.AdvancePaymentId, allocation.Amount, allocation.AccountCategory, allocation.SiteMovementId, allocation.SupplierPaymentId })
+                Details = System.Text.Json.JsonSerializer.Serialize(new { allocation.AdvancePaymentId, allocation.Amount, allocation.AccountCategory, allocation.SiteMovementId, allocation.SupplierPaymentId, allocation.SourceEntityType, allocation.SourceEntityId })
             });
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
-            return new AllocationSummary(allocation.Id, advanceId, allocation.SiteMovementId, allocation.SupplierPaymentId, allocation.AccountCategory, allocation.Amount, allocation.AllocationDate, allocation.Notes ?? string.Empty);
+            return new AllocationSummary(allocation.Id, advanceId, allocation.SiteMovementId, allocation.SupplierPaymentId, allocation.AccountCategory, allocation.Amount, allocation.AllocationDate, allocation.Notes ?? string.Empty)
+            {
+                SourceEntityType = allocation.SourceEntityType,
+                SourceEntityId = allocation.SourceEntityId
+            };
         }
         catch
         {
@@ -148,11 +190,11 @@ public sealed partial class AdvancesService(EmgDbContext db, ISuppliersService? 
         if (advance is null || allocation is null || advance.Status is not ("معتمد" or "مرحّل")) return null;
         var otherAllocated = await db.AdvanceAllocations.Where(item => item.AdvancePaymentId == advanceId && item.Status == "فعّال" && item.Id != allocationId).SumAsync(item => item.Amount, cancellationToken);
         if (request.Amount > advance.Amount - otherAllocated) return null;
-        if ((allocation.SiteMovementId ?? allocation.SupplierPaymentId) is int targetId)
+        if ((allocation.SiteMovementId ?? allocation.SupplierPaymentId ?? allocation.SourceEntityId) is int targetId)
         {
             if (db.Database.IsNpgsql())
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext('emg.advance-allocation'), {advance.ProjectId})", cancellationToken);
-            var kind = allocation.SiteMovementId.HasValue ? "movement" : "supplier";
+            var kind = allocation.SiteMovementId.HasValue ? "movement" : allocation.SupplierPaymentId.HasValue ? "supplier" : allocation.SourceEntityType!;
             var target = (await ReadTargetsAsync(advance, cancellationToken)).SingleOrDefault(item => item.Kind == kind && item.Id == targetId);
             if (target is null || request.Amount > target.Remaining + allocation.Amount) return null;
         }
@@ -163,7 +205,11 @@ public sealed partial class AdvancesService(EmgDbContext db, ISuppliersService? 
         db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog { UserId = userId, Action = "advance-allocation.corrected", EntityType = "advance-allocation", EntityId = allocation.Id, Details = System.Text.Json.JsonSerializer.Serialize(new { BeforeAmount = before, AfterAmount = request.Amount, Reason = request.Notes }) });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new AllocationSummary(allocation.Id, allocation.AdvancePaymentId, allocation.SiteMovementId, allocation.SupplierPaymentId, allocation.AccountCategory, allocation.Amount, allocation.AllocationDate, allocation.Notes ?? string.Empty);
+        return new AllocationSummary(allocation.Id, allocation.AdvancePaymentId, allocation.SiteMovementId, allocation.SupplierPaymentId, allocation.AccountCategory, allocation.Amount, allocation.AllocationDate, allocation.Notes ?? string.Empty)
+        {
+            SourceEntityType = allocation.SourceEntityType,
+            SourceEntityId = allocation.SourceEntityId
+        };
     }
 
     public async Task<bool> CancelAllocationAsync(int advanceId, int allocationId, string reason, int? userId, bool isAdmin, CancellationToken cancellationToken)

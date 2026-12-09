@@ -18,10 +18,17 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             .ToListAsync(cancellationToken);
         var payments = await db.SupplierPayments.AsNoTracking()
             .Where(item => (item.Status == "معتمد" || item.Status == "مرحّل") &&
+                item.SourceEntityType != "supplier-reservation" &&
                 (item.SupplyId == null || item.Supply == null || item.Supply.Status != "ملغى") && (globalAccess ||
                 item.ProjectId.HasValue && projectIds.Contains(item.ProjectId.Value) ||
                 item.ProjectId == null && item.Supply != null && projectIds.Contains(item.Supply.ProjectId)))
             .ToListAsync(cancellationToken);
+        var reservationDeliveries = await db.SupplierMaterialReservationDeliveries.AsNoTracking()
+            .Where(d => (d.Status == "معتمد" || d.Status == "مرحّل") &&
+                (globalAccess || projectIds.Contains(d.Reservation.ProjectId)))
+            .GroupBy(d => d.Reservation.SupplierId)
+            .Select(group => new { SupplierId = group.Key, Amount = group.Sum(d => d.Amount) })
+            .ToDictionaryAsync(item => item.SupplierId, item => decimal.Round(item.Amount, 2), cancellationToken);
         var specializedSupplies = new List<(int SupplierId, decimal Amount)>();
         specializedSupplies.AddRange((await db.ExcavationRecords.AsNoTracking()
             .Where(item => item.SupplierId != null && (item.Status == "معتمد" || item.Status == "مرحّل") && (globalAccess || projectIds.Contains(item.ProjectId)))
@@ -60,9 +67,14 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             .GroupBy(item => item.PartyId)
             .Select(group => new { SupplierId = group.Key, Amount = group.Sum(item => item.Amount) })
             .ToDictionaryAsync(item => item.SupplierId, item => item.Amount, cancellationToken);
+        var paymentDeductions = await LoadSupplierPaymentDeductionsAsync(
+            payments.Select(payment => payment.Id).ToArray(),
+            includeReallocation: false,
+            cancellationToken);
         var visibleSupplierIds = suppliers.Where(item => globalAccess ||
                 supplies.Any(row => row.SupplierId == item.Id) ||
                 payments.Any(row => row.SupplierId == item.Id) ||
+                reservationDeliveries.ContainsKey(item.Id) ||
                 creditApplied.ContainsKey(item.Id) ||
                 specializedSupplies.Any(row => row.SupplierId == item.Id) ||
                 historicalWorks.ContainsKey(item.Id) ||
@@ -76,7 +88,8 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             var historical = historicalWorks.GetValueOrDefault(item.Id);
             var specialized = specializedSupplies.Where(supply => supply.SupplierId == item.Id).ToList();
             var totalSupplies = supplierSupplies.Sum(supply => supply.TotalAmount) + specialized.Sum(supply => supply.Amount) + (historical?.Amount ?? 0m);
-            var totalPaid = supplierPayments.Sum(payment => payment.Amount) + settled.GetValueOrDefault(item.Id) + creditApplied.GetValueOrDefault(item.Id);
+            var netSupplierPayments = supplierPayments.Sum(payment => Math.Max(0m, payment.Amount - paymentDeductions.GetValueOrDefault(payment.Id)));
+            var totalPaid = decimal.Round(netSupplierPayments + reservationDeliveries.GetValueOrDefault(item.Id) + settled.GetValueOrDefault(item.Id) + creditApplied.GetValueOrDefault(item.Id), 2);
             return new SupplierSummary(item.Id, item.Name, item.SupplierType, item.Phone ?? string.Empty,
                 item.TaxNumber ?? string.Empty, item.Notes ?? string.Empty, item.IsActive,
                 supplierSupplies.Count + specialized.Count + (historical?.Count ?? 0), totalSupplies, totalPaid, totalSupplies - totalPaid);
@@ -236,11 +249,17 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
     {
         var effective = new[] { "معتمد", "مرحّل" };
         var assigned = db.UserProjectAssignments.Where(a => a.IsActive && a.UserId == userId).Select(a => a.ProjectId);
-        var paidBySource = await db.SupplierPayments.AsNoTracking()
-            .Where(p => p.SupplierId == supplierId && p.SourceEntityType != null && p.SourceEntityId != null && effective.Contains(p.Status))
-            .GroupBy(p => new { Type = p.SourceEntityType!, Id = p.SourceEntityId!.Value })
-            .Select(g => new { g.Key.Type, g.Key.Id, Paid = g.Sum(x => x.Amount) })
-            .ToDictionaryAsync(x => (x.Type, x.Id), x => decimal.Round(x.Paid, 2), cancellationToken);
+        var sourcePayments = await db.SupplierPayments.AsNoTracking()
+            .Where(p => p.SupplierId == supplierId && p.SourceEntityType != null && p.SourceEntityId != null && p.SourceEntityType != "supplier-reservation" && effective.Contains(p.Status))
+            .Select(p => new { p.Id, Type = p.SourceEntityType!, SourceId = p.SourceEntityId!.Value, p.Amount })
+            .ToListAsync(cancellationToken);
+        var sourcePaymentDeductions = await LoadSupplierPaymentDeductionsAsync(
+            sourcePayments.Select(p => p.Id).ToArray(),
+            includeReallocation: false,
+            cancellationToken);
+        var paidBySource = sourcePayments
+            .GroupBy(p => (p.Type, p.SourceId))
+            .ToDictionary(g => g.Key, g => decimal.Round(g.Sum(x => Math.Max(0m, x.Amount - sourcePaymentDeductions.GetValueOrDefault(x.Id))), 2));
 
         var rows = new List<SupplierObligationSummary>();
 
@@ -292,16 +311,101 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         var (reallocatedOut, reallocatedIn) = await LoadSupplyReallocationAdjustmentsAsync(supplierId, cancellationToken);
         var supplies = await db.SupplierSupplies.AsNoTracking()
             .Where(item => item.SupplierId == supplierId && effective.Contains(item.Status) && (globalAccess || assigned.Contains(item.ProjectId)))
-            .Select(item => new { item.Id, item.ProjectId, ProjectName = item.Project.Name, item.SupplyType, item.ItemName, item.Unit, item.Quantity, item.UnitPrice, item.TotalAmount, item.SupplyDate, item.Status })
+            .OrderBy(item => item.Id)
+            .Select(item => new { item.Id, item.InvoiceId, item.ProjectId, ProjectName = item.Project.Name, item.SupplyType, item.ItemName, item.Unit, item.Quantity, item.UnitPrice, item.TotalAmount, item.SupplyDate, item.Status })
             .ToListAsync(cancellationToken);
+        var supplyIds = supplies.Select(item => item.Id).ToArray();
+        var invoiceIds = supplies.Where(item => item.InvoiceId.HasValue).Select(item => item.InvoiceId!.Value).Distinct().ToArray();
+
+        var directSupplyPayments = supplyIds.Length == 0
+            ? []
+            : await db.SupplierPayments.AsNoTracking()
+                .Where(payment => payment.SupplierId == supplierId && payment.SupplyId != null && supplyIds.Contains(payment.SupplyId.Value) && effective.Contains(payment.Status))
+                .Select(payment => new { payment.Id, SupplyId = payment.SupplyId!.Value, payment.Amount })
+                .ToListAsync(cancellationToken);
+        var directSupplyDeductions = await LoadSupplierPaymentDeductionsAsync(
+            directSupplyPayments.Select(payment => payment.Id).ToArray(),
+            includeReallocation: false,
+            cancellationToken);
+        var directPaidBySupply = directSupplyPayments
+            .GroupBy(payment => payment.SupplyId)
+            .ToDictionary(
+                group => group.Key,
+                group => decimal.Round(group.Sum(payment => Math.Max(0m, payment.Amount - directSupplyDeductions.GetValueOrDefault(payment.Id))), 2));
+        var reservationDeliveryBySupply = supplyIds.Length == 0
+            ? new Dictionary<int, decimal>()
+            : await db.SupplierMaterialReservationDeliveries.AsNoTracking()
+                .Where(d => supplyIds.Contains(d.SupplierSupplyId) &&
+                    d.Reservation.SupplierId == supplierId &&
+                    effective.Contains(d.Status))
+                .GroupBy(d => d.SupplierSupplyId)
+                .Select(group => new { SupplyId = group.Key, Amount = group.Sum(d => d.Amount) })
+                .ToDictionaryAsync(item => item.SupplyId, item => decimal.Round(item.Amount, 2), cancellationToken);
+
+        var paidBySupplyId = new Dictionary<int, decimal>(supplies.Count);
         foreach (var item in supplies)
         {
-            var paid = await db.SupplierPayments.AsNoTracking().Where(payment => payment.SupplyId == item.Id && effective.Contains(payment.Status)).SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0m;
-            paid += reallocatedIn.GetValueOrDefault(item.Id) - reallocatedOut.GetValueOrDefault(item.Id) + creditBySupply.GetValueOrDefault(item.Id);
+            var paid = directPaidBySupply.GetValueOrDefault(item.Id) + reservationDeliveryBySupply.GetValueOrDefault(item.Id) + reallocatedIn.GetValueOrDefault(item.Id) - reallocatedOut.GetValueOrDefault(item.Id) + creditBySupply.GetValueOrDefault(item.Id);
+            paidBySupplyId[item.Id] = decimal.Round(Math.Max(0m, paid), 2);
+        }
+
+        if (invoiceIds.Length > 0)
+        {
+            var invoiceLevelPayments = await db.SupplierPayments.AsNoTracking()
+                .Where(payment => payment.SupplierId == supplierId && payment.SupplyId == null && payment.InvoiceId != null && invoiceIds.Contains(payment.InvoiceId.Value) && effective.Contains(payment.Status))
+                .Select(payment => new { payment.Id, InvoiceId = payment.InvoiceId!.Value, payment.Amount })
+                .ToListAsync(cancellationToken);
+            if (invoiceLevelPayments.Count > 0)
+            {
+                var resolvedByPayment = await LoadSupplierPaymentDeductionsAsync(
+                    invoiceLevelPayments.Select(payment => payment.Id).ToArray(),
+                    includeReallocation: true,
+                    cancellationToken);
+
+                var invoicePools = invoiceLevelPayments
+                    .GroupBy(payment => payment.InvoiceId)
+                    .ToDictionary(
+                        group => group.Key,
+                        group => decimal.Round(Math.Max(0m, group.Sum(p => Math.Max(0m, p.Amount - resolvedByPayment.GetValueOrDefault(p.Id)))), 2));
+
+                foreach (var invoiceGroup in supplies.Where(item => item.InvoiceId.HasValue).GroupBy(item => item.InvoiceId!.Value))
+                {
+                    var remainingPool = invoicePools.GetValueOrDefault(invoiceGroup.Key);
+                    if (remainingPool <= 0m) continue;
+                    foreach (var item in invoiceGroup.OrderBy(s => s.Id))
+                    {
+                        if (remainingPool <= 0m) break;
+                        var capacity = Math.Max(0m, decimal.Round(item.TotalAmount - paidBySupplyId[item.Id], 2));
+                        if (capacity <= 0m) continue;
+                        var applied = Math.Min(remainingPool, capacity);
+                        paidBySupplyId[item.Id] = decimal.Round(paidBySupplyId[item.Id] + applied, 2);
+                        remainingPool = decimal.Round(remainingPool - applied, 2);
+                    }
+                }
+            }
+        }
+
+        foreach (var item in supplies)
+        {
+            var paid = paidBySupplyId[item.Id];
             rows.Add(new SupplierObligationSummary("supplier-supply", item.Id, item.ProjectId, item.ProjectName, item.SupplyType, item.ItemName, "EGP", "quantity", item.Quantity, item.UnitPrice, item.Unit, item.TotalAmount, paid, Math.Max(0m, decimal.Round(item.TotalAmount - paid, 2)), item.SupplyDate, item.Status));
         }
 
         return rows.OrderByDescending(r => r.ObligationDate).ThenByDescending(r => r.SourceEntityId).ToList();
+    }
+
+    private async Task<Dictionary<int, decimal>> LoadSupplierPaymentDeductionsAsync(IReadOnlyCollection<int> paymentIds, bool includeReallocation, CancellationToken cancellationToken)
+    {
+        if (paymentIds.Count == 0) return new();
+        return await db.FinancialResolutions.AsNoTracking()
+            .Where(item => item.OriginalPaymentEntityType == "supplier-payment" &&
+                paymentIds.Contains(item.OriginalPaymentEntityId) &&
+                item.Status == "فعّال" &&
+                (item.ResolutionType == "refund" || item.ResolutionType == "credit" ||
+                    includeReallocation && item.ResolutionType == "reallocation"))
+            .GroupBy(item => item.OriginalPaymentEntityId)
+            .Select(group => new { PaymentId = group.Key, Amount = group.Sum(item => item.Amount) })
+            .ToDictionaryAsync(item => item.PaymentId, item => decimal.Round(item.Amount, 2), cancellationToken);
     }
 
     private async Task<(Dictionary<int, decimal> Outgoing, Dictionary<int, decimal> Incoming)> LoadSupplyReallocationAdjustmentsAsync(int supplierId, CancellationToken cancellationToken)

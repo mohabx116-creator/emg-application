@@ -57,7 +57,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
             ReceivingCustodianId = request.ReceivingCustodianId, RecipientType = request.DirectOwnerRecipient ? "direct-owner" : request.ReceivingCustodianId is null ? "office" : "engineer",
             TargetEntityType = request.TargetEntityType, TargetEntityId = request.TargetEntityId,
             Reference = string.IsNullOrWhiteSpace(request.Reference) ? null : request.Reference.Trim(), Reason = request.Reason.Trim(), Evidence = request.Evidence,
-            ResolutionDate = request.ResolutionDate?.Date ?? DateTime.UtcNow.Date, CreatedByUserId = userId
+            ResolutionDate = NormalizeResolutionDate(request.ResolutionDate), CreatedByUserId = userId
         };
         db.FinancialResolutions.Add(resolution);
         if (request.ResolutionType == "reversal")
@@ -224,7 +224,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
                     PartyType = "supplier", PartyId = supply.SupplierId, Currency = "EGP", ResolutionType = item.ResolutionType, Amount = applied,
                     RemainingAmount = item.ResolutionType == "credit" ? applied : 0m, ReceivingCustodianId = item.ReceivingCustodianId,
                     RecipientType = item.DirectOwnerRecipient ? "direct-owner" : item.ReceivingCustodianId is null ? "office" : "engineer",
-                    Reference = item.Reference?.Trim(), Reason = item.Reason.Trim(), Evidence = item.Evidence, CreatedByUserId = userId
+                    Reference = item.Reference?.Trim(), Reason = item.Reason.Trim(), Evidence = item.Evidence, ResolutionDate = NormalizeResolutionDate(item.ResolutionDate), CreatedByUserId = userId
                 };
                 db.FinancialResolutions.Add(resolution);
                 if (item.ResolutionType == "credit") creditResolution ??= resolution;
@@ -280,7 +280,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
                 if (paymentIndex >= payments.Count) throw new TransactionValidationException(["حل الإلغاء يتجاوز الدفعات الفعلية."]);
                 var applied = Math.Min(left, paymentRemaining);
                 if (item.ResolutionType == "refund" && item.ReceivingCustodianId is int custodian && !await CustodyTransferReader.EligibleAsync(db, statement.ProjectId, custodian, ct)) throw new TransactionValidationException(["مستلم refund ليس أمين عهدة مؤهلًا للمشروع."]);
-                var resolution = new FinancialResolution { OriginalPaymentEntityType = "contractor-payment", OriginalPaymentEntityId = payments[paymentIndex].Id, ProjectId = statement.ProjectId, PartyType = "contractor", PartyId = statement.ContractorId, Currency = statement.Currency, ResolutionType = item.ResolutionType, Amount = applied, RemainingAmount = item.ResolutionType == "credit" ? applied : 0m, ReceivingCustodianId = item.ReceivingCustodianId, RecipientType = item.DirectOwnerRecipient ? "direct-owner" : item.ReceivingCustodianId is null ? "office" : "engineer", Reference = item.Reference?.Trim(), Reason = item.Reason.Trim(), Evidence = item.Evidence, ResolutionDate = item.ResolutionDate?.Date ?? DateTime.UtcNow.Date, CreatedByUserId = userId };
+                var resolution = new FinancialResolution { OriginalPaymentEntityType = "contractor-payment", OriginalPaymentEntityId = payments[paymentIndex].Id, ProjectId = statement.ProjectId, PartyType = "contractor", PartyId = statement.ContractorId, Currency = statement.Currency, ResolutionType = item.ResolutionType, Amount = applied, RemainingAmount = item.ResolutionType == "credit" ? applied : 0m, ReceivingCustodianId = item.ReceivingCustodianId, RecipientType = item.DirectOwnerRecipient ? "direct-owner" : item.ReceivingCustodianId is null ? "office" : "engineer", Reference = item.Reference?.Trim(), Reason = item.Reason.Trim(), Evidence = item.Evidence, ResolutionDate = NormalizeResolutionDate(item.ResolutionDate), CreatedByUserId = userId };
                 db.FinancialResolutions.Add(resolution); if (item.ResolutionType == "credit") creditResolution ??= resolution; if (item.ResolutionType == "refund") refundTotal += applied; else creditTotal += applied;
                 left -= applied; paymentRemaining -= applied;
                 if (paymentRemaining == 0m) { paymentIndex++; paymentRemaining = paymentIndex < payments.Count ? payments[paymentIndex].Amount - resolvedByPayment.GetValueOrDefault(payments[paymentIndex].Id) : 0m; }
@@ -324,6 +324,15 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
             .Select(r => new { r.Amount, r.TargetEntityId, r.OriginalPaymentEntityId }).ToListAsync(ct);
         return payments.Sum(p => p.Amount) - reallocations.Where(r => ids.Contains(r.OriginalPaymentEntityId) && r.TargetEntityId != supplyId).Sum(r => r.Amount) +
             reallocations.Where(r => r.TargetEntityId == supplyId && payments.All(p => p.Id != r.OriginalPaymentEntityId || p.SupplyId != supplyId)).Sum(r => r.Amount);
+    }
+
+    private static DateTime NormalizeResolutionDate(DateTime? value)
+    {
+        if (value is null) return DateTime.UtcNow.Date;
+        var raw = value.Value;
+        if (raw.Year < 1900 || raw.Year > 2200)
+            throw new TransactionValidationException(["تاريخ التسوية غير صالح."]);
+        return DateTime.SpecifyKind(raw.Date, DateTimeKind.Utc);
     }
 
     private static string Normalize(string type) => type.Trim().ToLowerInvariant() switch

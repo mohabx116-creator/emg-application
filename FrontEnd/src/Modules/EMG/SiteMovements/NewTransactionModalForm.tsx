@@ -221,7 +221,7 @@ export default function NewTransactionModalForm({
     return canCreateWorkCategory ? [ADD_WORK_CATEGORY_OPTION, ...categories] : categories;
   }, [workCategories, canCreateWorkCategory]);
 
-  // Supplier dropdown options with built-in "أخرى — إضافة جديد"
+  // Supplier dropdown options with top-pinned "إضافة مورد جديد"
   const supplierOptions = useMemo<PartyOption[]>(() => {
     const base: PartyOption[] = activeSuppliers.map((s) => ({
       id: String(s.id),
@@ -229,19 +229,19 @@ export default function NewTransactionModalForm({
       subtitle: s.supplierType || undefined
     }));
     if (canCreateSupplier) {
-      base.push({ id: ADD_NEW_SENTINEL, name: 'أخرى — إضافة جديد', isAddNew: true });
+      base.unshift({ id: ADD_NEW_SENTINEL, name: 'إضافة مورد جديد', isAddNew: true });
     }
     return base;
   }, [activeSuppliers, canCreateSupplier]);
 
-  // Contractor dropdown options with built-in "أخرى — إضافة جديد"
+  // Contractor dropdown options with top-pinned "إضافة مقاول جديد"
   const contractorOptions = useMemo<PartyOption[]>(() => {
     const base: PartyOption[] = activeContractors.map((c) => ({
       id: String(c.id),
       name: c.name
     }));
     if (canCreateSupplier) {
-      base.push({ id: ADD_NEW_SENTINEL, name: 'أخرى — إضافة جديد', isAddNew: true });
+      base.unshift({ id: ADD_NEW_SENTINEL, name: 'إضافة مقاول جديد', isAddNew: true });
     }
     return base;
   }, [activeContractors, canCreateSupplier]);
@@ -619,6 +619,16 @@ export default function NewTransactionModalForm({
                   size="small"
                   options={supplierOptions}
                   value={selectedSupplierOption}
+                  filterOptions={(options, state) => {
+                    const q = state.inputValue.trim().toLowerCase();
+                    const addOption = options.find((o) => o.isAddNew);
+                    const filtered = options.filter((o) => {
+                      if (o.isAddNew) return false;
+                      if (!q) return true;
+                      return o.name.toLowerCase().includes(q) || (o.subtitle?.toLowerCase().includes(q) ?? false);
+                    });
+                    return addOption ? [addOption, ...filtered] : filtered;
+                  }}
                   getOptionLabel={(option) => (option.subtitle ? `${option.name} · ${option.subtitle}` : option.name)}
                   isOptionEqualToValue={(a, b) => a.id === b.id}
                   onChange={(_, val) => {
@@ -667,6 +677,16 @@ export default function NewTransactionModalForm({
                   size="small"
                   options={contractorOptions}
                   value={selectedContractorOption}
+                  filterOptions={(options, state) => {
+                    const q = state.inputValue.trim().toLowerCase();
+                    const addOption = options.find((o) => o.isAddNew);
+                    const filtered = options.filter((o) => {
+                      if (o.isAddNew) return false;
+                      if (!q) return true;
+                      return o.name.toLowerCase().includes(q);
+                    });
+                    return addOption ? [addOption, ...filtered] : filtered;
+                  }}
                   getOptionLabel={(option) => option.name}
                   isOptionEqualToValue={(a, b) => a.id === b.id}
                   onChange={(_, val) => {

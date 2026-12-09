@@ -716,6 +716,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.ToTable("advance_allocations");
             entity.HasKey(item => item.Id);
             entity.Property(item => item.AccountCategory).HasMaxLength(120).IsRequired().HasDefaultValue("غير محدد");
+            entity.Property(item => item.SourceEntityType).HasMaxLength(40);
             entity.Property(item => item.Amount).HasPrecision(18, 2);
             entity.Property(item => item.Notes).HasMaxLength(1000);
             entity.Property(item => item.Status).HasMaxLength(40).IsRequired().HasDefaultValue("فعّال");
@@ -723,6 +724,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.HasOne(item => item.SiteMovement).WithMany().HasForeignKey(item => item.SiteMovementId).OnDelete(DeleteBehavior.SetNull);
             entity.HasOne(item => item.SupplierPayment).WithMany().HasForeignKey(item => item.SupplierPaymentId).OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(item => item.AdvancePaymentId);
+            entity.HasIndex(item => new { item.SourceEntityType, item.SourceEntityId });
         });
 
         modelBuilder.Entity<WorkflowAction>(entity =>

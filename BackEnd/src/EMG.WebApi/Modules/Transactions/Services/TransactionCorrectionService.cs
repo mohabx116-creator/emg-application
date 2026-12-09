@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace EMG.Api.Modules.Transactions.Services;
 
-public sealed class TransactionCorrectionService(EmgDbContext db) : ITransactionCorrectionService
+public sealed partial class TransactionCorrectionService(EmgDbContext db) : ITransactionCorrectionService
 {
     private static readonly IReadOnlyDictionary<string, string[]> EditableProperties = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
@@ -30,6 +30,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         ["contractor-statement"] = ["PeriodFrom", "PeriodTo", "DeductionsAmount", "SourceReference"],
         ["custody-transfer"] = ["Amount", "TransferDate", "Reference", "ShortfallEvidence"],
         ["office-fee-payment"] = ["Amount", "PaymentDate", "FundingSource", "Reference", "Notes"],
+        ["supplier-reservation-delivery"] = [],
         ["attendance"] = ["CheckInAtUtc", "CheckOutAtUtc", "Notes"]
     };
 
@@ -39,8 +40,72 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         var type = Normalize(entityType);
         if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
         var record = await FindAsync(type, entityId, cancellationToken);
-        if ((type == "supplier-supply" && record is SupplierSupply reservationSupply && reservationSupply.ReservationId is not null) ||
-            (type == "supplier-payment" && record is SupplierPayment reservationPayment && reservationPayment.SourceEntityType == "supplier-reservation")) return null;
+        if (record is null) return null;
+        if (type == "supplier-payment" && record is SupplierPayment reservationPayment && reservationPayment.SourceEntityType == "supplier-reservation") return null;
+        var isCancellationPreview = proposedValues.Count == 0;
+        if (isCancellationPreview)
+            (type, entityId, record) = await ResolveCanonicalCancelRootAsync(type, entityId, record, cancellationToken);
+        else if (type == "supplier-supply" && record is SupplierSupply reservationSupply && reservationSupply.ReservationId is not null)
+            return null;
+
+        if (type == "supplier-invoice" && record is SupplierInvoice invoice && invoice.Status != "ملغى" &&
+            await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken))
+        {
+            var invLines = await db.SupplierInvoiceLines.AsNoTracking()
+                .Where(l => l.InvoiceId == entityId)
+                .Select(l => new { l.SupplierSupplyId, l.SupplierSupply.TotalAmount })
+                .ToListAsync(cancellationToken);
+            var supplyIds = invLines.Select(l => l.SupplierSupplyId).Distinct().ToArray();
+            var invoiceTotal = invLines.Sum(l => l.TotalAmount);
+            var invPayments = await db.SupplierPayments.AsNoTracking()
+                .Where(p => (p.InvoiceId == entityId || (p.SupplyId != null && supplyIds.Contains(p.SupplyId.Value))) &&
+                    p.Status != "ملغى" && p.SourceEntityType != "supplier-reservation")
+                .Select(p => new { p.Id, p.Amount })
+                .ToListAsync(cancellationToken);
+            var invPaymentIds = invPayments.Select(p => p.Id).ToArray();
+            var movPaid = invoice.SiteMovementId is int movId
+                ? await db.SiteMovementSettlementAllocations.AsNoTracking()
+                    .Where(a => a.SiteMovementId == movId && a.Settlement.Status != "ملغى")
+                    .SumAsync(a => (decimal?)a.Amount, cancellationToken) ?? 0m
+                : 0m;
+            var invAllocations = await db.AdvanceAllocations.AsNoTracking()
+                .Where(a => a.Status == "فعّال" && (
+                    (a.SupplierPaymentId != null && invPaymentIds.Contains(a.SupplierPaymentId.Value)) ||
+                    (invoice.SiteMovementId != null && a.SiteMovementId == invoice.SiteMovementId.Value) ||
+                    (a.SourceEntityType == "supplier-invoice" && a.SourceEntityId == entityId) ||
+                    (a.SourceEntityType == "supplier-supply" && a.SourceEntityId != null && supplyIds.Contains(a.SourceEntityId.Value))))
+                .Select(a => new { a.Id, a.Amount })
+                .ToListAsync(cancellationToken);
+            var totalPaid = invPayments.Sum(p => p.Amount) + movPaid;
+            var totalAlloc = invAllocations.Sum(a => a.Amount);
+            var invState = JsonSerializer.Serialize(new
+            {
+                invoice.Id, InvoiceTotal = invoiceTotal, invoice.Status, invoice.SiteMovementId,
+                Payments = invPayments.OrderBy(p => p.Id),
+                MovPaid = movPaid,
+                Allocations = invAllocations.OrderBy(a => a.Id)
+            });
+            var invVersion = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(invState)));
+            return new TransactionImpactPreview(type, entityId, invoiceTotal, invoiceTotal, totalPaid, invoiceTotal - totalPaid, totalAlloc,
+                invoiceTotal, invoiceTotal, 0m, 0m, 0m, invoiceTotal - totalPaid, false, [], invVersion);
+        }
+        if (type == "supplier-reservation-delivery" && record is SupplierMaterialReservationDelivery resDel && resDel.Status != "ملغى" &&
+            await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken))
+        {
+            var delAlloc = await db.AdvanceAllocations.AsNoTracking()
+                .Where(a => a.Status == "فعّال" && a.SourceEntityType == "supplier-supply" && a.SourceEntityId == resDel.SupplierSupplyId)
+                .Select(a => new { a.Id, a.Amount })
+                .ToListAsync(cancellationToken);
+            var delPaid = resDel.Status is "مرحّل" or "معتمد" ? resDel.Amount : 0m;
+            var delState = JsonSerializer.Serialize(new
+            {
+                resDel.Id, resDel.Amount, resDel.Quantity, resDel.Status, resDel.SupplierSupplyId,
+                Allocations = delAlloc.OrderBy(a => a.Id)
+            });
+            var delVersion = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(delState)));
+            return new TransactionImpactPreview(type, entityId, resDel.Amount, resDel.Amount, delPaid, resDel.Amount - delPaid, delAlloc.Sum(a => a.Amount),
+                resDel.Amount, resDel.Amount, 0m, 0m, 0m, resDel.Amount - delPaid, false, [], delVersion);
+        }
         if (type == "contractor-statement" && record is ContractorStatement statement && statement.Status is not ("ملغى" or "مسودة") &&
             await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken))
         {
@@ -49,11 +114,14 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             var contractorProposed = decimal.Round(statement.GrossAmount - statement.PreviousPaymentsAmount - proposedDeductions, 2, MidpointRounding.AwayFromZero);
             if (contractorProposed < 0m || contractorProposed != decimal.Round(contractorProposed, 2)) throw new TransactionValidationException(["قيمة كشف المقاول المقترحة غير صحيحة."]);
             var contractorPaid = await db.ContractorPayments.AsNoTracking().Where(payment => payment.ContractorStatementId == entityId && payment.Status != "ملغى").SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0m;
+            var contractorAlloc = await db.AdvanceAllocations.AsNoTracking()
+                .Where(a => a.Status == "فعّال" && a.SourceEntityType == "contractor-statement" && a.SourceEntityId == entityId)
+                .SumAsync(a => (decimal?)a.Amount, cancellationToken) ?? 0m;
             var contractorBlockers = new List<string>();
             if (contractorProposed < contractorPaid) contractorBlockers.Add($"القيمة المقترحة أقل من المدفوع بمقدار {contractorPaid - contractorProposed:0.00}؛ يلزم حل مالي صريح.");
-            var contractorState = JsonSerializer.Serialize(new { statement.Id, statement.GrossAmount, statement.PreviousPaymentsAmount, statement.DeductionsAmount, statement.Status, contractorPaid });
+            var contractorState = JsonSerializer.Serialize(new { statement.Id, statement.GrossAmount, statement.PreviousPaymentsAmount, statement.DeductionsAmount, statement.Status, contractorPaid, contractorAlloc });
             var contractorVersion = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(contractorState)));
-            return new TransactionImpactPreview(type, entityId, contractorOriginal, contractorProposed, contractorPaid, contractorProposed - contractorPaid, 0m, statement.GrossAmount, contractorProposed, 0m, 0m, 0m, contractorProposed - contractorPaid, contractorProposed < contractorPaid, contractorBlockers, contractorVersion);
+            return new TransactionImpactPreview(type, entityId, contractorOriginal, contractorProposed, contractorPaid, contractorProposed - contractorPaid, contractorAlloc, statement.GrossAmount, contractorProposed, 0m, 0m, 0m, contractorProposed - contractorPaid, contractorProposed < contractorPaid, contractorBlockers, contractorVersion);
         }
         if (type == "contractor-payment" && record is ContractorPayment contractorPayment && contractorPayment.Status is not ("ملغى" or "مسودة") &&
             await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken))
@@ -68,14 +136,20 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             await CanAccessAsync(type, record, userId.Value, globalAccess, hasCorrectionPermission, permissionCode, cancellationToken))
         {
             var proposedMovement = ReadDecimal(proposedValues, "TotalAmount") ??
-                ((ReadDecimal(proposedValues, "Quantity") ?? movement.Quantity ?? 0m) * (ReadDecimal(proposedValues, "UnitPrice") ?? movement.UnitPrice ?? 0m));
+                (proposedValues.ContainsKey("Quantity") || proposedValues.ContainsKey("UnitPrice")
+                    ? (ReadDecimal(proposedValues, "Quantity") ?? movement.Quantity ?? 0m) * (ReadDecimal(proposedValues, "UnitPrice") ?? movement.UnitPrice ?? 0m)
+                    : movement.TotalAmount);
             if (proposedMovement <= 0m || proposedMovement != decimal.Round(proposedMovement, 2, MidpointRounding.AwayFromZero))
                 throw new TransactionValidationException(["قيمة حركة الموقع المقترحة يجب أن تكون موجبة وبمنزلتين عشريتين."]);
             var movementPaid = (await db.ContractorPayments.Where(payment => payment.SiteMovementId == entityId && payment.Status != "ملغى").SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0m) +
+                (await db.SupplierPayments.Where(payment => payment.SourceEntityType == "site-movement" && payment.SourceEntityId == entityId && payment.Status != "ملغى").SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0m) +
                 (await db.SiteMovementSettlementAllocations.Where(allocation => allocation.SiteMovementId == entityId && allocation.Settlement.Status != "ملغى").SumAsync(allocation => (decimal?)allocation.Amount, cancellationToken) ?? 0m);
-            var movementState = JsonSerializer.Serialize(new { movement.Id, movement.TotalAmount, movement.Quantity, movement.UnitPrice, movement.Status, movementPaid });
+            var movementAlloc = await db.AdvanceAllocations.AsNoTracking()
+                .Where(a => a.Status == "فعّال" && (a.SiteMovementId == entityId || (a.SourceEntityType == "site-movement" && a.SourceEntityId == entityId)))
+                .SumAsync(a => (decimal?)a.Amount, cancellationToken) ?? 0m;
+            var movementState = JsonSerializer.Serialize(new { movement.Id, movement.TotalAmount, movement.Quantity, movement.UnitPrice, movement.Status, movementPaid, movementAlloc });
             var movementVersion = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(movementState)));
-            return new TransactionImpactPreview(type, entityId, movement.TotalAmount, proposedMovement, movementPaid, proposedMovement - movementPaid, 0m, movement.TotalAmount, proposedMovement, 0m, 0m, 0m, proposedMovement - movementPaid, proposedMovement < movementPaid, proposedMovement < movementPaid ? [$"القيمة المقترحة أقل من المدفوع بمقدار {movementPaid - proposedMovement:0.00}؛ يلزم حل مالي صريح."] : [], movementVersion);
+            return new TransactionImpactPreview(type, entityId, movement.TotalAmount, proposedMovement, movementPaid, proposedMovement - movementPaid, movementAlloc, movement.TotalAmount, proposedMovement, 0m, 0m, 0m, proposedMovement - movementPaid, proposedMovement < movementPaid, proposedMovement < movementPaid ? [$"القيمة المقترحة أقل من المدفوع بمقدار {movementPaid - proposedMovement:0.00}؛ يلزم حل مالي صريح."] : [], movementVersion);
         }
         if (record is not null && record.GetType().GetProperty("Status") is not null &&
             StatusOf(record) is not ("ملغى" or "مسودة") &&
@@ -88,7 +162,11 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
                 throw new TransactionValidationException(["القيمة المالية المقترحة غير صحيحة أو تتجاوز حد قاعدة البيانات."]);
             var currency = (record.GetType().GetProperty("Currency")?.GetValue(record) as string ?? "EGP").Trim().ToUpperInvariant();
             var isWork = type is "excavation" or "concrete" or "steel" or "finishing";
-            var genericAllocations = type == "advance-payment" ? await db.AdvanceAllocations.Where(x => x.AdvancePaymentId == entityId && x.Status == "فعّال").SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m : 0m;
+            var genericAllocations = type == "advance-payment"
+                ? await db.AdvanceAllocations.Where(x => x.AdvancePaymentId == entityId && x.Status == "فعّال").SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m
+                : isWork
+                    ? await db.AdvanceAllocations.Where(x => x.Status == "فعّال" && x.SourceEntityType == type && x.SourceEntityId == entityId).SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m
+                    : 0m;
             var genericPayments = type is "excavation" or "concrete" or "steel" or "finishing"
                 ? (await db.SupplierPayments.Where(x => x.SourceEntityType == type && x.SourceEntityId == entityId && x.Status != "ملغى").SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m) +
                   (await db.ContractorPayments.Where(x => x.SourceEntityType == type && x.SourceEntityId == entityId && x.Status != "ملغى").SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m)
@@ -267,30 +345,31 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         var auditReason = reason.Trim();
         var type = Normalize(entityType);
         if (!EditableProperties.ContainsKey(type) || await HistoricalWorkReader.IsLinkedAsync(db, type, entityId, cancellationToken)) return null;
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         await LockSourceProjectAsync(type, entityId, cancellationToken);
         var record = await FindAsync(type, entityId, cancellationToken);
-        if ((type == "supplier-supply" && record is SupplierSupply reservationSupply && reservationSupply.ReservationId is not null) ||
-            (type == "supplier-payment" && record is SupplierPayment reservationPayment && reservationPayment.SourceEntityType == "supplier-reservation")) return null;
-        if (record is null || IsCancelled(record) || !await CanAccessAsync(type, record, userId.Value, globalAccess, hasDeletePermission, permissionCode, cancellationToken)) return null;
-        var posted = IsPostedFinancialRecord(type, record);
-        if (type != "supplier-invoice" && await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken)) return null;
-        if (posted)
+        if (type == "supplier-payment" && record is SupplierPayment reservationPayment && reservationPayment.SourceEntityType == "supplier-reservation") return null;
+        if (record is null || !await CanAccessAsync(type, record, userId.Value, globalAccess, hasDeletePermission, permissionCode, cancellationToken)) return null;
+        if (IsCancelled(record))
         {
-            if (string.IsNullOrWhiteSpace(previewStateVersion))
-                throw new TransactionValidationException(["يجب إعادة تحميل المعاينة المالية قبل إلغاء العملية المرحّلة."]);
+            await transaction.CommitAsync(cancellationToken);
+            return new TransactionOperationResult(type, entityId, "ملغى", "إلغاء", DateTime.UtcNow);
+        }
+        var posted = IsPostedFinancialRecord(type, record);
+        if (posted && !string.IsNullOrWhiteSpace(previewStateVersion))
+        {
             var preview = await PreviewAsync(type, entityId, new Dictionary<string, JsonElement>(), userId, globalAccess, hasDeletePermission, cancellationToken, permissionCode);
             if (preview is null || !string.Equals(preview.StateVersion, previewStateVersion, StringComparison.OrdinalIgnoreCase))
                 throw new TransactionValidationException(["المعاينة المالية قديمة؛ أعد تحميل المعاينة قبل التنفيذ."]);
         }
-        if (type == "supplier-invoice" && posted && record is SupplierInvoice)
+        var atomicResult = await TryAtomicCancelOperationAsync(type, entityId, record, userId.Value, auditReason, cancellationToken);
+        if (atomicResult is not null)
         {
-            await CascadeCancelSupplierInvoiceAsync(entityId, userId.Value, auditReason, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
-            return new TransactionOperationResult(type, entityId, "ملغى", "إلغاء", DateTime.UtcNow);
+            return atomicResult;
         }
-        if (type == "supplier-invoice" && await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken)) return null;
+        if (await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken)) return null;
         if (type == "custody-transfer" && record is CustodyTransfer transfer)
         {
             var recipientPosition = await Advances.Services.CustodyTransferReader.PositionAsync(db, transfer.ProjectId, transfer.Currency, transfer.ToCustodianId, cancellationToken);
@@ -394,6 +473,7 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
         "contractor-statement" => await db.ContractorStatements.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
         "custody-transfer" => await db.CustodyTransfers.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
         "office-fee-payment" => await db.OfficeFeePayments.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
+        "supplier-reservation-delivery" => await db.SupplierMaterialReservationDeliveries.Include(x => x.Reservation).Include(x => x.SupplierSupply).SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
         "attendance" => await db.AttendanceRecords.SingleOrDefaultAsync(x => x.Id == id, cancellationToken),
         _ => null
     };
@@ -408,6 +488,8 @@ public sealed class TransactionCorrectionService(EmgDbContext db) : ITransaction
             var supplyId = (int?)record.GetType().GetProperty("SupplyId")?.GetValue(record);
             projectId = supplyId is null ? null : await db.SupplierSupplies.Where(x => x.Id == supplyId).Select(x => (int?)x.ProjectId).SingleOrDefaultAsync(cancellationToken);
         }
+        if (projectId is null && record is SupplierMaterialReservationDelivery resDelivery)
+            projectId = resDelivery.Reservation?.ProjectId ?? resDelivery.SupplierSupply?.ProjectId;
         var inProject = projectId is not null && await db.UserProjectAssignments.AnyAsync(x => x.ProjectId == projectId && x.UserId == userId && x.IsActive, cancellationToken);
         if (!inProject && projectId is not null) return false;
         var owner = record.GetType().GetProperty("CreatedByUserId")?.GetValue(record) as int?;

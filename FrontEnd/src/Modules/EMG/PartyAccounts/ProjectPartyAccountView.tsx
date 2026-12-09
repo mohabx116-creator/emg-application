@@ -1,5 +1,5 @@
-import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -29,9 +29,15 @@ import {
   useMediaQuery,
   useTheme
 } from '@mui/material';
-import { IconArrowRight, IconDownload, IconRefresh } from '@tabler/icons-react';
+import { IconArrowRight, IconDownload, IconRefresh, IconTrash } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
+import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
+import OperationFinancialActions from 'ui-component/emg/OperationFinancialActions';
+import useAuth from 'hooks/useAuth';
+import { hasPermission } from '../roleAccess';
+import { invalidateEmgFinancialCaches } from 'hooks/useEmgData';
 import {
+  deleteEmgTransaction,
   downloadEmgProjectPartyAccountXlsx,
   getEmgProjectPartyAccount,
   type EmgPartyKind,
@@ -108,8 +114,21 @@ export default function ProjectPartyAccountView({
   onAccountLoaded
 }: Props) {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const canCancel = hasPermission(user, 'transactions.cancel');
+  const [pendingCancelRow, setPendingCancelRow] = useState<{ entityType: string; entityId: number } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
   const theme = useTheme();
   const downMD = useMediaQuery(theme.breakpoints.down('md'));
+  const focusSourceType = searchParams.get('sourceEntityType')?.trim().toLowerCase() || '';
+  const focusSourceId = Number(searchParams.get('sourceEntityId') || 0) || null;
+  const focusInvoiceId = Number(searchParams.get('invoiceId') || 0) || null;
+  const focusSupplyId = Number(searchParams.get('supplyId') || 0) || null;
+  const focusCurrency = searchParams.get('currency')?.trim().toUpperCase() || '';
+  const hasFocusedTarget = Boolean((focusSourceType && focusSourceId) || focusInvoiceId || focusSupplyId);
+  const [focusOnly, setFocusOnly] = useState(false);
+  const highlightedRowRef = useRef<HTMLDivElement | HTMLTableRowElement | null>(null);
   const isSupplier = kind === 'supplier';
   const listPath = isSupplier ? '/emg/suppliers' : '/emg/contractor-statements';
   const listLabel = isSupplier ? 'الموردون' : 'حسابات المقاولين';
@@ -148,11 +167,36 @@ export default function ProjectPartyAccountView({
     setError('');
     setFrom('');
     setTo('');
-    setCurrency('');
+    setCurrency(focusCurrency);
     setCategory('');
     setPage(0);
+    setFocusOnly(false);
     setInternalTab('ledger');
   }, [kind, partyId, projectId, onAccountLoaded]);
+
+  const isRowFocused = useCallback(
+    (row: EmgProjectPartyAccount['items'][number]) => {
+      if (!hasFocusedTarget) return false;
+      const t = (row.sourceType || '').toLowerCase();
+      if (focusInvoiceId && (t === 'supplier-invoice' || t === 'invoice') && row.sourceId === focusInvoiceId) return true;
+      if (focusSupplyId && (t === 'supplier-supply' || t === 'supply') && row.sourceId === focusSupplyId) return true;
+      if (focusSourceType && focusSourceId && t === focusSourceType && row.sourceId === focusSourceId) return true;
+      return false;
+    },
+    [hasFocusedTarget, focusInvoiceId, focusSupplyId, focusSourceType, focusSourceId]
+  );
+
+  const displayedItems = useMemo(() => {
+    const items = account && account.partyId === partyId && account.projectId === projectId ? account.items : [];
+    if (!focusOnly || !hasFocusedTarget) return items;
+    const matched = items.filter(isRowFocused);
+    return matched.length > 0 ? matched : items;
+  }, [account, partyId, projectId, focusOnly, hasFocusedTarget, isRowFocused]);
+
+  useEffect(() => {
+    if (!hasFocusedTarget || loading || !highlightedRowRef.current) return;
+    highlightedRowRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [hasFocusedTarget, loading, displayedItems.length]);
 
   const load = useCallback(async () => {
     const seq = ++requestSeq.current;
@@ -429,6 +473,34 @@ export default function ProjectPartyAccountView({
                       مسح التصفية
                     </Button>
                   )}
+                  {hasFocusedTarget && (
+                    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                      <Chip
+                        size="small"
+                        color="primary"
+                        label={`تم تحديد الحركة: ${PARTY_SOURCE_TYPE_LABELS[focusSourceType] || focusSourceType || (focusInvoiceId ? 'فاتورة' : 'توريدة')} #${focusInvoiceId || focusSupplyId || focusSourceId}`}
+                        sx={{ fontWeight: 700 }}
+                      />
+                      <Button size="small" variant={focusOnly ? 'contained' : 'outlined'} onClick={() => setFocusOnly((v) => !v)}>
+                        {focusOnly ? 'عرض كل الحركات' : 'عرض الحركة المحددة فقط'}
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="text"
+                        onClick={() => {
+                          setFocusOnly(false);
+                          const next = new URLSearchParams(searchParams);
+                          next.delete('sourceEntityType');
+                          next.delete('sourceEntityId');
+                          next.delete('invoiceId');
+                          next.delete('supplyId');
+                          setSearchParams(next, { replace: true });
+                        }}
+                      >
+                        إلغاء التمييز
+                      </Button>
+                    </Stack>
+                  )}
                 </Stack>
               </Box>
 
@@ -438,23 +510,37 @@ export default function ProjectPartyAccountView({
                     <Skeleton key={i} variant="rounded" height={50} />
                   ))}
                 </Stack>
-              ) : !validAccount || validAccount.items.length === 0 ? (
+              ) : !validAccount || displayedItems.length === 0 ? (
                 <Typography color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
                   لا توجد حركات مطابقة لنطاق التاريخ أو التصفية المحددة.
                 </Typography>
               ) : downMD ? (
                 <Stack spacing={1.25} sx={{ p: 1.5 }}>
-                  {validAccount.items.map((row, idx) => {
+                  {displayedItems.map((row, idx) => {
                     const displayOnly = DISPLAY_ONLY_CATEGORIES.has(row.category);
+                    const focused = isRowFocused(row);
                     return (
-                      <Card key={`${row.sourceType}-${row.sourceId}-${idx}`} variant="outlined" sx={{ borderRadius: 2 }}>
+                      <Card
+                        key={`${row.sourceType}-${row.sourceId}-${idx}`}
+                        ref={focused ? (el) => { highlightedRowRef.current = el; } : undefined}
+                        variant="outlined"
+                        sx={{
+                          borderRadius: 2,
+                          ...(focused
+                            ? { borderColor: 'primary.main', borderWidth: 2, bgcolor: 'action.selected' }
+                            : {})
+                        }}
+                      >
                         <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
                           <Stack spacing={0.75}>
                             <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
                               <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
                                 {PARTY_SOURCE_TYPE_LABELS[row.sourceType] || row.sourceType} #{row.sourceId}
                               </Typography>
-                              <Chip size="small" label={row.status} variant="outlined" />
+                              <Stack direction="row" spacing={0.5} alignItems="center">
+                                {focused && <Chip size="small" color="primary" label="الحركة المحددة" />}
+                                <Chip size="small" label={row.status} variant="outlined" />
+                              </Stack>
                             </Stack>
                             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                               <Chip size="small" variant="outlined" color="primary" label={PARTY_CATEGORY_LABELS[row.category] || row.category} />
@@ -500,6 +586,40 @@ export default function ProjectPartyAccountView({
                                 </Typography>
                               </Box>
                             </Stack>
+                            {row.status !== 'ملغى' &&
+                              ['supplier-invoice', 'supplier-supply', 'contractor-statement', 'site-movement', 'finishing', 'excavation', 'concrete', 'steel', 'supplier-reservation-delivery'].includes(
+                                row.sourceType
+                              ) && (
+                                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ pt: 0.75 }}>
+                                  {row.sourceType !== 'supplier-reservation-delivery' && row.obligationEffect > 0 && (
+                                    <OperationFinancialActions
+                                      projectId={projectId}
+                                      entityType={row.sourceType as any}
+                                      entityId={row.sourceId}
+                                      description={`${PARTY_SOURCE_TYPE_LABELS[row.sourceType] || row.sourceType} #${row.sourceId}`}
+                                      totalAmount={row.amount}
+                                      currency={row.currency}
+                                      status={row.status}
+                                      supplierId={isSupplier ? partyId : null}
+                                      contractorId={!isSupplier ? partyId : null}
+                                      partyName={validAccount?.partyName}
+                                      hideAccountLink
+                                      onMutated={() => void load()}
+                                    />
+                                  )}
+                                  {canCancel && (
+                                    <Button
+                                      size="small"
+                                      color="error"
+                                      variant="outlined"
+                                      startIcon={<IconTrash size={14} />}
+                                      onClick={() => setPendingCancelRow({ entityType: row.sourceType, entityId: row.sourceId })}
+                                    >
+                                      إلغاء
+                                    </Button>
+                                  )}
+                                </Stack>
+                              )}
                           </Stack>
                         </CardContent>
                       </Card>
@@ -527,15 +647,28 @@ export default function ProjectPartyAccountView({
                         <TableCell align="right" sx={{ fontWeight: 800 }}>
                           أثر النقد
                         </TableCell>
+                        <TableCell align="center" sx={{ fontWeight: 800 }}>
+                          الإجراءات
+                        </TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {validAccount.items.map((row, idx) => {
+                      {displayedItems.map((row, idx) => {
                         const displayOnly = DISPLAY_ONLY_CATEGORIES.has(row.category);
+                        const focused = isRowFocused(row);
                         return (
-                          <TableRow key={`${row.sourceType}-${row.sourceId}-${idx}`} hover>
+                          <TableRow
+                            key={`${row.sourceType}-${row.sourceId}-${idx}`}
+                            ref={focused ? (el) => { highlightedRowRef.current = el; } : undefined}
+                            hover
+                            selected={focused}
+                            sx={focused ? { outline: '2px solid', outlineColor: 'primary.main', bgcolor: 'action.selected' } : undefined}
+                          >
                             <TableCell sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                               {row.effectiveDate || '—'}
+                              {focused && (
+                                <Chip size="small" color="primary" label="الحركة المحددة" sx={{ display: 'block', mt: 0.5, height: 20, fontSize: '0.68rem' }} />
+                              )}
                             </TableCell>
                             <TableCell>
                               <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
@@ -573,6 +706,43 @@ export default function ProjectPartyAccountView({
                             <TableCell align="right" sx={{ color: 'primary.main', fontWeight: 700, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                               {formatPartyMoney(row.cashEffect, row.currency)}
                             </TableCell>
+                            <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
+                              {row.status !== 'ملغى' &&
+                              ['supplier-invoice', 'supplier-supply', 'contractor-statement', 'site-movement', 'finishing', 'excavation', 'concrete', 'steel', 'supplier-reservation-delivery'].includes(
+                                row.sourceType
+                              ) ? (
+                                <Stack direction="row" spacing={0.5} justifyContent="center" flexWrap="wrap" useFlexGap>
+                                  {row.sourceType !== 'supplier-reservation-delivery' && row.obligationEffect > 0 && (
+                                    <OperationFinancialActions
+                                      projectId={projectId}
+                                      entityType={row.sourceType as any}
+                                      entityId={row.sourceId}
+                                      description={`${PARTY_SOURCE_TYPE_LABELS[row.sourceType] || row.sourceType} #${row.sourceId}`}
+                                      totalAmount={row.amount}
+                                      currency={row.currency}
+                                      status={row.status}
+                                      supplierId={isSupplier ? partyId : null}
+                                      contractorId={!isSupplier ? partyId : null}
+                                      partyName={validAccount?.partyName}
+                                      hideAccountLink
+                                      onMutated={() => void load()}
+                                    />
+                                  )}
+                                  {canCancel && (
+                                    <Button
+                                      size="small"
+                                      color="error"
+                                      startIcon={<IconTrash size={14} />}
+                                      onClick={() => setPendingCancelRow({ entityType: row.sourceType, entityId: row.sourceId })}
+                                    >
+                                      إلغاء
+                                    </Button>
+                                  )}
+                                </Stack>
+                              ) : (
+                                '—'
+                              )}
+                            </TableCell>
                           </TableRow>
                         );
                       })}
@@ -601,6 +771,32 @@ export default function ProjectPartyAccountView({
           )}
         </MainCard>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingCancelRow)}
+        title="إلغاء الحركة بالكامل"
+        message="سيتم إلغاء الحركة وعكس جميع آثارها المحاسبية والارتباطات الخاصة بها تلقائياً."
+        confirmLabel="إلغاء الحركة بالكامل"
+        requireReason
+        loading={cancelling}
+        impactTarget={pendingCancelRow}
+        onCancel={() => !cancelling && setPendingCancelRow(null)}
+        onConfirm={async (reason, stateVersion) => {
+          const target = pendingCancelRow;
+          if (!target || !reason?.trim()) return;
+          setCancelling(true);
+          try {
+            await deleteEmgTransaction(target.entityType, target.entityId, reason.trim(), stateVersion);
+            setPendingCancelRow(null);
+            await invalidateEmgFinancialCaches().catch(() => undefined);
+            await load();
+          } catch (err) {
+            setError(getPartyErrorMessage(err, 'تعذر إلغاء الحركة.'));
+          } finally {
+            setCancelling(false);
+          }
+        }}
+      />
     </Box>
   );
 }

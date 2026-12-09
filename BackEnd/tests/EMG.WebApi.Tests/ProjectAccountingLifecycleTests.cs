@@ -162,6 +162,154 @@ public sealed class ProjectAccountingLifecycleTests
         Assert.Equal(0, await db.ContractorStatements.Select(s => s.NetAmount).SingleAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DirectOwnerSettlementStaysSeparateFromReceiptAllocationsInReportAndWorkbook(bool historical)
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new EmgDbContext(new DbContextOptionsBuilder<EmgDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var user = new AppUser { UserName = "rev02a-test", Email = "rev02a@example.test", DisplayName = "REV-02A Test", IsActive = true };
+        var project = new Project { Name = "REV-02A Project", Code = "REV02A", OfficeSharePercentage = 10 };
+        var supplier = new Supplier { Name = "Synthetic supplier" };
+        db.AddRange(user, project, supplier);
+        await db.SaveChangesAsync();
+        db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = user.Id, ProjectId = project.Id, IsActive = true });
+        if (historical)
+        {
+            var batch = new HistoricalImportBatch
+            {
+                Project = project,
+                SourceFileName = "fixture.xlsx",
+                SourceSha256 = new string('b', 64),
+                MappingVersion = "universal-v1.1",
+                Status = "POSTED",
+                CreatedByUserId = user.Id
+            };
+            db.Add(new HistoricalWorkLine
+            {
+                Batch = batch,
+                Cell = "J10",
+                Sheet = "Site",
+                Family = "site",
+                Category = "الموقع",
+                Currency = "EGP",
+                Amount = 25m,
+                Description = "Source work"
+            });
+            db.Add(new HistoricalFundingLine
+            {
+                Batch = batch,
+                Sheet = "Funding",
+                Cell = "H23",
+                Stream = "source_control",
+                Basis = "verified_zero",
+                Currency = "EGP",
+                Amount = 0m
+            });
+        }
+        await db.SaveChangesAsync();
+
+        var accounts = new FinalAccountsService(db);
+        var advances = new AdvancesService(db);
+        var supplierAccounts = new SuppliersService(db);
+        var invoices = new SupplierInvoiceService(db, new InvoiceTestEnvironment());
+        var reports = new ReportsService(db, accounts);
+        var day = new DateTime(2026, 1, 14, 0, 0, 0, DateTimeKind.Utc);
+
+        var receipt = (await advances.CreateAsync(new(project.Id, "Client", "Payer", 500m, day, null, "receipt-500", null), user.Id, false, default))!;
+        Assert.NotNull(await advances.AllocateAsync(receipt.Id, new(null, null, 200m, day, null, "الموقع"), user.Id, false, default));
+        var invoice = (await invoices.CreateAsync(
+            new(supplier.Id, project.Id, null, day, [new("Materials", "m", 1m, 140m, null)], 30m, null, null, null),
+            user.Id, false, default))!;
+        var directPayment = (await supplierAccounts.AddPaymentAsync(
+            supplier.Id,
+            new(project.Id, invoice.Lines.Single().SupplyId, 110m, day, null, "direct-owner-ref", null, "مالك مباشر"),
+            user.Id, false, default))!;
+
+        var report = (await reports.GetProjectReportAsync(project.Id, user.Id, false, default))!;
+        var expectedWorks = 140m + (historical ? 25m : 0m);
+        var expectedFunding = 610m;
+        var expectedBalance = expectedFunding - expectedWorks;
+
+        // 1-2. Explicit receipt allocations stay strictly 200; direct-owner settlements are not appended to report.Allocations.
+        var allocationRow = Assert.Single(report.Allocations);
+        Assert.Equal(("الموقع", 200m, "EGP"), (allocationRow.Category, allocationRow.Amount, allocationRow.Currency));
+
+        // 3-4. Direct-owner settlement is preserved in its own schedule with full provenance.
+        var directRow = Assert.Single(report.DirectOwnerSettlements);
+        Assert.Equal(project.Id, directRow.ProjectId);
+        Assert.Equal("الموقع", directRow.Category);
+        Assert.Equal("Synthetic supplier", directRow.Party);
+        Assert.Equal("supplier-payment", directRow.SourceEntityType);
+        Assert.Equal(directPayment.Id, directRow.SourceEntityId);
+        Assert.Equal(110m, directRow.Amount);
+        Assert.Equal("EGP", directRow.Currency);
+        Assert.Equal("direct-owner-ref", directRow.Reference);
+
+        // 5-7. Not counted as physical cash receipt; recognized in funding/client accounting with no duplication.
+        Assert.Equal(500m, report.Advances.Sum(a => a.Amount));
+        var egpCash = report.FinalAccount.ConfirmedCashMovements.Single(c => c.Currency == "EGP");
+        Assert.Equal(500m, egpCash.OfficeReceipts);
+        Assert.Equal(expectedFunding, report.FinalAccount.TotalPayments);
+        Assert.Equal(expectedFunding, report.FinalAccount.RecognizedOwnerFunding);
+        Assert.Equal(expectedBalance, report.FinalAccount.CashBalance);
+        Assert.Equal(expectedBalance, report.FinalAccount.ClientBalance);
+
+        // Verify exact XLSX cells.
+        var bytes = await reports.ExportProjectWorkbookAsync(project.Id, user.Id, false, default);
+        using var zip = new ZipArchive(new MemoryStream(bytes!));
+        XNamespace xml = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        XNamespace relNs = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        XDocument LoadXml(string path)
+        {
+            using var s = zip.GetEntry(path)!.Open();
+            return XDocument.Load(s);
+        }
+        Dictionary<string, decimal> NumericCells(XDocument doc) =>
+            doc.Descendants(xml + "c")
+                .Where(c => c.Attribute("t") == null && c.Element(xml + "v") != null)
+                .ToDictionary(c => (string)c.Attribute("r")!, c => (decimal)c.Element(xml + "v")!);
+        Dictionary<string, string> InlineTextCells(XDocument doc) =>
+            doc.Descendants(xml + "c")
+                .Where(c => (string?)c.Attribute("t") == "inlineStr")
+                .ToDictionary(c => (string)c.Attribute("r")!, c => c.Element(xml + "is")?.Value ?? string.Empty);
+
+        var sheet5Doc = LoadXml("xl/worksheets/sheet5.xml");
+        var sheet5 = NumericCells(sheet5Doc);
+        Assert.Equal(200m, Enumerable.Range(4, 14).Sum(r => sheet5.GetValueOrDefault("B" + r)));
+        Assert.Equal(200m, sheet5["B19"]);
+        Assert.Equal(200m, sheet5["M19"]);
+        Assert.Equal("SUM(B4:B17)", sheet5Doc.Descendants(xml + "c").Single(c => (string)c.Attribute("r")! == "B19").Element(xml + "f")!.Value);
+        Assert.Equal(610m, Enumerable.Range(4, 14).Sum(r => sheet5.GetValueOrDefault("N" + r)));
+        Assert.Equal(610m, sheet5["N22"]);
+        Assert.Equal(300m, sheet5["O22"]);
+        Assert.Equal(expectedBalance, sheet5["L24"]);
+
+        var sheet6 = NumericCells(LoadXml("xl/worksheets/sheet6.xml"));
+        Assert.Equal((expectedWorks, expectedFunding, expectedBalance), (sheet6["K9"], sheet6["K10"], sheet6["K15"]));
+
+        // Locate dedicated direct-owner settlement worksheet by name and verify row 2 provenance cells.
+        var workbookXml = LoadXml("xl/workbook.xml");
+        var relsXml = LoadXml("xl/_rels/workbook.xml.rels");
+        var directSheetEl = workbookXml.Descendants(xml + "sheet").Single(s => (string?)s.Attribute("name") == "سداد المالك المباشر");
+        var directRid = (string)directSheetEl.Attribute(relNs + "id")!;
+        var directTarget = (string)relsXml.Root!.Elements().Single(r => (string?)r.Attribute("Id") == directRid).Attribute("Target")!;
+        var directDoc = LoadXml("xl/" + directTarget.TrimStart('/'));
+        var directNums = NumericCells(directDoc);
+        var directTexts = InlineTextCells(directDoc);
+        Assert.Equal(project.Id, directNums["B2"]);
+        Assert.Equal("الموقع", directTexts["C2"]);
+        Assert.Equal("Synthetic supplier", directTexts["D2"]);
+        Assert.Equal("supplier-payment", directTexts["E2"]);
+        Assert.Equal(directPayment.Id, directNums["F2"]);
+        Assert.Equal(110m, directNums["G2"]);
+        Assert.Equal("EGP", directTexts["H2"]);
+        Assert.Equal("direct-owner-ref", directTexts["J2"]);
+    }
+
     private sealed class InvoiceTestEnvironment : IWebHostEnvironment
     {
         public string ApplicationName { get; set; } = "EMG.WebApi.Tests";

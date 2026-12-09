@@ -94,5 +94,6 @@ public sealed class ReportsControllerFailClosedTests
 
         public Task<string?> ExportProjectMovementsCsvAsync(int projectId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
         public Task<byte[]?> ExportProjectWorkbookAsync(int projectId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
+        public Task<FinishingWorkbookProjection?> GetFinishingWorkbookProjectionAsync(int projectId, DateOnly? from, DateOnly? to, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<FinishingWorkbookProjection?>(null);
     }
 }

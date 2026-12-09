@@ -28,6 +28,8 @@ internal static partial class XlsxBuilder
         var historical = HistoricalSheets(report);
         if (report.SiteMovementSettlements.Count > 0)
             historical.Add(("تسويات حركة الموقع", SettlementsSheet(report.SiteMovementSettlements)));
+        if (report.DirectOwnerSettlements.Count > 0)
+            historical.Add(("سداد المالك المباشر", DirectOwnerSettlementsSheet(report.DirectOwnerSettlements)));
         var sheetCount = 6 + historical.Count;
         using var output = new MemoryStream();
         using (var archive = new ZipArchive(output, ZipArchiveMode.Create, true))
@@ -127,6 +129,8 @@ internal static partial class XlsxBuilder
         if (report.Finishings.Count > 36) sheets.Add(("كل أعمال التشطيبات", WorkSheet(report.Finishings)));
         if (report.SiteMovementSettlements.Count > 0)
             sheets.Add(("تسويات حركة الموقع", SettlementsSheet(report.SiteMovementSettlements)));
+        if (report.DirectOwnerSettlements.Count > 0)
+            sheets.Add(("سداد المالك المباشر", DirectOwnerSettlementsSheet(report.DirectOwnerSettlements)));
         return sheets;
     }
 
@@ -353,6 +357,7 @@ internal static partial class XlsxBuilder
             SetText(worksheet, $"P{row}", ScheduleDescription(receipt), ns);
         }
         var totalRow = 19 + extra;
+        var recognizedByCategory = RecognizedByCategory(account);
         SetText(worksheet, $"A{totalRow}", "اجمالي دفعات", ns);
         foreach (var (category, column) in categoryColumns)
             SetFormula(worksheet, column + totalRow, $"SUM({column}4:{column}{totalRow - 2})", Value(account.IncomingByCategory, category), ns);
@@ -364,7 +369,7 @@ internal static partial class XlsxBuilder
         {
             var category = workCategories[c];
             var work = Value(account.OutgoingByCategory, category);
-            var paid = Value(account.IncomingByCategory, category);
+            var paid = Value(recognizedByCategory, category);
             SetText(worksheet, $"{Column(c + 1)}{20 + extra}", $"ح/ {category}", ns);
             SetNumber(worksheet, $"{Column(c + 1)}{21 + extra}", work, ns);
             SetNumber(worksheet, $"{Column(c + 1)}{22 + extra}", work - paid, ns);
@@ -377,9 +382,9 @@ internal static partial class XlsxBuilder
         ClearCell(worksheet, $"M{21 + extra}", ns);
         SetFormula(worksheet, $"N{22 + extra}", $"SUM(N4:N{totalRow - 2})", account.TotalIncoming, ns);
         SetText(worksheet, $"O{21 + extra}", "دفعات غير موزعة", ns);
-        SetNumber(worksheet, $"O{22 + extra}", account.TotalIncoming - account.IncomingByCategory.Values.Sum(), ns);
+        SetNumber(worksheet, $"O{22 + extra}", account.TotalIncoming - account.IncomingByCategory.Values.Sum() - account.DirectOwnerFunding, ns);
         var officeAllocated = Value(account.IncomingByCategory, "المكتب");
-        SetNumber(worksheet, $"G{24 + extra}", workTotal - (account.IncomingByCategory.Values.Sum() - officeAllocated), ns);
+        SetNumber(worksheet, $"G{24 + extra}", workTotal - (account.IncomingByCategory.Values.Sum() - officeAllocated + account.DirectOwnerFunding), ns);
         SetNumber(worksheet, $"L{24 + extra}", account.TotalIncoming - workTotal, ns);
         if (account.HistoricalFundingUnknown)
             foreach (var address in new[] { $"N{22 + extra}", $"O{22 + extra}", $"L{24 + extra}" }) ClearCell(worksheet, address, ns);
@@ -402,12 +407,13 @@ internal static partial class XlsxBuilder
         SetText(worksheet, "D6", $"اسم العميل: {account.ClientName}", ns);
         SetText(worksheet, "D7", $"رقم القطعة: {account.ProjectCode}", ns);
         SetText(worksheet, "E8", "ح / الموقع", ns);
+        var recognizedByCategory = RecognizedByCategory(account);
         var categories = new[] { "الموقع", "العرب", "المقاول", "المحطة", "الحديد", "باقي المصنعيات" };
         for (var i = 0; i < categories.Length; i++)
         {
             var value = categories[i] == "باقي المصنعيات" ? OtherCategories(account.OutgoingByCategory) : Value(account.OutgoingByCategory, categories[i]);
             SetNumber(worksheet, $"{Column(i + 4)}9", value, ns);
-            var incoming = categories[i] == "باقي المصنعيات" ? OtherCategories(account.IncomingByCategory) : Value(account.IncomingByCategory, categories[i]);
+            var incoming = categories[i] == "باقي المصنعيات" ? OtherCategories(recognizedByCategory) : Value(recognizedByCategory, categories[i]);
             if (account.Sections.Any(s => s.Currency == "EGP" && s.Category == categories[i] && s.FundingUnknown))
                 ClearCell(worksheet, $"{Column(i + 4)}10", ns);
             else SetNumber(worksheet, $"{Column(i + 4)}10", incoming, ns);
@@ -550,7 +556,7 @@ internal static partial class XlsxBuilder
             else SetFormulaCache(worksheet, $"J{row}", i < items.Count ? items[i].TotalAmount : 0m, ns);
         }
         var total = items.Sum(item => item.TotalAmount);
-        var paid = Value(report.FinalAccount.IncomingByCategory, "العرب");
+        var paid = Value(RecognizedByCategory(report.FinalAccount), "العرب");
         SetNumber(worksheet, "J5", total - paid, ns);
         SetFormula(worksheet, "J7", $"SUM(J9:J{8 + capacity})", total, ns);
         SetNumber(worksheet, "K7", paid, ns);
@@ -575,7 +581,7 @@ internal static partial class XlsxBuilder
             SetText(worksheet, $"D{row}", item.Extra1, ns); SetNumber(worksheet, $"E{row}", item.UnitPrice ?? 0m, ns); SetNumber(worksheet, $"F{row}", item.TotalAmount, ns); SetText(worksheet, $"G{row}", Combine(item.SupplierName, item.Description, item.Reference), ns); SetText(worksheet, $"H{row}", item.Extra2 + " " + item.Extra3, ns);
         }
         var total = items.Sum(item => item.TotalAmount);
-        var paid = Value(report.FinalAccount.IncomingByCategory, "الحديد");
+        var paid = Value(RecognizedByCategory(report.FinalAccount), "الحديد");
         ClearCell(worksheet, "F5", ns);
         SetNumber(worksheet, $"C{52 + extra}", items.Sum(item => item.Quantity ?? 0m), ns);
         SetFormula(worksheet, $"F{52 + extra}", $"SUM(F7:F{51 + extra})", total, ns);
@@ -635,7 +641,7 @@ internal static partial class XlsxBuilder
             SetText(worksheet, $"W{row}", string.Join(" — ", new[] { item.Description, item.Reference }.Where(v => v.Length > 0)), ns);
         }
         var total = workmanship.Sum(item => item.TotalAmount);
-        var paid = Value(report.FinalAccount.IncomingByCategory, "المقاول");
+        var paid = Value(RecognizedByCategory(report.FinalAccount), "المقاول");
         SetFormula(worksheet, $"G{31 + extra}", $"SUM(H10:H{29 + extra})", station.Sum(w => w.TotalAmount), ns);
         SetFormula(worksheet, $"U{30 + extra}", $"SUM(U10:U{29 + extra})", total, ns);
         SetNumber(worksheet, $"V{31 + extra}", paid, ns);
@@ -669,7 +675,7 @@ internal static partial class XlsxBuilder
                 SetNumber(worksheet, $"J{row}", items[i].TotalAmount, ns);
             else SetFormulaCache(worksheet, $"J{row}", quantity * price, ns);
         }
-        var paid = Value(report.FinalAccount.IncomingByCategory, category);
+        var paid = Value(RecognizedByCategory(report.FinalAccount), category);
         SetNumber(worksheet, "K6", paid, ns);
         SetFormula(worksheet, "K7", $"SUM(J10:J{9 + capacity})", items.Sum(item => item.TotalAmount), ns);
         SetNumber(worksheet, "K8", items.Sum(item => item.TotalAmount) - paid, ns);
@@ -798,8 +804,9 @@ internal static partial class XlsxBuilder
     private static XDocument SummarySheet(ProjectReportSummary report, OperationalAuditSummary? audit)
     {
         var categories = new[] { "الموقع", "العرب", "المقاول", "المحطة", "الحديد", "باقي المصنعيات" };
+        var recognizedByCategory = RecognizedByCategory(report.FinalAccount);
         var outgoing = categories.Select(category => category == "باقي المصنعيات" ? OtherCategories(report.FinalAccount.OutgoingByCategory) : Value(report.FinalAccount.OutgoingByCategory, category)).ToList();
-        var incoming = categories.Select(category => category == "باقي المصنعيات" ? OtherCategories(report.FinalAccount.IncomingByCategory) : Value(report.FinalAccount.IncomingByCategory, category)).ToList();
+        var incoming = categories.Select(category => category == "باقي المصنعيات" ? OtherCategories(recognizedByCategory) : Value(recognizedByCategory, category)).ToList();
         var rows = new List<string[]> {
             new[] { "كشف حساب", report.FinalAccount.ProjectName },
             new[] { "اسم العميل", report.FinalAccount.ClientName },
@@ -828,14 +835,22 @@ internal static partial class XlsxBuilder
             rows.Add(new[] { "الصادر حسب البند", "قيمة" });
             rows.AddRange(report.FinalAccount.OutgoingByCategory.OrderBy(item => item.Key).Select(item => new[] { item.Key, N(item.Value) }));
         }
-        if (report.FinalAccount.IncomingByCategory.Count > 0)
+        if (recognizedByCategory.Count > 0)
         {
             rows.Add(new[] { "", "" });
             rows.Add(new[] { "الوارد حسب البند", "قيمة" });
-            rows.AddRange(report.FinalAccount.IncomingByCategory.OrderBy(item => item.Key).Select(item => new[] { item.Key, N(item.Value) }));
+            rows.AddRange(recognizedByCategory.OrderBy(item => item.Key).Select(item => new[] { item.Key, N(item.Value) }));
         }
         if (audit is not null) { rows.Add(new[] { "", "" }); rows.Add(new[] { "تدقيق الأعمال", "قيمة" }); rows.Add(new[] { "الحفر", N(audit.ExcavationTotal) }); rows.Add(new[] { "الخرسانات", N(audit.ConcreteTotal) }); rows.Add(new[] { "الحديد", N(audit.SteelTotal) }); rows.Add(new[] { "التشطيبات", N(audit.FinishingTotal) }); rows.Add(new[] { "توريدات الموردين", N(audit.SupplierSuppliesTotal) }); rows.Add(new[] { "مدفوعات الموردين", N(audit.SupplierPaymentsTotal) }); }
         return Sheet(rows, true);
+    }
+
+    private static IReadOnlyDictionary<string, decimal> RecognizedByCategory(FinalAccountSummary account)
+    {
+        var map = new Dictionary<string, decimal>(account.IncomingByCategory, StringComparer.Ordinal);
+        foreach (var section in account.Sections.Where(s => s.Currency == "EGP" && s.DirectOwnerFunding != 0m))
+            map[section.Category] = map.GetValueOrDefault(section.Category) + section.DirectOwnerFunding;
+        return map;
     }
 
     private static decimal Value(IReadOnlyDictionary<string, decimal> values, string category) => values.TryGetValue(category, out var value) ? value : 0m;
@@ -889,6 +904,25 @@ internal static partial class XlsxBuilder
             item.PaymentMethod, item.Reference, item.Notes, item.SiteMovementId?.ToString(CultureInfo.InvariantCulture) ?? ""
         }));
         return Sheet(rows, numericColumns: new HashSet<int> { 1, 2, 8 });
+    }
+
+    private static XDocument DirectOwnerSettlementsSheet(IReadOnlyList<ProjectDirectOwnerSettlementRow> rowsSource)
+    {
+        var rows = new List<string[]> { new[] { "التاريخ", "رقم المشروع", "البند", "الطرف / المورد", "نوع المصدر", "رقم المعاملة", "المبلغ", "العملة", "البيان", "المرجع" } };
+        rows.AddRange(rowsSource.Select(item => new[]
+        {
+            item.Date.ToString("yyyy-MM-dd"),
+            item.ProjectId.ToString(CultureInfo.InvariantCulture),
+            item.Category,
+            item.Party,
+            item.SourceEntityType,
+            item.SourceEntityId.ToString(CultureInfo.InvariantCulture),
+            N(item.Amount),
+            item.Currency,
+            item.Narrative,
+            item.Reference
+        }));
+        return Sheet(rows, numericColumns: new HashSet<int> { 1, 5, 6 });
     }
 
     private static XDocument AuditSheet(OperationalAuditSummary? audit)

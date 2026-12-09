@@ -1,5 +1,6 @@
 import {
   IconBuilding,
+  IconCash,
   IconChartBar,
   IconClipboardCheck,
   IconClock,
@@ -64,6 +65,15 @@ export const emgAccountsGroup: NavItemType = {
   title: 'الحسابات',
   type: 'group',
   children: [
+    {
+      id: 'emg-advances',
+      title: 'التمويل والسيولة',
+      type: 'item',
+      url: '/emg/advances',
+      icon: IconCash,
+      breadcrumbs: false,
+      requiredPermissions: ['advances.view', 'advances.manage']
+    },
     {
       id: 'emg-suppliers',
       title: 'الموردون',

@@ -54,7 +54,7 @@ public sealed record FinishingReport(DateOnly? From, DateOnly? To, IReadOnlyList
         Sheet("حساب نهائي", ["العملة","الأعمال","تمويل الأعمال","رصيد العميل","أتعاب المكتب","تمويل مخصص للمكتب","أتعاب مسددة","متبقي الأتعاب"],
             FinalAccount.Currencies.Select(c => new object?[] {c.Currency,c.Works,c.Payments,c.CashBalance,c.OfficeFee,c.OfficeAllocatedFunding,c.OfficeActualPayments,c.OfficeOutstandingAfterActual}));
         Sheet("ملخص الأقسام", ["القسم","العملة","الأعمال","التمويل الموزع","رصيد القسم"],
-            FinalAccount.Sections.Select(s => new object?[] {s.Category,s.Currency,s.Works,s.AllocatedFunding,s.FundingUnknown ? null : s.FundingLessWorks}));
+            FinalAccount.Sections.Select(s => new object?[] {s.Category,s.Currency,s.Works,s.FundingUnknown ? null : (s.RecognizedFunding ?? s.AllocatedFunding),s.FundingUnknown ? null : (s.ClientBalance ?? s.FundingLessWorks)}));
         Sheet("كميات الفترة", ["القسم","العمل","الطرف","الوحدة","السعر","العملة","كمية سابقة","كمية الفترة","كمية تراكمية مؤرخة","كمية غير مؤرخة","أعمال سابقة","أعمال الفترة","أعمال تراكمية مؤرخة","أعمال غير مؤرخة"],
             Items.Select(i => new object?[] {i.Section,i.Item,i.Party,i.Unit,i.Rate,i.Currency,i.PreviousQuantity,i.CurrentQuantity,i.CumulativeQuantity,i.UndatedQuantity,i.PreviousValue,i.CurrentValue,i.CumulativeValue,i.UndatedValue}));
         Sheet("تفاصيل المصدر", ["القسم","العمل","الطرف","الوحدة","السعر","العملة","التاريخ","الكمية","قيمة العمل","المصدر","المعرف","المرجع"],

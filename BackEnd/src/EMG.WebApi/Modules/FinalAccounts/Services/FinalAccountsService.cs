@@ -85,7 +85,11 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             AddOutgoing(item.RecoveredCategory ?? CanonicalCategory("التشطيبات", item.AccountCategory, item.Notes), item.TotalAmount);
         foreach (var work in unlinked.Where(w => w.Currency == "EGP")) AddOutgoing(work.Category, work.Amount);
         var incomingByCategory = await db.AdvanceAllocations.Where(item => item.Status == "فعّال" && item.AdvancePayment.ProjectId == projectId && item.AdvancePayment.Currency == "EGP" && (item.AdvancePayment.Status == "معتمد" || item.AdvancePayment.Status == "مرحّل")).GroupBy(item => item.AccountCategory).Select(group => new { Category = group.Key, Amount = group.Sum(item => item.Amount) }).ToDictionaryAsync(item => item.Category, item => item.Amount, StringComparer.Ordinal, cancellationToken);
-        var directOwnerByCategory = await ReadDirectOwnerFundingByCategoryAsync(projectId, cancellationToken);
+        var directOwnerRefunds = await db.FinancialResolutions.AsNoTracking()
+            .Where(item => item.ProjectId == projectId && item.ResolutionType == "refund" && item.Status == "فعّال" && item.RecipientType == "direct-owner")
+            .Select(item => new DirectOwnerRefundRow(item.Currency, item.Amount, item.OriginalPaymentEntityType, item.OriginalPaymentEntityId))
+            .ToListAsync(cancellationToken);
+        var directOwnerByCategory = await ReadDirectOwnerFundingByCategoryAsync(projectId, "EGP", directOwnerRefunds, cancellationToken);
         var funding = await db.HistoricalFundingLines.AsNoTracking().Where(f => f.Batch.ProjectId == projectId && f.Currency == "EGP").ToListAsync(cancellationToken);
         var basis = new HistoricalFundingBasis(funding);
         var ownershipConflict = funding.Any(f => f.Basis == "conflicting_ownership");
@@ -103,6 +107,7 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             .Where(item => item.ProjectId == projectId && item.Currency == "EGP" && (item.Status == "معتمد" || item.Status == "مرحّل"))
             .SumAsync(item => item.Amount, cancellationToken);
         totalIncoming += siteTotals.GetValueOrDefault(true) + supplierPayments.GetValueOrDefault(true) + contractorPayments.GetValueOrDefault(true) + siteOwnerSettlementTotal;
+        totalIncoming -= directOwnerRefunds.Where(item => item.Currency == "EGP").Sum(item => item.Amount);
         var fundingAdjustments = funding.Where(f => f.Basis == "signed_schedule_adjustment").Sum(f => f.Amount);
         var sourceControl = funding.FirstOrDefault(f => f.Stream == "source_control");
         totalIncoming += funding.Where(basis.AdditionalFunding).Sum(f => f.Amount);
@@ -198,12 +203,16 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             .Concat(db.HistoricalFundingLines.Where(f => f.Batch.ProjectId == projectId && f.Currency != "EGP" && f.Basis == "project_allocation")
                 .Select(f => new { f.Currency, f.Category, f.Amount })).ToListAsync(cancellationToken);
         foreach (var currency in receipts.Select(p => p.Currency).Union(site.Select(p => p.Currency)).Union(allocations.Select(p => p.Currency))
-            .Union(unlinked.Select(p => p.Currency)).Union(transfers.Keys).Union(actualFeePaymentsByCurrency.Keys).Where(c => c != "EGP"))
+            .Union(unlinked.Select(p => p.Currency)).Union(transfers.Keys).Union(actualFeePaymentsByCurrency.Keys)
+            .Union(directOwnerRefunds.Select(r => r.Currency)).Where(c => c != "EGP"))
         {
             var costs = unlinked.Where(w => w.Currency == currency).ToDictionary(w => w.Category,w => w.Amount);
             costs["الموقع"] = costs.GetValueOrDefault("الموقع") + site.Where(p => p.Currency == currency && p.MovementType != "وارد").Sum(p => p.TotalAmount);
             var paid = allocations.Where(a => a.Currency == currency).GroupBy(a => FundingCategory(a.Category)).ToDictionary(g => g.Key,g => g.Sum(a => a.Amount));
-            var payments = receipts.Where(p => p.Currency == currency).Sum(p => p.Amount) + site.Where(p => p.Currency == currency && p.MovementType == "وارد").Sum(p => p.TotalAmount);
+            var foreignDirectByCategory = await ReadDirectOwnerFundingByCategoryAsync(projectId, currency, directOwnerRefunds, cancellationToken);
+            var payments = receipts.Where(p => p.Currency == currency).Sum(p => p.Amount)
+                + site.Where(p => p.Currency == currency && p.MovementType == "وارد").Sum(p => p.TotalAmount)
+                - directOwnerRefunds.Where(r => r.Currency == currency).Sum(r => r.Amount);
             var works = costs.Values.Sum();
             var officeAllocatedFunding = paid.GetValueOrDefault("المكتب");
             var foreignOfficeActualPayments = actualFeePaymentsByCurrency.GetValueOrDefault(currency);
@@ -214,8 +223,19 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
                 OfficeActualPayments = foreignOfficeActualPayments,
                 OfficeOutstandingAfterActual = accrual.Fee - foreignOfficeActualPayments
             });
-            foreach (var category in costs.Keys.Union(paid.Keys).Where(c => c != "المكتب"))
-                sections.Add(new SectionFinancialSummary(category,currency,costs.GetValueOrDefault(category),paid.GetValueOrDefault(category),paid.GetValueOrDefault(category)-costs.GetValueOrDefault(category)));
+            foreach (var category in costs.Keys.Union(paid.Keys).Union(foreignDirectByCategory.Keys).Where(c => c != "المكتب"))
+            {
+                var categoryWorks = costs.GetValueOrDefault(category);
+                var categoryAllocated = paid.GetValueOrDefault(category);
+                var categoryDirect = foreignDirectByCategory.GetValueOrDefault(category);
+                var categoryRecognized = categoryAllocated + categoryDirect;
+                sections.Add(new SectionFinancialSummary(category, currency, categoryWorks, categoryAllocated, categoryAllocated - categoryWorks)
+                {
+                    DirectOwnerFunding = categoryDirect,
+                    RecognizedFunding = categoryRecognized,
+                    ClientBalance = categoryRecognized - categoryWorks
+                });
+            }
         }
 
         return new FinalAccountSummary(
@@ -258,43 +278,232 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         };
     }
 
-    private async Task<Dictionary<string, decimal>> ReadDirectOwnerFundingByCategoryAsync(int projectId, CancellationToken cancellationToken)
+    private sealed record DirectOwnerRefundRow(string Currency, decimal Amount, string OriginalPaymentEntityType, int OriginalPaymentEntityId);
+    internal sealed record DirectOwnerStatementRow(int ProjectId, DateTime Date, string Category, string Party, string SourceEntityType, int SourceEntityId, decimal Amount, string Currency, string Narrative, string Reference);
+
+    internal async Task<List<DirectOwnerStatementRow>> ReadDirectOwnerStatementRowsAsync(int projectId, CancellationToken cancellationToken)
+    {
+        var rows = new List<DirectOwnerStatementRow>();
+
+        var supplierPayments = await db.SupplierPayments.AsNoTracking()
+            .Where(p => p.ProjectId == projectId && p.PaymentSource == "مالك مباشر" && (p.Status == "معتمد" || p.Status == "مرحّل"))
+            .OrderBy(p => p.PaymentDate).ThenBy(p => p.Id)
+            .Select(p => new { p.Id, p.PaymentDate, p.Amount, p.SourceEntityType, p.SourceEntityId, p.SupplyId, p.InvoiceId, Party = p.Supplier.Name, Reference = p.Reference ?? string.Empty })
+            .ToListAsync(cancellationToken);
+        foreach (var payment in supplierPayments)
+        {
+            var category = await ResolveDirectCategoryAsync(payment.SourceEntityType, payment.SourceEntityId, payment.SupplyId, payment.InvoiceId, cancellationToken);
+            var narrative = string.IsNullOrWhiteSpace(payment.Party) ? "سداد مباشر من المالك" : $"سداد مباشر من المالك — {payment.Party}";
+            rows.Add(new DirectOwnerStatementRow(projectId, payment.PaymentDate, category, payment.Party, "supplier-payment", payment.Id, payment.Amount, "EGP", narrative, payment.Reference));
+        }
+
+        var contractorPayments = await db.ContractorPayments.AsNoTracking()
+            .Where(p => p.ProjectId == projectId && p.PaymentSource == "مالك مباشر" && p.Status != "ملغى")
+            .OrderBy(p => p.PaymentDate).ThenBy(p => p.Id)
+            .Select(p => new { p.Id, p.PaymentDate, p.Amount, p.Currency, p.SourceEntityType, p.SourceEntityId, p.ContractorStatementId, p.SiteMovementId, Party = p.Contractor.Name, Reference = p.Reference ?? string.Empty })
+            .ToListAsync(cancellationToken);
+        foreach (var payment in contractorPayments)
+        {
+            var narrative = string.IsNullOrWhiteSpace(payment.Party) ? "سداد مباشر من المالك" : $"سداد مباشر من المالك — {payment.Party}";
+            foreach (var part in await ResolveDirectDistributionAsync(payment.Amount, payment.SourceEntityType, payment.SourceEntityId, null, null, cancellationToken, payment.ContractorStatementId, payment.SiteMovementId))
+                rows.Add(new DirectOwnerStatementRow(projectId, payment.PaymentDate, part.Category, payment.Party, "contractor-payment", payment.Id, part.Amount, payment.Currency, narrative, payment.Reference));
+        }
+
+        var directSettlements = await db.SiteMovementSettlements.AsNoTracking()
+            .Where(s => s.ProjectId == projectId && s.PaymentSource == "مالك مباشر" && (s.Status == "معتمد" || s.Status == "مرحّل"))
+            .OrderBy(s => s.PaymentDate).ThenBy(s => s.Id)
+            .Select(s => new { s.Id, s.PaymentDate, s.Amount, s.Currency, Reference = s.Reference ?? string.Empty, Notes = s.Notes ?? string.Empty })
+            .ToListAsync(cancellationToken);
+        foreach (var settlement in directSettlements)
+        {
+            var narrative = string.IsNullOrWhiteSpace(settlement.Notes) ? "سداد مباشر من المالك" : $"سداد مباشر من المالك — {settlement.Notes}";
+            rows.Add(new DirectOwnerStatementRow(projectId, settlement.PaymentDate, "الموقع", string.Empty, "site-movement-settlement", settlement.Id, settlement.Amount, settlement.Currency, narrative, settlement.Reference));
+        }
+
+        var directRefunds = await db.FinancialResolutions.AsNoTracking()
+            .Where(item => item.ProjectId == projectId && item.ResolutionType == "refund" && item.Status == "فعّال" && item.RecipientType == "direct-owner")
+            .OrderBy(item => item.ResolutionDate).ThenBy(item => item.Id)
+            .Select(item => new { item.Id, item.ResolutionDate, item.Currency, item.Amount, item.OriginalPaymentEntityType, item.OriginalPaymentEntityId, item.Reason, Reference = item.Reference ?? string.Empty })
+            .ToListAsync(cancellationToken);
+        foreach (var refund in directRefunds)
+        {
+            var narrative = string.IsNullOrWhiteSpace(refund.Reason) ? "استرداد مباشر للمالك" : $"استرداد مباشر للمالك — {refund.Reason}";
+            switch (refund.OriginalPaymentEntityType)
+            {
+                case "supplier-payment":
+                {
+                    var payment = await db.SupplierPayments.AsNoTracking()
+                        .Where(p => p.Id == refund.OriginalPaymentEntityId)
+                        .Select(p => new { p.SourceEntityType, p.SourceEntityId, p.SupplyId, p.InvoiceId, Party = p.Supplier.Name })
+                        .SingleOrDefaultAsync(cancellationToken);
+                    var category = payment is null
+                        ? "توريدات الموردين"
+                        : await ResolveDirectCategoryAsync(payment.SourceEntityType, payment.SourceEntityId, payment.SupplyId, payment.InvoiceId, cancellationToken);
+                    rows.Add(new DirectOwnerStatementRow(projectId, refund.ResolutionDate, category, payment?.Party ?? string.Empty, "financial-resolution-refund", refund.Id, -refund.Amount, refund.Currency, narrative, refund.Reference));
+                    break;
+                }
+                case "contractor-payment":
+                {
+                    var payment = await db.ContractorPayments.AsNoTracking()
+                        .Where(p => p.Id == refund.OriginalPaymentEntityId)
+                        .Select(p => new { p.SourceEntityType, p.SourceEntityId, p.ContractorStatementId, p.SiteMovementId, Party = p.Contractor.Name })
+                        .SingleOrDefaultAsync(cancellationToken);
+                    if (payment is null)
+                        rows.Add(new DirectOwnerStatementRow(projectId, refund.ResolutionDate, "المقاول", string.Empty, "financial-resolution-refund", refund.Id, -refund.Amount, refund.Currency, narrative, refund.Reference));
+                    else
+                        foreach (var part in await ResolveDirectDistributionAsync(refund.Amount, payment.SourceEntityType, payment.SourceEntityId, null, null, cancellationToken, payment.ContractorStatementId, payment.SiteMovementId))
+                            rows.Add(new DirectOwnerStatementRow(projectId, refund.ResolutionDate, part.Category, payment.Party, "financial-resolution-refund", refund.Id, -part.Amount, refund.Currency, narrative, refund.Reference));
+                    break;
+                }
+                case "supplier-reservation":
+                    rows.Add(new DirectOwnerStatementRow(projectId, refund.ResolutionDate, "توريدات الموردين", string.Empty, "financial-resolution-refund", refund.Id, -refund.Amount, refund.Currency, narrative, refund.Reference));
+                    break;
+                default:
+                    rows.Add(new DirectOwnerStatementRow(projectId, refund.ResolutionDate, "الموقع", string.Empty, "financial-resolution-refund", refund.Id, -refund.Amount, refund.Currency, narrative, refund.Reference));
+                    break;
+            }
+        }
+
+        return rows;
+    }
+
+    private async Task<Dictionary<string, decimal>> ReadDirectOwnerFundingByCategoryAsync(
+        int projectId,
+        string currency,
+        IReadOnlyList<DirectOwnerRefundRow> directOwnerRefunds,
+        CancellationToken cancellationToken)
     {
         var result = new Dictionary<string, decimal>(StringComparer.Ordinal);
         void Add(string category, decimal amount)
         {
             if (amount == 0m) return;
-            result[category] = result.GetValueOrDefault(category) + amount;
+            var updated = result.GetValueOrDefault(category) + amount;
+            if (updated == 0m) result.Remove(category);
+            else result[category] = updated;
         }
 
-        var supplierPayments = await db.SupplierPayments.AsNoTracking()
-            .Where(p => p.ProjectId == projectId && p.PaymentSource == "مالك مباشر" && (p.Status == "معتمد" || p.Status == "مرحّل"))
-            .Select(p => new { p.Amount, p.SourceEntityType, p.SourceEntityId, p.SupplyId, p.InvoiceId })
-            .ToListAsync(cancellationToken);
-        foreach (var payment in supplierPayments)
-            Add(await ResolveDirectCategoryAsync(payment.SourceEntityType, payment.SourceEntityId, payment.SupplyId, payment.InvoiceId, cancellationToken), payment.Amount);
+        if (string.Equals(currency, "EGP", StringComparison.OrdinalIgnoreCase))
+        {
+            var supplierPayments = await db.SupplierPayments.AsNoTracking()
+                .Where(p => p.ProjectId == projectId && p.PaymentSource == "مالك مباشر" && (p.Status == "معتمد" || p.Status == "مرحّل"))
+                .Select(p => new { p.Amount, p.SourceEntityType, p.SourceEntityId, p.SupplyId, p.InvoiceId })
+                .ToListAsync(cancellationToken);
+            foreach (var payment in supplierPayments)
+                Add(await ResolveDirectCategoryAsync(payment.SourceEntityType, payment.SourceEntityId, payment.SupplyId, payment.InvoiceId, cancellationToken), payment.Amount);
+        }
 
         var contractorPayments = await db.ContractorPayments.AsNoTracking()
-            .Where(p => p.ProjectId == projectId && p.PaymentSource == "مالك مباشر" && p.Status != "ملغى")
+            .Where(p => p.ProjectId == projectId && p.Currency == currency && p.PaymentSource == "مالك مباشر" && p.Status != "ملغى")
             .Select(p => new { p.Amount, p.SourceEntityType, p.SourceEntityId, p.ContractorStatementId, p.SiteMovementId })
             .ToListAsync(cancellationToken);
         foreach (var payment in contractorPayments)
-            Add(await ResolveDirectCategoryAsync(payment.SourceEntityType, payment.SourceEntityId, null, null, cancellationToken, payment.ContractorStatementId, payment.SiteMovementId), payment.Amount);
+        {
+            foreach (var part in await ResolveDirectDistributionAsync(payment.Amount, payment.SourceEntityType, payment.SourceEntityId, null, null, cancellationToken, payment.ContractorStatementId, payment.SiteMovementId))
+                Add(part.Category, part.Amount);
+        }
 
         var directSettlements = await db.SiteMovementSettlements.AsNoTracking()
-            .Where(s => s.ProjectId == projectId && s.Currency == "EGP" && s.PaymentSource == "مالك مباشر" && (s.Status == "معتمد" || s.Status == "مرحّل"))
+            .Where(s => s.ProjectId == projectId && s.Currency == currency && s.PaymentSource == "مالك مباشر" && (s.Status == "معتمد" || s.Status == "مرحّل"))
             .Select(s => new { s.Id, s.Amount })
             .ToListAsync(cancellationToken);
+        var settlementIds = directSettlements.Select(s => s.Id).ToHashSet();
         var settlementAllocations = await db.SiteMovementSettlementAllocations.AsNoTracking()
-            .Where(a => directSettlements.Select(s => s.Id).Contains(a.SettlementId))
+            .Where(a => settlementIds.Contains(a.SettlementId))
             .Select(a => new { a.SettlementId, a.Amount, a.SiteMovementId })
             .ToListAsync(cancellationToken);
         foreach (var allocation in settlementAllocations)
-            Add(await ResolveDirectCategoryAsync("site-movement", allocation.SiteMovementId, null, null, cancellationToken), allocation.Amount);
+            Add("الموقع", allocation.Amount);
         foreach (var settlement in directSettlements.Where(s => !settlementAllocations.Any(a => a.SettlementId == s.Id)))
             Add("الموقع", settlement.Amount);
 
+        foreach (var refund in directOwnerRefunds.Where(r => string.Equals(r.Currency, currency, StringComparison.OrdinalIgnoreCase)))
+        {
+            switch (refund.OriginalPaymentEntityType)
+            {
+                case "supplier-payment":
+                {
+                    var payment = await db.SupplierPayments.AsNoTracking()
+                        .Where(p => p.Id == refund.OriginalPaymentEntityId)
+                        .Select(p => new { p.SourceEntityType, p.SourceEntityId, p.SupplyId, p.InvoiceId })
+                        .SingleOrDefaultAsync(cancellationToken);
+                    var category = payment is null
+                        ? "توريدات الموردين"
+                        : await ResolveDirectCategoryAsync(payment.SourceEntityType, payment.SourceEntityId, payment.SupplyId, payment.InvoiceId, cancellationToken);
+                    Add(category, -refund.Amount);
+                    break;
+                }
+                case "contractor-payment":
+                {
+                    var payment = await db.ContractorPayments.AsNoTracking()
+                        .Where(p => p.Id == refund.OriginalPaymentEntityId)
+                        .Select(p => new { p.SourceEntityType, p.SourceEntityId, p.ContractorStatementId, p.SiteMovementId })
+                        .SingleOrDefaultAsync(cancellationToken);
+                    if (payment is null)
+                        Add("المقاول", -refund.Amount);
+                    else
+                        foreach (var part in await ResolveDirectDistributionAsync(refund.Amount, payment.SourceEntityType, payment.SourceEntityId, null, null, cancellationToken, payment.ContractorStatementId, payment.SiteMovementId))
+                            Add(part.Category, -part.Amount);
+                    break;
+                }
+                case "supplier-reservation":
+                    Add("توريدات الموردين", -refund.Amount);
+                    break;
+                case "site-settlement":
+                default:
+                    Add("الموقع", -refund.Amount);
+                    break;
+            }
+        }
+
         return result;
+    }
+
+    private async Task<IReadOnlyList<(string Category, decimal Amount)>> ResolveDirectDistributionAsync(
+        decimal amount,
+        string? sourceType,
+        int? sourceId,
+        int? supplyId,
+        int? invoiceId,
+        CancellationToken cancellationToken,
+        int? statementId = null,
+        int? movementId = null)
+    {
+        if (string.IsNullOrWhiteSpace(sourceType) && sourceId is null && movementId is null && statementId is int stmtId)
+        {
+            var lines = await db.ContractorStatementLines.AsNoTracking()
+                .Where(x => x.StatementId == stmtId)
+                .Select(x => new { x.SourceEntityType, x.SourceEntityId, x.GrossAmount })
+                .ToListAsync(cancellationToken);
+            if (lines.Count == 0)
+                return [("المقاول", amount)];
+            if (lines.Count == 1)
+                return [(await ResolveDirectCategoryAsync(lines[0].SourceEntityType, lines[0].SourceEntityId, null, null, cancellationToken), amount)];
+
+            var weighted = new Dictionary<string, decimal>(StringComparer.Ordinal);
+            foreach (var line in lines)
+            {
+                var cat = await ResolveDirectCategoryAsync(line.SourceEntityType, line.SourceEntityId, null, null, cancellationToken);
+                weighted[cat] = weighted.GetValueOrDefault(cat) + Math.Abs(line.GrossAmount);
+            }
+            var totalWeight = weighted.Values.Sum();
+            if (totalWeight <= 0m)
+                return [(weighted.Keys.First(), amount)];
+
+            var ordered = weighted.OrderByDescending(kv => kv.Value).ToList();
+            var slices = new List<(string Category, decimal Amount)>(ordered.Count);
+            decimal assigned = 0m;
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                var slice = i == ordered.Count - 1
+                    ? amount - assigned
+                    : decimal.Round(amount * ordered[i].Value / totalWeight, 2, MidpointRounding.AwayFromZero);
+                assigned += slice;
+                if (slice != 0m) slices.Add((ordered[i].Key, slice));
+            }
+            return slices;
+        }
+
+        return [(await ResolveDirectCategoryAsync(sourceType, sourceId, supplyId, invoiceId, cancellationToken, statementId, movementId), amount)];
     }
 
     private async Task<string> ResolveDirectCategoryAsync(string? sourceType, int? sourceId, int? supplyId, int? invoiceId,
@@ -303,33 +512,57 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var type = (sourceType ?? string.Empty).Trim().ToLowerInvariant();
         var id = sourceId ?? movementId;
         if (type is "site-movement" or "site_movement" || movementId is not null)
+            return "الموقع";
+        if (type == "excavation")
+            return "العرب";
+        if (type == "concrete" && id is int concreteId)
         {
-            var row = await db.SiteMovements.AsNoTracking().Where(x => x.Id == id)
-                .Select(x => new { x.WorkCategory, x.ExpenseCategory }).SingleOrDefaultAsync(cancellationToken);
-            return NormalizeDirectCategory(row?.WorkCategory ?? row?.ExpenseCategory, "الموقع");
+            var row = await db.ConcreteRecords.AsNoTracking().Where(x => x.Id == concreteId)
+                .Select(x => new { x.AccountCategory, x.Notes }).SingleOrDefaultAsync(cancellationToken);
+            return CanonicalCategory("الخرسانات", row?.AccountCategory, row?.Notes);
         }
-        if (type is "excavation" or "concrete" or "steel" or "finishing")
+        if (type == "steel" && id is int steelId)
         {
-            var row = type switch
-            {
-                "excavation" => await db.ExcavationRecords.AsNoTracking().Where(x => x.Id == id).Select(x => (string?)x.AccountCategory).SingleOrDefaultAsync(cancellationToken),
-                "concrete" => await db.ConcreteRecords.AsNoTracking().Where(x => x.Id == id).Select(x => (string?)x.AccountCategory).SingleOrDefaultAsync(cancellationToken),
-                "steel" => await db.SteelRecords.AsNoTracking().Where(x => x.Id == id).Select(x => (string?)x.AccountCategory).SingleOrDefaultAsync(cancellationToken),
-                _ => await db.FinishingRecords.AsNoTracking().Where(x => x.Id == id).Select(x => (string?)x.AccountCategory).SingleOrDefaultAsync(cancellationToken)
-            };
-            return NormalizeDirectCategory(row, type switch { "excavation" => "العرب", "concrete" => "الخرسانات", "steel" => "الحديد", _ => "التشطيبات" });
+            var row = await db.SteelRecords.AsNoTracking().Where(x => x.Id == steelId)
+                .Select(x => (string?)x.AccountCategory).SingleOrDefaultAsync(cancellationToken);
+            return NormalizeDirectCategory(row, "الحديد");
         }
+        if (type == "finishing" && id is int finishingId)
+        {
+            var recovered = await db.HistoricalWorkLines.AsNoTracking()
+                .Where(w => w.OperationalTable == "FinishingRecord" && w.OperationalId == finishingId)
+                .Select(w => w.Category).FirstOrDefaultAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(recovered))
+                return recovered;
+            var row = await db.FinishingRecords.AsNoTracking().Where(x => x.Id == finishingId)
+                .Select(x => new { x.AccountCategory, x.Notes }).SingleOrDefaultAsync(cancellationToken);
+            return CanonicalCategory("التشطيبات", row?.AccountCategory, row?.Notes);
+        }
+        if (type is "concrete" or "steel" or "finishing")
+            return type switch { "concrete" => "الخرسانات", "steel" => "الحديد", _ => "التشطيبات" };
+        if (type == "supplier-reservation")
+            return "توريدات الموردين";
         if (statementId is not null)
         {
-            var source = await db.ContractorStatementLines.AsNoTracking().Where(x => x.StatementId == statementId).Select(x => x.SourceEntityType).FirstOrDefaultAsync(cancellationToken);
-            return NormalizeDirectCategory(source, "المقاول");
+            var firstLine = await db.ContractorStatementLines.AsNoTracking().Where(x => x.StatementId == statementId)
+                .Select(x => new { x.SourceEntityType, x.SourceEntityId }).FirstOrDefaultAsync(cancellationToken);
+            return firstLine is null ? "المقاول" : await ResolveDirectCategoryAsync(firstLine.SourceEntityType, firstLine.SourceEntityId, null, null, cancellationToken);
+        }
+        if (type == "supplier-invoice" && id is int sourceInvoiceId)
+            invoiceId ??= sourceInvoiceId;
+        if (type == "supplier-supply" && id is int sourceSupplyId)
+            supplyId ??= sourceSupplyId;
+        if (supplyId is int sid && invoiceId is null)
+        {
+            invoiceId = await db.SupplierSupplies.AsNoTracking().Where(x => x.Id == sid)
+                .Select(x => x.InvoiceId).SingleOrDefaultAsync(cancellationToken);
         }
         if (supplyId is not null || invoiceId is not null)
         {
             var movement = await db.SupplierInvoices.AsNoTracking().Where(x => x.Id == (invoiceId ?? 0) && x.SiteMovementId != null)
                 .Select(x => x.SiteMovementId).FirstOrDefaultAsync(cancellationToken);
             if (movement is not null)
-                return await ResolveDirectCategoryAsync("site-movement", movement, null, null, cancellationToken);
+                return "الموقع";
             return "توريدات الموردين";
         }
         return "الموقع";

@@ -30,7 +30,9 @@ import {
 import { IconArrowRight, IconCash, IconPlus, IconReceipt, IconTrash, IconTruckDelivery } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
 import AttachmentGallery from 'ui-component/emg/AttachmentGallery';
+import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
 import FinancialResolutionDialog, { type FinancialResolutionSuccess } from 'ui-component/emg/FinancialResolutionDialog';
+import OperationFinancialActions from 'ui-component/emg/OperationFinancialActions';
 import {
   cancelEmgSupplierSupplyWithResolution,
   consumeEmgCredit,
@@ -684,6 +686,18 @@ export default function SupplierDetails({
                             {item.status === 'معتمد' || item.status === 'مرحّل' ? fmt(item.remainingAmount) : '—'}
                           </Typography>
                         </Box>
+                        <OperationFinancialActions
+                          projectId={item.projectId}
+                          entityType="supplier-supply"
+                          entityId={item.id}
+                          description={item.itemName}
+                          totalAmount={item.totalAmount}
+                          outstandingAmount={item.remainingAmount}
+                          status={item.status}
+                          supplierId={item.supplierId}
+                          partyName={supplier?.name}
+                          onMutated={() => load(true)}
+                        />
                         <Button
                           size="small"
                           variant="outlined"
@@ -694,6 +708,22 @@ export default function SupplierDetails({
                           المرفقات
                         </Button>
                         <Button size="small" onClick={() => openWorkflow({ type: 'supplier-supply', id: item.id, supply: item })}>تصحيح</Button>
+                        {canCancel && item.status !== 'ملغى' && (
+                          <Button
+                            size="small"
+                            color="error"
+                            variant="outlined"
+                            onClick={() =>
+                              setPendingDelete({
+                                type: 'supplier-supply',
+                                entityId: item.id
+                              })
+                            }
+                            startIcon={<IconTrash size={15} />}
+                          >
+                            إلغاء الحركة بالكامل
+                          </Button>
+                        )}
                         <Button size="small" color="error" onClick={() => void openSupplyResolution(item)} startIcon={<IconTrash size={15} />}>إلغاء مع حل مالي</Button>
                         <Typography variant="caption" color={item.status === 'معتمد' || item.status === 'مرحّل' ? 'success.main' : 'warning.main'}>
                           {item.status}
@@ -1149,30 +1179,33 @@ export default function SupplierDetails({
           <DialogActions><Button onClick={() => setSupplyResolutionTarget(null)} disabled={saving}>تراجع</Button><Button type="submit" variant="contained" disabled={saving || !supplyResolution.reason.trim()}>تأكيد الحل المالي</Button></DialogActions>
         </Box>
       </Dialog>
-      <Dialog open={Boolean(pendingDelete)} onClose={() => !saving && setPendingDelete(null)} fullWidth maxWidth="xs">
-        <DialogTitle>تأكيد إلغاء السجل</DialogTitle>
-        <DialogContent dividers>
-          <Stack spacing={2}>
-            <Alert severity="warning">سيتم إلغاء أثر هذا السجل ماليًا مع الاحتفاظ بسجل التدقيق. يرجى كتابة سبب الإلغاء.</Alert>
-            <TextField
-              autoFocus
-              required
-              fullWidth
-              multiline
-              minRows={2}
-              label="سبب الإلغاء"
-              value={deleteReason}
-              onChange={(e) => setDeleteReason(e.target.value)}
-            />
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setPendingDelete(null)} disabled={saving}>تراجع</Button>
-          <Button color="error" variant="contained" disabled={saving || !deleteReason.trim()} onClick={() => void confirmRemove()}>
-            تأكيد الإلغاء
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="إلغاء الحركة بالكامل"
+        message="سيتم إلغاء الحركة وعكس جميع آثارها المحاسبية والارتباطات الخاصة بها تلقائياً."
+        confirmLabel="إلغاء الحركة بالكامل"
+        requireReason
+        loading={saving}
+        impactTarget={pendingDelete ? { entityType: pendingDelete.type, entityId: pendingDelete.entityId } : null}
+        onCancel={() => !saving && setPendingDelete(null)}
+        onConfirm={async (reason, stateVersion) => {
+          const target = pendingDelete;
+          if (!target || !reason?.trim()) return;
+          setSaving(true);
+          try {
+            await deleteEmgTransaction(target.type, target.entityId, reason.trim(), stateVersion);
+            setPendingDelete(null);
+            setDeleteReason('');
+            setMessage({ severity: 'success', text: 'تم إلغاء الحركة وعكس جميع آثارها المحاسبية والارتباطات الخاصة بها تلقائياً.' });
+            await invalidateEmgFinancialCaches().catch(() => undefined);
+            load(true);
+          } catch (e: any) {
+            setMessage({ severity: 'error', text: e?.response?.data?.message || e?.message || 'تعذر إلغاء الحركة.' });
+          } finally {
+            setSaving(false);
+          }
+        }}
+      />
     </Box>
   );
 }

@@ -39,6 +39,7 @@ import { invalidateEmgCache, invalidateEmgFinancialCaches, useEmgProjectsCache }
 import { useActiveProject } from 'contexts/ActiveProjectContext';
 import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 import FinancialSummary from '../FinancialSummary';
+import FundingLiquidityOverview from './FundingLiquidityOverview';
 import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
 
 const MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024;
@@ -62,6 +63,16 @@ function recordKind(row: HistoricalRecord) {
   return row.basis === 'transfer_breakdown' ? 'تفصيل تحويل' : 'دليل مرجعي';
 }
 
+function custodyLabel(advance: EmgAdvance) {
+  if (advance.receivingCustody === 'office') {
+    return advance.receivingCustodyBasis === 'policy_default' ? 'عهدة المكتب (افتراضي)' : 'عهدة المكتب';
+  }
+  if (advance.receivingCustody === 'engineer') {
+    return advance.receivingCustodianId ? `عهدة المهندس #${advance.receivingCustodianId}` : 'عهدة المهندس';
+  }
+  return 'غير محدد المستلم';
+}
+
 export default function EmgAdvances() {
   const [selectedRecord, setSelectedRecord] = useState<HistoricalRecord | null>(null);
   const { projectId: routeProjectId } = useParams();
@@ -72,11 +83,14 @@ export default function EmgAdvances() {
   const { setActiveProjectId } = useActiveProject();
   const { data: projects = [] } = useEmgProjectsCache(true);
 
-  const canCreate = !!lockedProjectId && user?.permissions?.includes('advances.create');
+  const canCreate = !!user?.permissions?.includes('advances.create') && (!!lockedProjectId || projects.length > 0);
+  const canCancelAdvance = !!user?.permissions?.includes('transactions.cancel');
   const [ledger, setLedger] = useState<EmgAdvanceLedger | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [receiptsPage, setReceiptsPage] = useState(1);
   const [page, setPage] = useState(1);
   const requestNumber = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const [showEvidence, setShowEvidence] = useState(false);
   const advances = ledger?.fundingEntries.flatMap(entry => entry.advance ? [entry.advance] : []) ?? [];
   const recognizedHistoricalReceipts = ledger?.fundingEntries.flatMap(entry => entry.historical ? [entry.historical] : []) ?? [];
@@ -87,6 +101,7 @@ export default function EmgAdvances() {
   const allocationAndReferenceRows = showEvidence ? evidenceRows : historicalAllocations;
   const [loading, setLoading] = useState(true);
   const [projectFilter, setProjectFilter] = useState<string>(lockedProjectId ? String(lockedProjectId) : '');
+  const [currencyFilter, setCurrencyFilter] = useState<'' | 'EGP' | 'USD'>('');
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [recipient, setRecipient] = useState('');
@@ -135,22 +150,39 @@ export default function EmgAdvances() {
     }
   }, [lockedProjectId, activeProject?.clientName, setActiveProjectId]);
 
+  const effectiveProjectId = lockedProjectId ?? (projectFilter ? Number(projectFilter) : undefined);
+
   const load = useCallback(() => {
-    const pid = lockedProjectId ?? (projectFilter ? Number(projectFilter) : undefined);
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     const request = ++requestNumber.current;
     setLoading(true);
-    setLedger(null);
+    setLoadError(null);
     setReceiptsPage(1);
     setPage(1);
-    getEmgAdvanceLedger(pid)
-      .then(data => { if (requestNumber.current === request) setLedger(data); })
-      .catch(() => { if (requestNumber.current === request) setMessage({ severity: 'error', text: 'تعذر تحميل الدفعات تحت الحساب.' }); })
-      .finally(() => { if (requestNumber.current === request) setLoading(false); });
-  }, [lockedProjectId, projectFilter]);
+    getEmgAdvanceLedger(effectiveProjectId, currencyFilter, controller.signal)
+      .then((data) => {
+        if (requestNumber.current === request) setLedger(data);
+      })
+      .catch((error: any) => {
+        if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
+        if (requestNumber.current === request) {
+          setLedger(null);
+          setLoadError(error?.response?.data?.message || 'تعذر تحميل بيانات التمويل والسيولة.');
+        }
+      })
+      .finally(() => {
+        if (requestNumber.current === request) setLoading(false);
+      });
+  }, [effectiveProjectId, currencyFilter]);
 
   useEffect(() => {
     load();
-    return () => { requestNumber.current += 1; };
+    return () => {
+      requestNumber.current += 1;
+      abortControllerRef.current?.abort();
+    };
   }, [load]);
 
   const handleProjectSelect = (value: string) => {
@@ -259,13 +291,13 @@ export default function EmgAdvances() {
         </Breadcrumbs>
       )}
 
-      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={2} sx={{ mb: 3 }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={2} sx={{ mb: 2.5 }}>
         <Box>
           <Typography variant="h2" sx={{ fontWeight: 850 }}>
-            الدفعات تحت الحساب
+            التمويل والسيولة والدفعات تحت الحساب
           </Typography>
           <Typography color="text.secondary">
-            {activeProject ? `${activeProject.name} — متابعة الدفعات والتخصيصات` : 'تسجيل الدفعات، متابعة تخصيصها، ومعرفة المتاح أو المستحق على الدافع'}
+            {activeProject ? `${activeProject.name} — متابعة الدفعات والتخصيصات التمويلية والسيولة` : 'متابعة تمويل المشروعات، التخصيصات التمويلية، العهد النقدية المؤكدة، والالتزامات'}
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -274,17 +306,78 @@ export default function EmgAdvances() {
               تسجيل دفعة
             </Button>
           )}
-          {lockedProjectId && (
-            <Button component={Link} to={`/emg/projects/${lockedProjectId}`} variant="outlined" color="inherit" endIcon={<IconArrowRight size={17} />} sx={{ borderRadius: 2, fontWeight: 700 }}>
+          {effectiveProjectId && (
+            <Button component={Link} to={`/emg/projects/${effectiveProjectId}`} variant="outlined" color="inherit" endIcon={<IconArrowRight size={17} />} sx={{ borderRadius: 2, fontWeight: 700 }}>
               تفاصيل المشروع
             </Button>
           )}
         </Stack>
       </Stack>
 
+      <MainCard sx={{ borderRadius: 3, mb: 2.5 }} content={false}>
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          spacing={1.5}
+          alignItems={{ xs: 'stretch', sm: 'center' }}
+          justifyContent="space-between"
+          sx={{ p: 1.75 }}
+        >
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} alignItems={{ xs: 'stretch', sm: 'center' }} flexWrap="wrap" useFlexGap>
+            {!lockedProjectId && (
+              <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 240 } }}>
+                <InputLabel id="advances-project-filter-label">نطاق المشروعات</InputLabel>
+                <Select
+                  labelId="advances-project-filter-label"
+                  value={projectFilter}
+                  label="نطاق المشروعات"
+                  onChange={(e) => setProjectFilter(e.target.value)}
+                >
+                  <MenuItem value="">كل المشروعات المصرح بها</MenuItem>
+                  {projects.map((p) => (
+                    <MenuItem key={p.id} value={String(p.id)}>
+                      {p.name}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            )}
+            <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 150 } }}>
+              <InputLabel id="advances-currency-filter-label">العملة</InputLabel>
+              <Select
+                labelId="advances-currency-filter-label"
+                value={currencyFilter}
+                label="العملة"
+                onChange={(e) => setCurrencyFilter(e.target.value as '' | 'EGP' | 'USD')}
+              >
+                <MenuItem value="">كل العملات</MenuItem>
+                <MenuItem value="EGP">EGP (ج.م)</MenuItem>
+                <MenuItem value="USD">USD ($)</MenuItem>
+              </Select>
+            </FormControl>
+          </Stack>
+          <Button onClick={load} disabled={loading} startIcon={<IconRefresh size={16} />} variant="outlined" size="small" sx={{ borderRadius: 2, fontWeight: 700 }}>
+            تحديث
+          </Button>
+        </Stack>
+      </MainCard>
+
       {message && (
         <Alert severity={message.severity} onClose={() => setMessage(null)} sx={{ mb: 2, borderRadius: 2 }}>
           {message.text}
+        </Alert>
+      )}
+
+      {loadError && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2.5, borderRadius: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={load} sx={{ fontWeight: 700 }}>
+              إعادة المحاولة
+            </Button>
+          }
+        >
+          {loadError}
         </Alert>
       )}
 
@@ -297,53 +390,36 @@ export default function EmgAdvances() {
           ))}
         </Grid>
       ) : (
-        (ledger?.totals ?? []).map((t) => (
-          <Box key={t.currency} sx={{ mb: 2.5 }}>
-            <FinancialSummary
-              title={ledger && ledger.totals.length > 1 ? `الملخص المالي (${t.currency})` : undefined}
-              subtitle={
-                t.allocated != null
-                  ? `إجمالي المخصص على البنود: ${formatEmgMoney(t.allocated, t.currency === 'EGP' ? 'ج.م' : t.currency)}`
-                  : undefined
-              }
-              currency={t.currency}
-              totalWorks={t.works}
-              totalPayments={t.payments}
-              cashBalance={t.cashBalance}
+        <>
+          {(ledger?.totals ?? []).map((t) => (
+            <Box key={t.currency} sx={{ mb: 2.5 }}>
+              <FinancialSummary
+                title={ledger && ledger.totals.length > 1 ? `الملخص المالي (${t.currency})` : undefined}
+                subtitle={
+                  t.allocated != null
+                    ? `إجمالي التخصيص التمويلي الفعال: ${formatEmgMoney(t.allocated, t.currency === 'EGP' ? 'ج.م' : t.currency)}`
+                    : undefined
+                }
+                currency={t.currency}
+                totalWorks={t.works}
+                totalPayments={t.payments}
+                cashBalance={t.cashBalance}
+              />
+            </Box>
+          ))}
+          {ledger && (
+            <FundingLiquidityOverview
+              totals={ledger.totals}
+              warnings={ledger.warnings}
+              projectId={effectiveProjectId ?? null}
             />
-          </Box>
-        ))
+          )}
+        </>
       )}
-      {(lockedProjectId || projectFilter) &&
-        ledger?.warnings.map((w) => (
-          <Alert severity="warning" key={w} sx={{ mb: 1.5, borderRadius: 2 }}>
-            {w}
-          </Alert>
-        ))}
 
       <MainCard
         title={`قائمة الدفعات المقبوضة (${advances.length + recognizedHistoricalReceipts.length + directReceipts.length})`}
         sx={{ borderRadius: 3 }}
-        secondary={
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            {!lockedProjectId && (
-              <FormControl size="small" sx={{ minWidth: { xs: 160, sm: 220 } }}>
-                <InputLabel>المشروع</InputLabel>
-                <Select value={projectFilter} label="المشروع" onChange={(e) => setProjectFilter(e.target.value)}>
-                  <MenuItem value="">كل المشروعات</MenuItem>
-                  {projects.map((p) => (
-                    <MenuItem key={p.id} value={String(p.id)}>
-                      {p.name}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            )}
-            <Button onClick={load} startIcon={<IconRefresh size={16} />} variant="outlined" size="small">
-              تحديث
-            </Button>
-          </Stack>
-        }
       >
         {loading ? (
           <Grid container spacing={2}>
@@ -504,18 +580,20 @@ export default function EmgAdvances() {
                             color={isOverAllocated ? 'error' : 'success'}
                             sx={{ fontWeight: 700, height: 24 }}
                           />
-                          <IconButton
-                            aria-label="حذف الدفعة"
-                            size="small"
-                            color="error"
-                            onClick={(event) => {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              void remove(advance);
-                            }}
-                          >
-                            <IconTrash size={17} />
-                          </IconButton>
+                          {canCancelAdvance && (
+                            <IconButton
+                              aria-label="حذف الدفعة"
+                              size="small"
+                              color="error"
+                              onClick={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                void remove(advance);
+                              }}
+                            >
+                              <IconTrash size={17} />
+                            </IconButton>
+                          )}
                         </Stack>
                       </Stack>
 
@@ -547,9 +625,21 @@ export default function EmgAdvances() {
                       </Box>
 
                       <Stack spacing={0.75}>
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                          <Typography variant="body2" color="text.secondary">
+                            مستلم العهدة
+                          </Typography>
+                          <Chip
+                            size="small"
+                            label={custodyLabel(advance)}
+                            color={advance.receivingCustody === 'office' ? 'primary' : advance.receivingCustody === 'engineer' ? 'secondary' : 'warning'}
+                            variant="outlined"
+                            sx={{ fontWeight: 700, height: 22 }}
+                          />
+                        </Stack>
                         <Stack direction="row" justifyContent="space-between" alignItems="center">
                           <Typography variant="body2" color="text.secondary">
-                            المخصص
+                            التخصيص التمويلي الفعال
                           </Typography>
                           <Typography variant="body2" fontWeight={700} sx={{ fontVariantNumeric: 'tabular-nums' }}>
                             {formatEmgMoney(advance.allocatedAmount, currencyLabel)}
@@ -557,25 +647,27 @@ export default function EmgAdvances() {
                         </Stack>
                         <Stack direction="row" justifyContent="space-between" alignItems="center">
                           <Typography variant="body2" color="text.secondary">
-                            غير مخصص من الإيصال
+                            المتاح للتخصيص التمويلي
                           </Typography>
                           <Typography variant="body2" fontWeight={700} color="primary.main" sx={{ fontVariantNumeric: 'tabular-nums' }}>
                             {formatEmgMoney(advance.unallocatedAmount, currencyLabel)}
                           </Typography>
                         </Stack>
-                        <Stack direction="row" justifyContent="space-between" alignItems="center">
-                          <Typography variant="body2" color="text.secondary">
-                            زيادة التخصيص
-                          </Typography>
-                          <Typography
-                            variant="body2"
-                            fontWeight={700}
-                            color={isOverAllocated ? 'error.main' : 'text.secondary'}
-                            sx={{ fontVariantNumeric: 'tabular-nums' }}
-                          >
-                            {formatEmgMoney(advance.dueFromPayer, currencyLabel)}
-                          </Typography>
-                        </Stack>
+                        {isOverAllocated && (
+                          <Stack direction="row" justifyContent="space-between" alignItems="center">
+                            <Typography variant="body2" color="text.secondary">
+                              زيادة التخصيص
+                            </Typography>
+                            <Typography
+                              variant="body2"
+                              fontWeight={700}
+                              color="error.main"
+                              sx={{ fontVariantNumeric: 'tabular-nums' }}
+                            >
+                              {formatEmgMoney(advance.dueFromPayer, currencyLabel)}
+                            </Typography>
+                          </Stack>
+                        )}
                       </Stack>
 
                       <Box sx={{ mt: 'auto' }}>
@@ -588,7 +680,7 @@ export default function EmgAdvances() {
                             </Typography>
                           </Stack>
                           <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }} noWrap>
-                            {advance.paymentMethod} · {advance.status}
+                            {advance.reference ? `${advance.reference} · ` : ''}{advance.paymentMethod} · {advance.status}
                           </Typography>
                         </Stack>
                       </Box>
@@ -763,9 +855,9 @@ export default function EmgAdvances() {
 
       {!loading && ledger && (historicalAllocations.length + ordinaryAllocations.length + evidenceRows.length > 0) && (
         <MainCard
-          title={showEvidence ? 'مراجع المصدر' : 'التوزيعات على بنود المشروع'}
+          title={showEvidence ? 'مراجع المصدر' : 'التخصيصات التمويلية على بنود المشروع'}
           secondary={evidenceRows.length > 0 && <Button size="small" onClick={() => { setShowEvidence(!showEvidence); setPage(1); }}>
-            {showEvidence ? 'عرض التوزيعات' : `مراجع المصدر (${evidenceRows.length})`}
+            {showEvidence ? 'عرض التخصيصات التمويلية' : `مراجع المصدر (${evidenceRows.length})`}
           </Button>}
           sx={{ borderRadius: 3, mt: 2.5 }}
         >
@@ -824,7 +916,7 @@ export default function EmgAdvances() {
                               </Typography>
                             </Box>
                           </Stack>
-                          <Chip size="small" label="توزيع تشغيلي" color="primary" variant="outlined" sx={{ fontWeight: 700, height: 24, flexShrink: 0 }} />
+                          <Chip size="small" label="تخصيص تمويلي" color="primary" variant="outlined" sx={{ fontWeight: 700, height: 24, flexShrink: 0 }} />
                         </Stack>
 
                         <Box

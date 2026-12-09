@@ -7,6 +7,7 @@ using EMG.Api.Modules.Security.Authorization;
 using EMG.Api.Modules.Suppliers;
 using EMG.Api.Modules.Suppliers.Controllers;
 using EMG.Api.Modules.Suppliers.Services;
+using EMG.Api.Modules.Transactions;
 using EMG.Domain.Entities;
 using EMG.Domain.Security;
 using EMG.Infrastructure.Db;
@@ -76,7 +77,7 @@ public sealed class CanonicalRoleScopeTests
         var principal = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()), new Claim(ClaimTypes.Role, roleName)
         ], "seeded-test"));
-        var suppliers = new SuppliersController(new SuppliersService(db), new SupplierInvoiceService(db, new TestEnvironment()), db)
+        var suppliers = new SuppliersController(new SuppliersService(db), new SupplierInvoiceService(db, new TestEnvironment()), new EMG.Api.Modules.Transactions.Services.TransactionCorrectionService(db), db)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = principal } }
         };
@@ -192,6 +193,7 @@ public sealed class CanonicalRoleScopeTests
             builder.Services.AddDbContext<EmgDbContext>(dbOptions => dbOptions.UseSqlite(connection));
             builder.Services.AddSecurityModule();
             builder.Services.AddSuppliersModule();
+            builder.Services.AddTransactionCorrections();
             builder.Services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, HttpClaimsHandler>("Test", _ => { });
             builder.Services.AddAuthorization();
             builder.Services.AddControllers().AddApplicationPart(typeof(SuppliersController).Assembly);
