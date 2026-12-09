@@ -25,73 +25,65 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 /**
- * Detects whether a mobile virtual keyboard is open on iOS Safari and Android Chrome.
- * Always returns false when `enabled` is false (desktop/tablet).
+ * Detects whether a mobile virtual keyboard is actually open on iOS Safari and Android Chrome
+ * using `window.visualViewport` height shrinkage (never hides the footer when no virtual keyboard
+ * is open, such as desktop, hardware keyboards, or when the keyboard is dismissed via Back/Done).
  */
 export default function useVirtualKeyboardOpen(enabled: boolean): boolean {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   useEffect(() => {
-    if (!enabled || typeof window === 'undefined') {
+    if (!enabled || typeof window === 'undefined' || !window.visualViewport) {
       setKeyboardOpen(false);
       return;
     }
 
-    let baselineHeight = window.visualViewport?.height ?? window.innerHeight;
-    let blurTimer: number | undefined;
+    const vv = window.visualViewport;
+    let baselineHeight = Math.max(window.innerHeight, vv.height);
+    let settleTimer: number | undefined;
 
-    const clearBlurTimer = () => {
-      if (blurTimer !== undefined) {
-        window.clearTimeout(blurTimer);
-        blurTimer = undefined;
+    const clearSettleTimer = () => {
+      if (settleTimer !== undefined) {
+        window.clearTimeout(settleTimer);
+        settleTimer = undefined;
       }
     };
 
     const syncFromViewport = () => {
-      const vvHeight = window.visualViewport?.height ?? window.innerHeight;
-      if (vvHeight > baselineHeight) {
-        baselineHeight = vvHeight;
+      const currentHeight = vv.height;
+      if (currentHeight > baselineHeight) {
+        baselineHeight = currentHeight;
       }
-      const heightDelta = baselineHeight - vvHeight;
-      const shrunk = heightDelta > 120 || (baselineHeight > 0 && vvHeight < baselineHeight * 0.8);
-      const editableFocused = isEditableElement(document.activeElement);
-      setKeyboardOpen(shrunk || editableFocused);
+      const heightDelta = baselineHeight - currentHeight;
+      const shrunk = heightDelta > 120 || (baselineHeight > 0 && currentHeight < baselineHeight * 0.8);
+      setKeyboardOpen(shrunk && isEditableElement(document.activeElement));
     };
 
-    const onFocusIn = (event: FocusEvent) => {
-      clearBlurTimer();
-      if (isEditableElement(event.target)) {
-        setKeyboardOpen(true);
-      }
-    };
-
-    const onFocusOut = () => {
-      clearBlurTimer();
-      // Small settle delay avoids footer flicker when moving focus directly between two inputs.
-      blurTimer = window.setTimeout(() => {
-        const editableFocused = isEditableElement(document.activeElement);
-        const vvHeight = window.visualViewport?.height ?? window.innerHeight;
-        const shrunk = baselineHeight - vvHeight > 120;
-        setKeyboardOpen(editableFocused || shrunk);
-      }, 140);
+    const scheduleSync = () => {
+      clearSettleTimer();
+      syncFromViewport();
+      // Re-check after iOS Safari / Android Chrome keyboard animation settles.
+      settleTimer = window.setTimeout(syncFromViewport, 180);
     };
 
     const onOrientationChange = () => {
-      baselineHeight = window.visualViewport?.height ?? window.innerHeight;
-      syncFromViewport();
+      baselineHeight = Math.max(window.innerHeight, vv.height);
+      scheduleSync();
     };
 
-    document.addEventListener('focusin', onFocusIn, true);
-    document.addEventListener('focusout', onFocusOut, true);
+    vv.addEventListener('resize', syncFromViewport);
+    vv.addEventListener('scroll', syncFromViewport);
+    document.addEventListener('focusin', scheduleSync, true);
+    document.addEventListener('focusout', scheduleSync, true);
     window.addEventListener('orientationchange', onOrientationChange);
-    window.visualViewport?.addEventListener('resize', syncFromViewport);
 
     return () => {
-      clearBlurTimer();
-      document.removeEventListener('focusin', onFocusIn, true);
-      document.removeEventListener('focusout', onFocusOut, true);
+      clearSettleTimer();
+      vv.removeEventListener('resize', syncFromViewport);
+      vv.removeEventListener('scroll', syncFromViewport);
+      document.removeEventListener('focusin', scheduleSync, true);
+      document.removeEventListener('focusout', scheduleSync, true);
       window.removeEventListener('orientationchange', onOrientationChange);
-      window.visualViewport?.removeEventListener('resize', syncFromViewport);
     };
   }, [enabled]);
 
