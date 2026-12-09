@@ -1,7 +1,16 @@
-# RELEASE-01 — Production Deployment Readiness Plan (REV-01..REV-05 + PRO-08)
+# RELEASE-01 — Production Deployment Readiness & Rollout Record (REV-01..REV-05 + PRO-08)
 
-> **Status:** PREPARATION ONLY — **NO PRODUCTION ACCESS, NO MIGRATION, AND NO DEPLOYMENT PERFORMED.**
-> Execution requires explicit owner authorization immediately before commit/push, CI image build, additive migration #50, and application rollout per `docs/DEP-08.3-Deployment-Runbook.md`.
+> **Status:** **DEPLOYED TO PRODUCTION (`srv2193601` / `https://emg-juzor.online`) — MANUAL OWNER BROWSER ACCEPTANCE PENDING (`DEP-08.3` Routine Mode).**
+> - **Deployed Application SHA:** `f61c792e7bef8a59ff0a484cedd3aa5c4a455d99` (`main`)
+> - **CI Workflows (all 4 SUCCESS on `f61c792`):** `EMG CI` (`48210093785`), `EMG Reporting Acceptance` (`48210093719`), `Project Execution Monitoring Acceptance` (`48210093985`), `Unified Operation Entry PostgreSQL Acceptance` (`48210094925`).
+> - **`build-images.yml` Run:** `48216087032` (`SUCCESS`)
+>   - **Backend (`linux/amd64`, OCI rev `f61c792`):** `ghcr.io/mohabx116-creator/emg-application/backend@sha256:79d273085edea3ee71ff92fc46517ff6d27eabb07d0519f1577929dc6d69af0b`
+>   - **Frontend (`linux/amd64`, OCI rev `f61c792`):** `ghcr.io/mohabx116-creator/emg-application/frontend@sha256:365186010cb31575325b7f0cfd68401fc658b3d639e09c3977c8ee3be9788bce`
+> - **Pre-Deployment Encrypted Backup (VPS + Off-host SHA-256 verified):** `emg-20261209T045206+0200` (`E:\mohabx_116\EMG-backups\manual\emg-20261209T045206+0200`)
+> - **Migration #50:** `20261209000550_AddAdvanceAllocationSourceLink` applied atomically without recreating PostgreSQL (`50` migrations verified, `DATABASE_APPLY_MIGRATIONS=false`, `SECURITY_BOOTSTRAP_ADMIN_ENABLED=false`).
+> - **Post-Deployment Automated Checks:** `HTTPS /` `200`, `/api/health` `200` (`{"status":"ok","service":"EMG.Api"}`), `/api/account/csrf` `200`, anonymous `/api/account/me` `401`, `robots.txt` `200`, `sitemap.xml` `200`, `0` restarts, PostgreSQL container unchanged, control counts preserved (`41` projects, `16` users, `6` supplier payments, `1` contractor payment, `34` advance allocations).
+> - **Rollback Override Preserved:** `/opt/emg/deploy-state/emg-dep03b-images.override.yml.rollback-20261209T025653+0000`
+> - **Post-Deployment Encrypted Backup:** `emg-20261209T045740+0200` (`E:\mohabx_116\EMG-backups\manual\emg-20261209T045740+0200`)
 
 ## 1. Release Scope & Baseline
 
