@@ -64,3 +64,22 @@
 
 - **Application-only rollback:** Restore the timestamped previous `/opt/emg/deploy-state/emg-dep03b-images.override.yml` and recreate only `api` and `frontend` with `--no-deps --no-build --pull never`. While migration #50 adds only nullable columns and an index (technically backward-compatible with the 49-migration API image), any application rollback after new writes to `SourceEntityType`/`SourceEntityId` requires semantic review and explicit owner authorization.
 - **No automatic database downgrade or restore:** Never run `dotnet ef database update <previous>` or restore a DB dump automatically. Any database restore requires separate explicit owner authorization and verified encrypted backup validation.
+
+---
+
+## HOTFIX-01 Production Deployment Record (`2026-12-09`)
+
+- **Deployed Application SHA:** `830c80a76ca6c100960000fc74699a06d6610947` (`main`, zero schema/migration changes — remains on 50-migration baseline).
+- **Verified CI Runs (4/4 SUCCESS):**
+  - `EMG CI`: `48253649952`
+  - `EMG Reporting Acceptance`: `48253649810`
+  - `Project Execution Monitoring Acceptance`: `48253649944`
+  - `Unified Operation Entry PostgreSQL Acceptance`: `48253649999`
+- **Immutable GHCR Images (`build-images.yml` Run `48260777962`, `linux/amd64`, OCI revision `830c80a76ca6c100960000fc74699a06d6610947`):**
+  - Backend: `ghcr.io/mohabx116-creator/emg-application/backend@sha256:af77b4bb537c5ab44924f3f973e899a8dcfeddca8fff2b13e05b35977c2ed345`
+  - Frontend: `ghcr.io/mohabx116-creator/emg-application/frontend@sha256:5bf2682c70e68003403d652f478f78e1cbcad7cfd71c6cc982d360d580c57e0b`
+- **Verified Encrypted Backups (VPS + off-host SHA-256 verified):**
+  - Pre-deployment: `emg-20261209T102647+0200` (`E:\mohabx_116\EMG-backups\manual\emg-20261209T102647+0200`)
+  - Post-deployment: `emg-20261209T104155+0200` (`E:\mohabx_116\EMG-backups\manual\emg-20261209T104155+0200`)
+- **Application-Only Rollout (`DEP-08.3`):** Replaced `api` and `frontend` only (`--no-deps --no-build --pull never`); PostgreSQL untouched (`50` migrations, `41` projects, `16` users, `6` roles, `40` historical batches, `139` suppliers, `20` contractors); `Database__ApplyMigrations=false`, `Security__BootstrapAdmin__Enabled=false`; rollback override preserved at `/opt/emg/deploy-state/emg-dep03b-images.override.yml.bak-f61c792-20261209T083927`.
+- **Read-Only Oraby Reconciliation:** Documented in `docs/HOTFIX-01-Oraby-Excel-Reconciliation.md` (**no LIVE business data modified**; awaits separate owner approval).

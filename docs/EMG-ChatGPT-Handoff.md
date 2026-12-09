@@ -423,3 +423,29 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - **Pending Owner Gates:**
   1. Manual owner authenticated browser acceptance on `https://emg-juzor.online` (`MANUAL OWNER ACCEPTANCE PENDING` per `DEP-08.3` routine mode).
   2. Owner visual Excel inspection of REV-02F evidence workbooks (`E:\mohabx_116\EMG-backups\qa-ag01\rev02f-final-evidence\`).
+
+## 2026-12-09 — HOTFIX-01 PRODUCTION DEPLOYED (SHARED PARTY SELECTION & PROJECT-LINKED ACCOUNTS)
+
+- **Deployed Application SHA:** `830c80a76ca6c100960000fc74699a06d6610947` on `main` (supersedes `f61c792e7bef8a59ff0a484cedd3aa5c4a455d99`; zero schema/migration changes, remains on 50-migration baseline, 9/14 phases deployed = **64.29%**).
+- **Changes Delivered:**
+  - Added shared party directory endpoints (`GET /api/suppliers/directory`, `GET /api/contractors/directory`) exposing only active non-financial party identity (`id`, `name`, `supplierType`, `phone`, `isActive`) for operation-entry users across projects while preserving `GET /api/suppliers` and `GET /api/contractors` financial project scoping (`PartyVisibilityTests` unchanged).
+  - Updated `UnifiedOperationModal.tsx` to load and search the shared directory with Arabic normalization, show existing parties first, keep inline party creation optional with draft preservation, and preserve Arabic selector placeholders.
+  - Fixed `ContractorStatementService.GetContractorsAsync` so `ContractorStatement` lines backed by `excavation`/`concrete`/`steel`/`finishing` records are no longer stripped out.
+  - Hardened `PartyAccountsController.Read(false, ...)` to pre-filter project-linked suppliers across all operational/financial sources (including closed-reservation deliveries, `SupplierPayments` linked via `Supply.ProjectId`, and unlinked historical work lines).
+  - Added deterministic PostgreSQL TCP readiness wait in `BackEnd/tests/pro09a_execution_sections_acceptance.mjs` (resolving Run 207 `57P03: the database system is starting up`).
+  - Added `BackEnd/tests/EMG.WebApi.Tests/Hotfix01SharedPartiesAndAccountsTests.cs` (`299 passed, 0 failed, 11 skipped` in Safe Regression Tests).
+- **Verified CI Runs on `830c80a` (4/4 SUCCESS):** `EMG CI` (`48253649952`), `EMG Reporting Acceptance` (`48253649810`), `Project Execution Monitoring Acceptance` (`48253649944`), `Unified Operation Entry PostgreSQL Acceptance` (`48253649999`).
+- **Verified Immutable GHCR Images (`build-images.yml` Run `48260777962`, `linux/amd64`, OCI revision `830c80a76ca6c100960000fc74699a06d6610947`):**
+  - Backend: `ghcr.io/mohabx116-creator/emg-application/backend@sha256:af77b4bb537c5ab44924f3f973e899a8dcfeddca8fff2b13e05b35977c2ed345`
+  - Frontend: `ghcr.io/mohabx116-creator/emg-application/frontend@sha256:5bf2682c70e68003403d652f478f78e1cbcad7cfd71c6cc982d360d580c57e0b`
+- **Production Rollout (`srv2193601`, `emg-dep03b`, `DEP-08.3`):**
+  - Pre-deployment encrypted backup: `emg-20261209T102647+0200` (VPS + off-host `E:\mohabx_116\EMG-backups\manual\emg-20261209T102647+0200` SHA-256 verified).
+  - Application-only replacement (`api` + `frontend` only, `--no-deps --no-build --pull never`); PostgreSQL untouched (`Up 34 hours (healthy)`, `50` migrations, control counts `41` projects / `16` users / `6` roles / `40` historical batches / `139` suppliers / `20` contractors); `Database__ApplyMigrations=false`, `Security__BootstrapAdmin__Enabled=false`; `0` restarts; HTTPS `/api/health=200`, `/api/account/csrf=200`, `/=200`, anonymous `/api/projects=401`, `/api/suppliers/directory=401`, `/api/contractors/directory=401`.
+  - Rollback override preserved: `/opt/emg/deploy-state/emg-dep03b-images.override.yml.bak-f61c792-20261209T083927`.
+  - Post-deployment encrypted backup: `emg-20261209T104155+0200` (VPS + off-host `E:\mohabx_116\EMG-backups\manual\emg-20261209T104155+0200` SHA-256 verified).
+- **Read-Only Oraby Reconciliation (`docs/HOTFIX-01-Oraby-Excel-Reconciliation.md`):**
+  - No LIVE business data modified. Excel (`528,822.076` works / `559,403` receipts) matches LIVE Project 84 totals (`528,822.08` works / `559,403` receipts), while all 14 active `site_movements` and 28 active `finishing_records` on Project 84 currently have `SupplierId = NULL` and `ContractorId = NULL` (2 of 15 Excel parties already exist in LIVE `suppliers`, 13 are missing/need classification). Separate explicit owner approval is required before any LIVE data linking/backfill.
+- **Pending Owner Gates:**
+  1. Manual owner authenticated browser acceptance on `https://emg-juzor.online` (verify shared party selection in `UnifiedOperationModal` and project-linked Supplier/Contractor Accounts).
+  2. Owner visual Excel inspection of REV-02F evidence workbooks (`E:\mohabx_116\EMG-backups\qa-ag01\rev02f-final-evidence\`).
+  3. Owner classification & explicit approval for the separate LIVE Project 84 party-linking plan in `docs/HOTFIX-01-Oraby-Excel-Reconciliation.md`.
