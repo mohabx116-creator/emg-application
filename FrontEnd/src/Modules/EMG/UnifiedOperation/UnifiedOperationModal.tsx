@@ -1212,7 +1212,7 @@ export default function UnifiedOperationModal({
                           </li>
                         );
                       }}
-                      renderInput={(params) => <TextField {...params} label="المورد *" placeholder="ابحث عن مورد مسجل..." sx={pillInputSx} />}
+                      renderInput={(params) => <TextField {...params} label="المورد *" placeholder="ابحث عن المورد المسجل..." sx={pillInputSx} />}
                     />
                     {canCreateParty && (
                       <Button type="button" size="small" variant="outlined" onClick={() => openQuickCreate('supplier')} sx={{ whiteSpace: 'nowrap', minHeight: 40 }}>
@@ -1270,7 +1270,7 @@ export default function UnifiedOperationModal({
                           </li>
                         );
                       }}
-                      renderInput={(params) => <TextField {...params} label="المقاول *" placeholder="ابحث عن مقاول مسجل..." sx={pillInputSx} />}
+                      renderInput={(params) => <TextField {...params} label="المقاول *" placeholder="ابحث عن المقاول المسجل..." sx={pillInputSx} />}
                     />
                     {canCreateParty && (
                       <Button type="button" size="small" variant="outlined" onClick={() => openQuickCreate('contractor')} sx={{ whiteSpace: 'nowrap', minHeight: 40 }}>
