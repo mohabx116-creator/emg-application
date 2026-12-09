@@ -51,7 +51,8 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
             .Select(m => new ContractorAccountSource(m.ContractorId!.Value, m.ProjectId, "EGP", "steel", m.Id, m.TotalAmount, 0, null, null)).ToListAsync(cancellationToken));
         sources.AddRange(await db.FinishingRecords.Where(m => m.ContractorId != null && FinanciallyEffectiveStatuses.Contains(m.Status) && (globalAccess || assigned.Contains(m.ProjectId)))
             .Select(m => new ContractorAccountSource(m.ContractorId!.Value, m.ProjectId, "EGP", "finishing", m.Id, m.TotalAmount, 0, null, null)).ToListAsync(cancellationToken));
-        sources = sources.Where(source => source.SourceType is not ("excavation" or "concrete" or "steel" or "finishing") ||
+        sources = sources.Where(source => source.StatementId != null ||
+            source.SourceType is not ("excavation" or "concrete" or "steel" or "finishing") ||
             !representedSources.Contains($"{source.SourceType}:{source.SourceId}")).ToList();
         sources.AddRange(await db.ContractorPayments.Where(p => p.Status != "ملغى" &&
                 (p.ContractorStatementId == null || p.ContractorStatement!.Status != "ملغى") &&

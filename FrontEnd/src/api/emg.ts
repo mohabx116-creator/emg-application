@@ -1099,6 +1099,19 @@ export async function correctEmgSupply(id: number, correction: EmgSupplyCorrecti
   await axios.post(`/api/workflow/supplier-supply/${id}/correction`, correction);
 }
 
+export type EmgSupplierDirectoryItem = { id: number; name: string; supplierType: string; phone: string; isActive: boolean };
+export type EmgContractorDirectoryItem = { id: number; name: string; phone: string; isActive: boolean };
+
+export async function getEmgSupplierDirectory(search?: string): Promise<EmgSupplierDirectoryItem[]> {
+  const response = await axios.get<EmgSupplierDirectoryItem[]>('/api/suppliers/directory', { params: search ? { search } : undefined });
+  return response.data;
+}
+
+export async function getEmgContractorDirectory(search?: string): Promise<EmgContractorDirectoryItem[]> {
+  const response = await axios.get<EmgContractorDirectoryItem[]>('/api/contractors/directory', { params: search ? { search } : undefined });
+  return response.data;
+}
+
 export async function getEmgSuppliers(): Promise<EmgSupplier[]> {
   const response = await axios.get<EmgSupplier[]>('/api/suppliers');
   return response.data;

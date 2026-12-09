@@ -42,20 +42,21 @@ import {
   createEmgSupplier,
   createEmgContractor,
   createEmgUnifiedOperation,
-  EmgContractor,
-  EmgSupplier,
+  EmgContractorDirectoryItem,
+  EmgSupplierDirectoryItem,
   EmgUnifiedOperationOptions,
   EmgUnifiedOperationRequest,
   EmgUnifiedOperationResult,
   EmgUnifiedOperationSection,
-  getEmgContractors,
+  getEmgContractorDirectory,
   getEmgOperationEntryOptions,
+  getEmgSupplierDirectory,
   uploadEmgAttachment
 } from 'api/emg';
 import { useActiveProject } from 'contexts/ActiveProjectContext';
 import useAuth from 'hooks/useAuth';
 import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
-import { invalidateEmgFinancialCaches, useEmgSuppliersCache } from 'hooks/useEmgData';
+import { invalidateEmgFinancialCaches } from 'hooks/useEmgData';
 import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
 import { getLocalIsoDate } from 'utils/emgFormatting';
 import { formatFinancialAmount } from '../FinancialSummary';
@@ -118,7 +119,6 @@ export default function UnifiedOperationModal({
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const { user } = useAuth();
   const { projects, activeProjectId, setActiveProjectId } = useActiveProject();
-  const { data: cachedSuppliers = [] } = useEmgSuppliersCache(open);
   const canCreateParty = Boolean(user?.permissions?.includes('suppliers.create'));
 
   const [selectedProjectId, setSelectedProjectId] = useState<number | ''>(initialProjectId ?? activeProjectId ?? '');
@@ -127,7 +127,9 @@ export default function UnifiedOperationModal({
   const [optionsError, setOptionsError] = useState('');
   const [selectedSectionName, setSelectedSectionName] = useState('');
 
-  const [contractors, setContractors] = useState<EmgContractor[]>([]);
+  const [suppliers, setSuppliers] = useState<EmgSupplierDirectoryItem[]>([]);
+  const [contractors, setContractors] = useState<EmgContractorDirectoryItem[]>([]);
+  const [loadingParties, setLoadingParties] = useState(false);
   const [description, setDescription] = useState('');
   const [valuationBasis, setValuationBasis] = useState<ValuationBasis>('quantity');
   const [quantity, setQuantity] = useState('');
@@ -140,7 +142,6 @@ export default function UnifiedOperationModal({
   const [counterpartyType, setCounterpartyType] = useState<CounterpartyType>('بدون طرف');
   const [supplierId, setSupplierId] = useState('');
   const [contractorId, setContractorId] = useState('');
-  const [createdSuppliers, setCreatedSuppliers] = useState<EmgSupplier[]>([]);
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
   const [quickCreateKind, setQuickCreateKind] = useState<'supplier' | 'contractor'>('supplier');
   const [quickCreateName, setQuickCreateName] = useState('');
@@ -194,28 +195,30 @@ export default function UnifiedOperationModal({
   const draft = useAttachmentPreparation(`unified-op:${selectedProjectId}:${selectedSectionName}:${open}`);
   const attachments = draft.entries.map((e) => e.result?.file ?? e.original);
 
-  const activeSuppliers = useMemo(() => {
-    const merged = [...cachedSuppliers];
-    for (const item of createdSuppliers) {
-      if (!merged.some((existing) => existing.id === item.id)) {
-        merged.push(item);
-      }
-    }
-    return merged.filter((s) => s.isActive);
-  }, [cachedSuppliers, createdSuppliers]);
+  const normalizeSearch = (value: string) =>
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/[أإآ]/g, 'ا')
+      .replace(/ة/g, 'ه')
+      .replace(/ى/g, 'ي')
+      .replace(/\s+/g, ' ');
+
+  const activeSuppliers = useMemo(() => suppliers.filter((s) => s.isActive), [suppliers]);
   const activeContractors = useMemo(() => contractors.filter((c) => c.isActive), [contractors]);
 
-  type QuickPartyOption = { id: string; name: string; subtitle?: string; isAddNew?: boolean };
+  type QuickPartyOption = { id: string; name: string; subtitle?: string; phone?: string; isAddNew?: boolean };
   const ADD_NEW_PARTY_ID = '__add_new_party__';
 
   const supplierOptions = useMemo<QuickPartyOption[]>(() => {
     const base: QuickPartyOption[] = activeSuppliers.map((s) => ({
       id: String(s.id),
       name: s.name,
-      subtitle: s.supplierType || undefined
+      subtitle: s.supplierType || undefined,
+      phone: s.phone || undefined
     }));
     if (canCreateParty) {
-      base.unshift({ id: ADD_NEW_PARTY_ID, name: 'إضافة مورد جديد', isAddNew: true });
+      base.push({ id: ADD_NEW_PARTY_ID, name: 'إضافة مورد جديد', isAddNew: true });
     }
     return base;
   }, [activeSuppliers, canCreateParty]);
@@ -223,10 +226,11 @@ export default function UnifiedOperationModal({
   const contractorOptions = useMemo<QuickPartyOption[]>(() => {
     const base: QuickPartyOption[] = activeContractors.map((c) => ({
       id: String(c.id),
-      name: c.name
+      name: c.name,
+      phone: c.phone || undefined
     }));
     if (canCreateParty) {
-      base.unshift({ id: ADD_NEW_PARTY_ID, name: 'إضافة مقاول جديد', isAddNew: true });
+      base.push({ id: ADD_NEW_PARTY_ID, name: 'إضافة مقاول جديد', isAddNew: true });
     }
     return base;
   }, [activeContractors, canCreateParty]);
@@ -259,13 +263,19 @@ export default function UnifiedOperationModal({
           taxNumber: '',
           notes: ''
         });
-        setCreatedSuppliers((current) => [...current.filter((item) => item.id !== created.id), created]);
+        setSuppliers((current) => [
+          ...current.filter((item) => item.id !== created.id),
+          { id: created.id, name: created.name, supplierType: created.supplierType, phone: created.phone, isActive: created.isActive }
+        ]);
         setSupplierId(String(created.id));
         await invalidateEmgFinancialCaches().catch(() => undefined);
         setQuickCreateOpen(false);
       } else {
         const created = await createEmgContractor({ name, phone: quickCreatePhone.trim() });
-        setContractors((current) => [...current.filter((item) => item.id !== created.id), created]);
+        setContractors((current) => [
+          ...current.filter((item) => item.id !== created.id),
+          { id: created.id, name: created.name, phone: created.phone, isActive: created.isActive }
+        ]);
         setContractorId(String(created.id));
         await invalidateEmgFinancialCaches().catch(() => undefined);
         setQuickCreateOpen(false);
@@ -286,15 +296,23 @@ export default function UnifiedOperationModal({
     setFailedUploads(null);
   }, [open, initialProjectId, activeProjectId, projects]);
 
-  // Load contractors when modal opens
+  // Load shared suppliers & contractors directory when modal opens
   useEffect(() => {
     if (!open) return;
     let active = true;
-    void getEmgContractors()
-      .then((list) => {
-        if (active) setContractors(list);
+    setLoadingParties(true);
+    void Promise.all([
+      getEmgSupplierDirectory().catch(() => [] as EmgSupplierDirectoryItem[]),
+      getEmgContractorDirectory().catch(() => [] as EmgContractorDirectoryItem[])
+    ])
+      .then(([supplierList, contractorList]) => {
+        if (!active) return;
+        setSuppliers(supplierList);
+        setContractors(contractorList);
       })
-      .catch(() => undefined);
+      .finally(() => {
+        if (active) setLoadingParties(false);
+      });
     return () => {
       active = false;
     };
@@ -1145,17 +1163,25 @@ export default function UnifiedOperationModal({
                     <Autocomplete
                       fullWidth
                       size="small"
+                      loading={loadingParties}
+                      loadingText="جاري تحميل الموردين..."
+                      noOptionsText="لا يوجد موردون مطابقون للبحث"
                       options={supplierOptions}
                       value={supplierOptions.find((s) => !s.isAddNew && s.id === supplierId) ?? null}
                       filterOptions={(opts, state) => {
-                        const q = state.inputValue.trim().toLowerCase();
+                        const q = normalizeSearch(state.inputValue);
                         const addOpt = opts.find((o) => o.isAddNew);
                         const filtered = opts.filter((o) => {
                           if (o.isAddNew) return false;
                           if (!q) return true;
-                          return o.name.toLowerCase().includes(q) || (o.subtitle?.toLowerCase().includes(q) ?? false);
+                          return (
+                            normalizeSearch(o.name).includes(q) ||
+                            (o.subtitle ? normalizeSearch(o.subtitle).includes(q) : false) ||
+                            (o.phone ? normalizeSearch(o.phone).includes(q) : false)
+                          );
                         });
-                        return addOpt ? [addOpt, ...filtered] : filtered;
+                        if (filtered.length === 0) return [];
+                        return addOpt ? [...filtered, addOpt] : filtered;
                       }}
                       getOptionLabel={(s) => (s.subtitle ? `${s.name} · ${s.subtitle}` : s.name)}
                       isOptionEqualToValue={(a, b) => a.id === b.id}
@@ -1186,11 +1212,11 @@ export default function UnifiedOperationModal({
                           </li>
                         );
                       }}
-                      renderInput={(params) => <TextField {...params} label="المورد *" placeholder="ابحث عن المورد..." sx={pillInputSx} />}
+                      renderInput={(params) => <TextField {...params} label="المورد *" placeholder="ابحث عن مورد مسجل..." sx={pillInputSx} />}
                     />
                     {canCreateParty && (
                       <Button type="button" size="small" variant="outlined" onClick={() => openQuickCreate('supplier')} sx={{ whiteSpace: 'nowrap', minHeight: 40 }}>
-                        إضافة مورد
+                        إضافة مورد جديد
                       </Button>
                     )}
                   </Stack>
@@ -1201,17 +1227,24 @@ export default function UnifiedOperationModal({
                     <Autocomplete
                       fullWidth
                       size="small"
+                      loading={loadingParties}
+                      loadingText="جاري تحميل المقاولين..."
+                      noOptionsText="لا يوجد مقاولون مطابقون للبحث"
                       options={contractorOptions}
                       value={contractorOptions.find((c) => !c.isAddNew && c.id === contractorId) ?? null}
                       filterOptions={(opts, state) => {
-                        const q = state.inputValue.trim().toLowerCase();
+                        const q = normalizeSearch(state.inputValue);
                         const addOpt = opts.find((o) => o.isAddNew);
                         const filtered = opts.filter((o) => {
                           if (o.isAddNew) return false;
                           if (!q) return true;
-                          return o.name.toLowerCase().includes(q);
+                          return (
+                            normalizeSearch(o.name).includes(q) ||
+                            (o.phone ? normalizeSearch(o.phone).includes(q) : false)
+                          );
                         });
-                        return addOpt ? [addOpt, ...filtered] : filtered;
+                        if (filtered.length === 0) return [];
+                        return addOpt ? [...filtered, addOpt] : filtered;
                       }}
                       getOptionLabel={(c) => c.name}
                       isOptionEqualToValue={(a, b) => a.id === b.id}
@@ -1237,11 +1270,11 @@ export default function UnifiedOperationModal({
                           </li>
                         );
                       }}
-                      renderInput={(params) => <TextField {...params} label="المقاول *" placeholder="ابحث عن المقاول..." sx={pillInputSx} />}
+                      renderInput={(params) => <TextField {...params} label="المقاول *" placeholder="ابحث عن مقاول مسجل..." sx={pillInputSx} />}
                     />
                     {canCreateParty && (
                       <Button type="button" size="small" variant="outlined" onClick={() => openQuickCreate('contractor')} sx={{ whiteSpace: 'nowrap', minHeight: 40 }}>
-                        إضافة مقاول
+                        إضافة مقاول جديد
                       </Button>
                     )}
                   </Stack>

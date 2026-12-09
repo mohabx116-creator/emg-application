@@ -1,6 +1,7 @@
 namespace EMG.Api.Modules.Contractors.Dtos;
 
 public sealed record CreateContractorRequest(string Name, string? Phone, string? TaxNumber, string? Notes);
+public sealed record ContractorDirectoryItem(int Id, string Name, string Phone, bool IsActive);
 public sealed record ContractorSummary(int Id, string Name, string Phone, string TaxNumber, string Notes, bool IsActive)
 {
     public IReadOnlyList<ContractorAccountSource> AccountSources { get; init; } = [];

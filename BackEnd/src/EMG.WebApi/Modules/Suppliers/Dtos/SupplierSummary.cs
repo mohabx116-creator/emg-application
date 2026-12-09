@@ -12,3 +12,10 @@ public sealed record SupplierSummary(
     decimal TotalSupplies,
     decimal TotalPaid,
     decimal Remaining);
+
+public sealed record SupplierDirectoryItem(
+    int Id,
+    string Name,
+    string SupplierType,
+    string Phone,
+    bool IsActive);

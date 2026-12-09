@@ -12,6 +12,32 @@ namespace EMG.Api.Modules.Contractors.Controllers;
 [ApiController, Authorize, Route("api/contractors")]
 public sealed class ContractorsController(IContractorStatementService service, EmgDbContext db) : ControllerBase
 {
+    private static readonly string[] DirectoryPermissions =
+    [
+        "suppliers.view", "suppliers.create", "suppliers.manage", "suppliers.post",
+        "site-movements.create", "site-movements.view", "finishing.create",
+        "excavation.create", "concrete.create", "steel.create"
+    ];
+
+    [HttpGet("directory")]
+    public async Task<ActionResult<IReadOnlyList<ContractorDirectoryItem>>> GetDirectory([FromQuery] string? search, CancellationToken cancellationToken)
+    {
+        if (!await CanReadSharedDirectoryAsync(cancellationToken)) return Forbid();
+        var query = db.Contractors.AsNoTracking().Where(item => item.IsActive);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLowerInvariant();
+            query = query.Where(item =>
+                item.Name.ToLower().Contains(term) ||
+                (item.Phone != null && item.Phone.ToLower().Contains(term)));
+        }
+        var items = await query
+            .OrderBy(item => item.Name)
+            .Select(item => new ContractorDirectoryItem(item.Id, item.Name, item.Phone ?? string.Empty, item.IsActive))
+            .ToListAsync(cancellationToken);
+        return Ok(items);
+    }
+
     [HttpGet]
     [PermissionAuthorize("suppliers.view")]
     public async Task<ActionResult<IReadOnlyList<ContractorSummary>>> Get(CancellationToken cancellationToken) => Ok(await service.GetContractorsAsync(CurrentUserId(), await HasGlobalProjectAccess("suppliers.view", cancellationToken), cancellationToken));
@@ -99,5 +125,15 @@ public sealed class ContractorsController(IContractorStatementService service, E
 
         var permissionCode = currency.Trim().ToUpperInvariant() == "EGP" ? "suppliers.post" : $"suppliers.post.{currency.Trim().ToLowerInvariant()}";
         return await db.GrantedAsync(userId, permissionCode, projectId, cancellationToken, amount);
+    }
+
+    private async Task<bool> CanReadSharedDirectoryAsync(CancellationToken cancellationToken)
+    {
+        if (User.IsInRole("admin")) return true;
+        if (CurrentUserId() is not int userId) return false;
+        return await db.UserRoles.AsNoTracking().AnyAsync(role =>
+            role.UserId == userId && role.User.IsActive &&
+            (role.Role.Name == "admin" || role.Role.RolePermissions.Any(grant => DirectoryPermissions.Contains(grant.Permission.Code))),
+            cancellationToken);
     }
 }

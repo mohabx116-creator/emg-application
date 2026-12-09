@@ -101,24 +101,56 @@ public sealed partial class PartyAccountsController(EmgDbContext db, ISuppliersS
         }
         else
         {
-            var parties = await db.Suppliers.AsNoTracking().Where(p => !partyId.HasValue || p.Id == partyId).Select(p => new { p.Id, p.Name }).ToListAsync(ct);
+            var globalAccess = await db.HasGlobalProjectAccessAsync(actor, "suppliers.view", ct);
+            var candidateIds = new HashSet<int>();
+            if (partyId.HasValue)
+            {
+                candidateIds.Add(partyId.Value);
+            }
+            else
+            {
+                void AddAll(IEnumerable<int> ids) { foreach (var id in ids) candidateIds.Add(id); }
+                AddAll(await db.SupplierSupplies.AsNoTracking().Where(s => scope.Contains(s.ProjectId) && (s.Status == "مرحّل" || s.Status == "معتمد")).Select(s => s.SupplierId).Distinct().ToListAsync(ct));
+                AddAll(await db.SupplierInvoices.AsNoTracking().Where(i => scope.Contains(i.ProjectId) && (i.Status == "مرحّل" || i.Status == "معتمد")).Select(i => i.SupplierId).Distinct().ToListAsync(ct));
+                AddAll(await db.ExcavationRecords.AsNoTracking().Where(r => r.SupplierId != null && scope.Contains(r.ProjectId) && (r.Status == "مرحّل" || r.Status == "معتمد")).Select(r => r.SupplierId!.Value).Distinct().ToListAsync(ct));
+                AddAll(await db.ConcreteRecords.AsNoTracking().Where(r => r.SupplierId != null && scope.Contains(r.ProjectId) && (r.Status == "مرحّل" || r.Status == "معتمد")).Select(r => r.SupplierId!.Value).Distinct().ToListAsync(ct));
+                AddAll(await db.SteelRecords.AsNoTracking().Where(r => r.SupplierId != null && scope.Contains(r.ProjectId) && (r.Status == "مرحّل" || r.Status == "معتمد")).Select(r => r.SupplierId!.Value).Distinct().ToListAsync(ct));
+                AddAll(await db.FinishingRecords.AsNoTracking().Where(r => r.SupplierId != null && scope.Contains(r.ProjectId) && (r.Status == "مرحّل" || r.Status == "معتمد")).Select(r => r.SupplierId!.Value).Distinct().ToListAsync(ct));
+                AddAll(await db.SiteMovements.AsNoTracking().Where(m => m.SupplierId != null && scope.Contains(m.ProjectId) && m.MovementType != "وارد" && (m.Status == "مرحّل" || m.Status == "معتمد")).Select(m => m.SupplierId!.Value).Distinct().ToListAsync(ct));
+                AddAll(await db.SupplierPayments.AsNoTracking().Where(p => p.SourceEntityType != "supplier-reservation" && (p.Status == "مرحّل" || p.Status == "معتمد") &&
+                    ((p.ProjectId != null && scope.Contains(p.ProjectId.Value)) || (p.ProjectId == null && p.Supply != null && scope.Contains(p.Supply.ProjectId)))).Select(p => p.SupplierId).Distinct().ToListAsync(ct));
+                AddAll(await db.SupplierMaterialReservations.AsNoTracking().Where(r => scope.Contains(r.ProjectId) && r.Status != "ملغى").Select(r => r.SupplierId).Distinct().ToListAsync(ct));
+                AddAll(await db.SupplierMaterialReservationDeliveries.AsNoTracking().Where(d => scope.Contains(d.Reservation.ProjectId) && (d.Status == "مرحّل" || d.Status == "معتمد")).Select(d => d.Reservation.SupplierId).Distinct().ToListAsync(ct));
+                AddAll(await db.HistoricalWorkLines.AsNoTracking().Where(h => h.SupplierId != null && scope.Contains(h.Batch.ProjectId)).Select(h => h.SupplierId!.Value).Distinct().ToListAsync(ct));
+                AddAll(await db.HistoricalSettlements.AsNoTracking().Where(h => h.SupplierId != null && scope.Contains(h.Batch.ProjectId)).Select(h => h.SupplierId!.Value).Distinct().ToListAsync(ct));
+                AddAll(resolutions.Select(r => r.PartyId));
+            }
+            if (candidateIds.Count == 0) return result;
+            var parties = await db.Suppliers.AsNoTracking().Where(p => candidateIds.Contains(p.Id)).Select(p => new { p.Id, p.Name }).ToListAsync(ct);
             foreach (var party in parties)
             {
-                var obligations = (await suppliers.GetObligationsAsync(party.Id, actor, await db.HasGlobalProjectAccessAsync(actor, "suppliers.view", ct), ct)).Where(o => projects.ContainsKey(o.ProjectId)).ToArray();
+                var obligations = (await suppliers.GetObligationsAsync(party.Id, actor, globalAccess, ct)).Where(o => projects.ContainsKey(o.ProjectId)).ToArray();
                 // Invoice components already appear in obligations; never add their
                 // linked movement or invoice header a second time.
                 var site = await db.SiteMovements.AsNoTracking().Where(m => m.SupplierId == party.Id && scope.Contains(m.ProjectId) && m.MovementType != "وارد" &&
                     (m.Status == "مرحّل" || m.Status == "معتمد") && !db.SupplierInvoices.Any(i => i.SiteMovementId == m.Id))
                     .Select(m => new { m.ProjectId, m.Currency, m.TotalAmount }).ToListAsync(ct);
-                var payments = await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == party.Id && p.ProjectId != null && p.SourceEntityType != "supplier-reservation" && scope.Contains(p.ProjectId.Value) && (p.Status == "مرحّل" || p.Status == "معتمد")).ToListAsync(ct);
+                var payments = await db.SupplierPayments.AsNoTracking()
+                    .Where(p => p.SupplierId == party.Id && p.SourceEntityType != "supplier-reservation" && (p.Status == "مرحّل" || p.Status == "معتمد") &&
+                        ((p.ProjectId != null && scope.Contains(p.ProjectId.Value)) || (p.ProjectId == null && p.Supply != null && scope.Contains(p.Supply.ProjectId))))
+                    .Select(p => new { ProjectId = p.ProjectId ?? p.Supply!.ProjectId, p.Amount })
+                    .ToListAsync(ct);
                 var reservations = await db.SupplierMaterialReservations.AsNoTracking().Where(r => r.SupplierId == party.Id && scope.Contains(r.ProjectId) && r.Status == "فعّال").ToListAsync(ct);
                 var reservationDeliveries = await db.SupplierMaterialReservationDeliveries.AsNoTracking().Include(d => d.Reservation).Where(d => d.Reservation.SupplierId == party.Id && scope.Contains(d.Reservation.ProjectId) && (d.Status == "مرحّل" || d.Status == "معتمد")).ToListAsync(ct);
-                var history = await db.HistoricalWorkLines.AsNoTracking().Where(h => h.SupplierId == party.Id && scope.Contains(h.Batch.ProjectId) && h.OperationalId == null).Select(h => new { ProjectId = h.Batch.ProjectId, h.Currency, h.Amount }).ToListAsync(ct);
+                var historyRows = await db.HistoricalWorkLines.AsNoTracking().Where(h => h.SupplierId == party.Id && scope.Contains(h.Batch.ProjectId))
+                    .Select(h => new { ProjectId = h.Batch.ProjectId, h.Currency, h.Amount, h.OperationalId, h.OperationalTable }).ToListAsync(ct);
+                var history = historyRows.Where(h => !h.OperationalId.HasValue || !IsKnownOperationalTable(h.OperationalTable)).ToList();
                 var settlements = await db.HistoricalSettlements.AsNoTracking().Where(h => h.SupplierId == party.Id && scope.Contains(h.Batch.ProjectId)).Select(h => new { ProjectId = h.Batch.ProjectId, h.Currency, h.Amount }).ToListAsync(ct);
                 var keys = obligations.Select(o => (o.ProjectId, o.Currency)).Concat(site.Select(m => (m.ProjectId, m.Currency))).Concat(history.Select(h => (h.ProjectId, h.Currency)))
-                    .Concat(settlements.Select(h => (h.ProjectId, h.Currency))).Concat(payments.Select(p => (p.ProjectId!.Value, "EGP")))
+                    .Concat(settlements.Select(h => (h.ProjectId, h.Currency))).Concat(payments.Select(p => (p.ProjectId, "EGP")))
                     .Concat(resolutions.Where(r => r.PartyId == party.Id).Select(r => (r.ProjectId, r.Currency)))
-                    .Concat(reservations.Select(r => (r.ProjectId, r.Currency))).Distinct();
+                    .Concat(reservations.Select(r => (r.ProjectId, r.Currency)))
+                    .Concat(reservationDeliveries.Select(d => (d.Reservation.ProjectId, d.Reservation.Currency))).Distinct();
                 foreach (var key in keys)
                 {
                     var rs = resolutions.Where(r => r.PartyId == party.Id && r.ProjectId == key.Item1 && r.Currency == key.Item2).ToArray();
@@ -135,4 +167,7 @@ public sealed partial class PartyAccountsController(EmgDbContext db, ISuppliersS
         }
         return result;
     }
+
+    private static bool IsKnownOperationalTable(string? table) =>
+        table is "SiteMovement" or "ExcavationRecord" or "ConcreteRecord" or "SteelRecord" or "FinishingRecord" or "SupplierSupply";
 }
