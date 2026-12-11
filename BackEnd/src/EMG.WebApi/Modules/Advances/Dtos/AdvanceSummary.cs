@@ -22,4 +22,6 @@ public sealed record AdvanceSummary(
     public string? ReceivingCustody { get; init; }
     public int? ReceivingCustodianId { get; init; }
     public string? ReceivingCustodyBasis { get; init; }
+    public decimal LinkedSettlementAmount { get; init; }
+    public decimal LegacyAllocatedAmount { get; init; }
 }

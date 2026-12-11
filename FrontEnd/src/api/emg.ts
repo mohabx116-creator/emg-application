@@ -664,18 +664,82 @@ export type EmgAdvance = {
   receivingCustody?: 'office' | 'engineer' | null;
   receivingCustodianId?: number | null;
   receivingCustodyBasis?: 'explicit' | 'policy_default' | 'historical_unattributed' | null;
+  linkedSettlementAmount?: number;
+  legacyAllocatedAmount?: number;
 };
 export type EmgAdvanceAllocation = {
   id: number;
   advancePaymentId: number;
   siteMovementId: number | null;
   supplierPaymentId: number | null;
+  contractorPaymentId?: number | null;
+  siteMovementSettlementId?: number | null;
   sourceEntityType?: string | null;
   sourceEntityId?: number | null;
   accountCategory: string;
   amount: number;
   allocationDate: string;
   notes: string;
+};
+
+export type EmgSettlementTarget = {
+  targetKind: 'supplier' | 'contractor' | 'partyless';
+  sourceEntityType: string;
+  sourceEntityId: number;
+  partyId: number | null;
+  partyName: string;
+  description: string;
+  accountCategory: string;
+  currency: string;
+  totalAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+  businessDate: string | null;
+};
+
+export type EmgAdvanceSettlementTargetsResponse = {
+  advancePaymentId: number;
+  projectId: number;
+  currency: string;
+  receiptAmount: number;
+  linkedSettlementsTotal: number;
+  legacyAllocationsTotal: number;
+  remainingReceiptCapacity: number;
+  payingCustody: 'office' | 'engineer';
+  payingCustodianId: number | null;
+  availableCustodyCash: number;
+  maxDistributableAmount: number;
+  targets: EmgSettlementTarget[];
+};
+
+export type EmgReceiptSettlementItemInput = {
+  targetKind: 'supplier' | 'contractor' | 'partyless';
+  sourceEntityType: string;
+  sourceEntityId: number;
+  amount: number;
+  reference?: string;
+  notes?: string;
+};
+
+export type EmgAdvanceSettlementHistoryRow = {
+  allocationId: number;
+  targetKind: 'supplier' | 'contractor' | 'partyless';
+  paymentEntityType: string;
+  paymentId: number;
+  sourceEntityType?: string | null;
+  sourceEntityId?: number | null;
+  partyId: number | null;
+  partyName: string;
+  obligationDescription: string;
+  accountCategory: string;
+  amount: number;
+  currency: string;
+  paymentDate: string;
+  paymentSource: string;
+  payingCustodianId: number | null;
+  reference: string;
+  notes: string;
+  status: string;
 };
 
 export type EmgAdvanceAllocationTarget = {
@@ -1277,6 +1341,23 @@ export async function correctEmgAdvanceAllocation(advanceId: number, allocationI
 }
 export async function cancelEmgAdvanceAllocation(advanceId: number, allocationId: number, reason: string): Promise<void> {
   await axios.delete(`/api/advances/${advanceId}/allocations/${allocationId}`, { data: { reason } });
+}
+export async function getEmgAdvanceSettlementTargets(advanceId: number): Promise<EmgAdvanceSettlementTargetsResponse> {
+  return (await axios.get<EmgAdvanceSettlementTargetsResponse>(`/api/advances/${advanceId}/settlement-targets`)).data;
+}
+export async function getEmgAdvanceSettlements(advanceId: number): Promise<EmgAdvanceSettlementHistoryRow[]> {
+  return (await axios.get<EmgAdvanceSettlementHistoryRow[]>(`/api/advances/${advanceId}/settlements`)).data;
+}
+export async function settleFromEmgAdvance(
+  advanceId: number,
+  payload: { items: EmgReceiptSettlementItemInput[]; paymentDate?: string; paymentMethod?: string; notes?: string }
+): Promise<{
+  advancePaymentId: number;
+  totalSettledInRequest: number;
+  remainingReceiptCapacityAfter: number;
+  availableCustodyCashAfter: number;
+}> {
+  return (await axios.post(`/api/advances/${advanceId}/settlements`, payload)).data;
 }
 export async function getTodayAttendance(): Promise<EmgAttendance | null> {
   const response = await axios.get<EmgAttendance | null>('/api/attendance/today', {

@@ -11,6 +11,8 @@ public sealed class SupplierPayment
     public SupplierSupply? Supply { get; set; }
     public int? InvoiceId { get; set; }
     public SupplierInvoice? Invoice { get; set; }
+    public int? AdvancePaymentId { get; set; }
+    public AdvancePayment? AdvancePayment { get; set; }
     public string? SourceEntityType { get; set; }
     public int? SourceEntityId { get; set; }
     public decimal Amount { get; set; }

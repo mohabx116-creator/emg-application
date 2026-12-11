@@ -87,6 +87,37 @@ public sealed class AdvancesController(IAdvancesService advancesService, EmgDbCo
         return result ? Ok(new { status = "ملغى" }) : BadRequest(new { message = "التخصيص غير موجود أو غير قابل للإلغاء." });
     }
 
+    [HttpGet("{advanceId:int}/settlement-targets")]
+    [PermissionAuthorize("advances.allocate")]
+    public async Task<ActionResult<AdvanceSettlementTargetsResponse>> SettlementTargets(int advanceId, CancellationToken cancellationToken)
+    {
+        var result = await advancesService.GetSettlementTargetsAsync(advanceId, CurrentUserId(), await HasGlobalProjectAccess("advances.allocate", cancellationToken), cancellationToken);
+        return result is null ? NotFound() : Ok(result);
+    }
+
+    [HttpGet("{advanceId:int}/settlements")]
+    [PermissionAuthorize("advances.view")]
+    public async Task<ActionResult<IReadOnlyList<AdvanceSettlementHistoryRow>>> Settlements(int advanceId, CancellationToken cancellationToken)
+    {
+        var result = await advancesService.GetSettlementsAsync(advanceId, CurrentUserId(), await HasGlobalProjectAccess("advances.view", cancellationToken), cancellationToken);
+        return result is null ? NotFound() : Ok(result);
+    }
+
+    [HttpPost("{advanceId:int}/settlements")]
+    [PermissionAuthorize("advances.allocate")]
+    public async Task<ActionResult<CreateReceiptSettlementsResponse>> Settle(int advanceId, CreateReceiptSettlementsRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await advancesService.SettleFromAdvanceAsync(advanceId, request, CurrentUserId(), await HasGlobalProjectAccess("advances.allocate", cancellationToken), cancellationToken);
+            return Ok(result);
+        }
+        catch (ReceiptSettlementException ex)
+        {
+            return StatusCode(ex.StatusCode, new { message = ex.Message });
+        }
+    }
+
     private Task<bool> HasGlobalProjectAccess(string permission, CancellationToken ct) =>
         int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
             ? db.HasGlobalProjectAccessAsync(id, permission, ct)

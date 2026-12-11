@@ -244,6 +244,38 @@ public sealed partial class AdvancesService
             }
         }
 
+        // Include supplier-linked site movements (excluding invoice-linked movements already counted via supplies/invoices)
+        // and their direct supplier payments (SourceEntityType == "site-movement") so canonical liquidity matches
+        // FinalAccountsService and PartyAccountsController 100%.
+        var supplierSiteMovements = await db.SiteMovements.AsNoTracking()
+            .Where(m => m.SupplierId != null && projectIds.Contains(m.ProjectId) && currencies.Contains(m.Currency) &&
+                m.MovementType != "وارد" && (m.Status == "مرحّل" || m.Status == "معتمد") &&
+                !db.SupplierInvoices.Any(i => i.SiteMovementId == m.Id))
+            .GroupBy(m => new { m.ProjectId, m.Currency })
+            .Select(g => new { g.Key.ProjectId, g.Key.Currency, Amount = g.Sum(m => m.TotalAmount) })
+            .ToListAsync(ct);
+
+        var supplierSitePayments = currencies.Contains("EGP")
+            ? await db.SupplierPayments.AsNoTracking()
+                .Where(p => p.ProjectId != null && projectIds.Contains(p.ProjectId.Value) &&
+                    p.SourceEntityType == "site-movement" && (p.Status == "مرحّل" || p.Status == "معتمد"))
+                .GroupBy(p => p.ProjectId!.Value)
+                .Select(g => new { ProjectId = g.Key, Amount = g.Sum(p => p.Amount) })
+                .ToDictionaryAsync(x => x.ProjectId, x => x.Amount, ct)
+            : new Dictionary<int, decimal>();
+
+        foreach (var row in supplierSiteMovements)
+        {
+            var key = (row.ProjectId, row.Currency);
+            var paid = row.Currency == "EGP" ? supplierSitePayments.GetValueOrDefault(row.ProjectId) : 0m;
+            var current = result[key];
+            result[key] = current with
+            {
+                EffectivePaid = current.EffectivePaid + paid,
+                SupplierOutstanding = current.SupplierOutstanding + Math.Max(0m, decimal.Round(row.Amount - paid, 2))
+            };
+        }
+
         var contractorParties = await contractors.GetContractorsAsync(userId, global, ct);
         foreach (var contractor in contractorParties)
         {

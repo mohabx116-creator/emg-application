@@ -258,6 +258,14 @@ public sealed partial class TransactionCorrectionService
             db.WorkflowActions.Add(new WorkflowAction { EntityType = "contractor-payment", EntityId = p.Id, Action = "إلغاء تبعي لمستخلص مقاول", FromStatus = prevP, ToStatus = "ملغى", UserId = userId, Notes = reason });
         }
 
+        if (paymentIds.Length > 0)
+        {
+            var stmtAllocations = await db.AdvanceAllocations
+                .Where(a => a.Status == "فعّال" && a.ContractorPaymentId != null && paymentIds.Contains(a.ContractorPaymentId.Value))
+                .ToListAsync(ct);
+            CancelAllocations(stmtAllocations, userId, reason);
+        }
+
         var cancelledSources = new List<string>();
         foreach (var line in statement.Lines)
         {
@@ -345,7 +353,8 @@ public sealed partial class TransactionCorrectionService
         var allocations = await db.AdvanceAllocations
             .Where(a => a.Status == "فعّال" && (
                 a.SiteMovementId == movement.Id ||
-                (a.SupplierPaymentId != null && supPayIds.Contains(a.SupplierPaymentId.Value))))
+                (a.SupplierPaymentId != null && supPayIds.Contains(a.SupplierPaymentId.Value)) ||
+                (a.ContractorPaymentId != null && conPayIds.Contains(a.ContractorPaymentId.Value))))
             .ToListAsync(ct);
         CancelAllocations(allocations, userId, reason);
 
@@ -403,10 +412,24 @@ public sealed partial class TransactionCorrectionService
             db.WorkflowActions.Add(new WorkflowAction { EntityType = "contractor-payment", EntityId = p.Id, Action = "إلغاء تبعي", FromStatus = prevP, ToStatus = "ملغى", UserId = userId, Notes = reason });
         }
 
+        var partylessSettlements = await db.SiteMovementSettlements
+            .Where(s => s.Status != "ملغى" && s.SourceEntityType == type && s.SourceEntityId == id)
+            .ToListAsync(ct);
+        var smsIds = partylessSettlements.Select(s => s.Id).ToArray();
+        await CancelPaymentResolutionsAsync("site-settlement", smsIds, userId, reason, ct);
+        foreach (var s in partylessSettlements)
+        {
+            var prevS = s.Status;
+            s.Status = "ملغى";
+            db.WorkflowActions.Add(new WorkflowAction { EntityType = "site-movement-settlement", EntityId = s.Id, Action = "إلغاء تبعي", FromStatus = prevS, ToStatus = "ملغى", UserId = userId, Notes = reason });
+        }
+
         var allocations = await db.AdvanceAllocations
             .Where(a => a.Status == "فعّال" && (
                 (a.SourceEntityType == type && a.SourceEntityId == id) ||
-                (a.SupplierPaymentId != null && supPayIds.Contains(a.SupplierPaymentId.Value))))
+                (a.SupplierPaymentId != null && supPayIds.Contains(a.SupplierPaymentId.Value)) ||
+                (a.ContractorPaymentId != null && conPayIds.Contains(a.ContractorPaymentId.Value)) ||
+                (a.SiteMovementSettlementId != null && smsIds.Contains(a.SiteMovementSettlementId.Value))))
             .ToListAsync(ct);
         CancelAllocations(allocations, userId, reason);
 

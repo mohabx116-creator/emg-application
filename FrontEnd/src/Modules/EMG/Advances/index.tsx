@@ -41,6 +41,7 @@ import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 import FinancialSummary from '../FinancialSummary';
 import FundingLiquidityOverview from './FundingLiquidityOverview';
 import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
+import ReceiptSettlementDialog from 'ui-component/emg/ReceiptSettlementDialog';
 
 const MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024;
 const ALLOWED_ATTACHMENT_EXTENSIONS = new Set(['pdf', 'jpg', 'jpeg', 'png', 'webp', 'xlsx', 'xls', 'doc', 'docx']);
@@ -84,7 +85,9 @@ export default function EmgAdvances() {
   const { data: projects = [] } = useEmgProjectsCache(true);
 
   const canCreate = !!user?.permissions?.includes('advances.create') && (!!lockedProjectId || projects.length > 0);
+  const canAllocate = !!user?.permissions?.includes('advances.allocate');
   const canCancelAdvance = !!user?.permissions?.includes('transactions.cancel');
+  const [settleAdvance, setSettleAdvance] = useState<EmgAdvance | null>(null);
   const [ledger, setLedger] = useState<EmgAdvanceLedger | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [receiptsPage, setReceiptsPage] = useState(1);
@@ -639,20 +642,46 @@ export default function EmgAdvances() {
                         </Stack>
                         <Stack direction="row" justifyContent="space-between" alignItems="center">
                           <Typography variant="body2" color="text.secondary">
-                            التخصيص التمويلي الفعال
+                            التسويات الفعلية
                           </Typography>
                           <Typography variant="body2" fontWeight={700} sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                            {formatEmgMoney(advance.allocatedAmount, currencyLabel)}
+                            {formatEmgMoney(advance.linkedSettlementAmount ?? 0, currencyLabel)}
                           </Typography>
                         </Stack>
+                        {(advance.legacyAllocatedAmount ?? 0) > 0 && (
+                          <Stack direction="row" justifyContent="space-between" alignItems="center">
+                            <Typography variant="caption" color="text.secondary">
+                              توزيعات تاريخية مرجعية
+                            </Typography>
+                            <Typography variant="caption" fontWeight={700} color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                              {formatEmgMoney(advance.legacyAllocatedAmount ?? 0, currencyLabel)}
+                            </Typography>
+                          </Stack>
+                        )}
                         <Stack direction="row" justifyContent="space-between" alignItems="center">
                           <Typography variant="body2" color="text.secondary">
-                            المتاح للتخصيص التمويلي
+                            المتبقي للتوزيع
                           </Typography>
                           <Typography variant="body2" fontWeight={700} color="primary.main" sx={{ fontVariantNumeric: 'tabular-nums' }}>
                             {formatEmgMoney(advance.unallocatedAmount, currencyLabel)}
                           </Typography>
                         </Stack>
+                        {canAllocate && (advance.status === 'مرحّل' || advance.status === 'معتمد') && advance.unallocatedAmount > 0 && (
+                          <Button
+                            size="small"
+                            variant="contained"
+                            color="primary"
+                            fullWidth
+                            onClick={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              setSettleAdvance(advance);
+                            }}
+                            sx={{ mt: 0.5, fontWeight: 700 }}
+                          >
+                            توزيع الدفعة
+                          </Button>
+                        )}
                         {isOverAllocated && (
                           <Stack direction="row" justifyContent="space-between" alignItems="center">
                             <Typography variant="body2" color="text.secondary">
@@ -1318,11 +1347,21 @@ export default function EmgAdvances() {
       <ConfirmDialog
         open={Boolean(pendingDelete)}
         title="تأكيد إلغاء الدفعة"
-        message="سيتم إلغاء الأثر المالي لهذه الدفعة مع الاحتفاظ بسجل التدقيق. إذا كانت هناك تخصيصات نشطة مرتبطة بها فيلزم إلغاؤها أولًا."
+        message="سيتم إلغاء الأثر المالي لهذه الدفعة مع الاحتفاظ بسجل التدقيق. إذا كانت هناك تسويات أو تخصيصات نشطة مرتبطة بها فيلزم إلغاؤها أولًا."
         confirmLabel="تأكيد الإلغاء"
         requireReason
         onCancel={() => setPendingDelete(null)}
         onConfirm={(reason) => void confirmRemove(reason)}
+      />
+      <ReceiptSettlementDialog
+        open={Boolean(settleAdvance)}
+        advanceId={settleAdvance?.id ?? null}
+        projectId={settleAdvance?.projectId}
+        onClose={() => setSettleAdvance(null)}
+        onSettled={() => {
+          setMessage({ severity: 'success', text: 'تم تأكيد التسويات الفعلية وتحديث أرصدة الأطراف والعهدة بنجاح.' });
+          void load();
+        }}
       />
     </Box>
   );

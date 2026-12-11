@@ -12,4 +12,6 @@ public sealed record AllocationSummary(
 {
     public string? SourceEntityType { get; init; }
     public int? SourceEntityId { get; init; }
+    public int? ContractorPaymentId { get; init; }
+    public int? SiteMovementSettlementId { get; init; }
 }

@@ -117,6 +117,9 @@ public sealed class AdvanceAllocationTargetsTests
         public Task<AllocationSummary?> AllocateAsync(int advanceId, AllocateAdvanceRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<AllocationSummary?>(null);
         public Task<AllocationSummary?> CorrectAllocationAsync(int advanceId, int allocationId, CorrectAllocationRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<AllocationSummary?>(null);
         public Task<bool> CancelAllocationAsync(int advanceId, int allocationId, string reason, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult(false);
+        public Task<AdvanceSettlementTargetsResponse?> GetSettlementTargetsAsync(int advanceId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<AdvanceSettlementTargetsResponse?>(null);
+        public Task<IReadOnlyList<AdvanceSettlementHistoryRow>?> GetSettlementsAsync(int advanceId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AdvanceSettlementHistoryRow>?>([]);
+        public Task<CreateReceiptSettlementsResponse> SettleFromAdvanceAsync(int advanceId, CreateReceiptSettlementsRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken) => throw new NotImplementedException();
     }
 
     [Fact]

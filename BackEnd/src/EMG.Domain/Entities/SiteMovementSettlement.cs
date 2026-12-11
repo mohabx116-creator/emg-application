@@ -5,6 +5,10 @@ public sealed class SiteMovementSettlement
     public int Id { get; set; }
     public int ProjectId { get; set; }
     public Project Project { get; set; } = null!;
+    public int? AdvancePaymentId { get; set; }
+    public AdvancePayment? AdvancePayment { get; set; }
+    public string? SourceEntityType { get; set; }
+    public int? SourceEntityId { get; set; }
     public string Currency { get; set; } = "EGP";
     public decimal Amount { get; set; }
     public DateTime PaymentDate { get; set; } = DateTime.UtcNow.Date;

@@ -394,6 +394,8 @@ public sealed partial class ReportsService
                 s.Id,
                 s.Amount,
                 s.Currency,
+                s.SourceEntityType,
+                s.SourceEntityId,
                 Reference = s.Reference ?? string.Empty,
                 Allocations = s.Allocations.Select(a => new { a.SiteMovementId, a.Amount }).ToList()
             })
@@ -412,6 +414,11 @@ public sealed partial class ReportsService
 
             if (s.Allocations.Count == 0)
             {
+                if (s.SourceEntityType == "finishing" && s.SourceEntityId.HasValue && projectedFinishingCategories.ContainsKey(s.SourceEntityId.Value))
+                {
+                    finishingMap[s.SourceEntityId.Value] = finishingMap.GetValueOrDefault(s.SourceEntityId.Value) + netSettlement;
+                    continue;
+                }
                 unattributed.Add(new FinishingUnattributedSettlementProjection(
                     "site-movement-settlement", s.Id, ProjectTypeCatalog.GeneralSiteSection, "الموقع",
                     string.Empty, s.Currency, netSettlement, netSettlement, s.Reference,

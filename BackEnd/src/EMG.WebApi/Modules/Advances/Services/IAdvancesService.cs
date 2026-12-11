@@ -12,4 +12,7 @@ public interface IAdvancesService
     Task<AllocationSummary?> AllocateAsync(int advanceId, AllocateAdvanceRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken);
     Task<AllocationSummary?> CorrectAllocationAsync(int advanceId, int allocationId, CorrectAllocationRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken);
     Task<bool> CancelAllocationAsync(int advanceId, int allocationId, string reason, int? userId, bool isAdmin, CancellationToken cancellationToken);
+    Task<AdvanceSettlementTargetsResponse?> GetSettlementTargetsAsync(int advanceId, int? userId, bool isAdmin, CancellationToken cancellationToken);
+    Task<IReadOnlyList<AdvanceSettlementHistoryRow>?> GetSettlementsAsync(int advanceId, int? userId, bool isAdmin, CancellationToken cancellationToken);
+    Task<CreateReceiptSettlementsResponse> SettleFromAdvanceAsync(int advanceId, CreateReceiptSettlementsRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken);
 }

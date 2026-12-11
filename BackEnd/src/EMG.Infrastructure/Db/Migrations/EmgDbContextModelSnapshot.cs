@@ -47,11 +47,17 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<int?>("ContractorPaymentId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Notes")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
 
                     b.Property<int?>("SiteMovementId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("SiteMovementSettlementId")
                         .HasColumnType("integer");
 
                     b.Property<int?>("SourceEntityId")
@@ -75,7 +81,11 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     b.HasIndex("AdvancePaymentId");
 
+                    b.HasIndex("ContractorPaymentId");
+
                     b.HasIndex("SiteMovementId");
+
+                    b.HasIndex("SiteMovementSettlementId");
 
                     b.HasIndex("SupplierPaymentId");
 
@@ -468,6 +478,9 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("AdvancePaymentId")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("Amount")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
@@ -547,6 +560,8 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasDefaultValue("مرحّل");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AdvancePaymentId");
 
                     b.HasIndex("ContractorId");
 
@@ -2190,6 +2205,9 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("AdvancePaymentId")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("Amount")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
@@ -2241,6 +2259,13 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
 
+                    b.Property<int?>("SourceEntityId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SourceEntityType")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -2250,11 +2275,15 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AdvancePaymentId");
+
                     b.HasIndex("ProjectId", "PaymentDate");
 
                     b.HasIndex("ProjectId", "Reference")
                         .IsUnique()
                         .HasFilter("\"Reference\" IS NOT NULL AND \"Reference\" <> ''");
+
+                    b.HasIndex("SourceEntityType", "SourceEntityId");
 
                     b.ToTable("site_movement_settlements", (string)null);
                 });
@@ -2708,6 +2737,9 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("AdvancePaymentId")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("Amount")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
@@ -2780,6 +2812,8 @@ namespace EMG.Infrastructure.Db.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AdvancePaymentId");
 
                     b.HasIndex("InvoiceId");
 
@@ -3310,9 +3344,19 @@ namespace EMG.Infrastructure.Db.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("EMG.Domain.Entities.ContractorPayment", "ContractorPayment")
+                        .WithMany()
+                        .HasForeignKey("ContractorPaymentId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("EMG.Domain.Entities.SiteMovement", "SiteMovement")
                         .WithMany()
                         .HasForeignKey("SiteMovementId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("EMG.Domain.Entities.SiteMovementSettlement", "SiteMovementSettlement")
+                        .WithMany()
+                        .HasForeignKey("SiteMovementSettlementId")
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("EMG.Domain.Entities.SupplierPayment", "SupplierPayment")
@@ -3322,7 +3366,11 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     b.Navigation("AdvancePayment");
 
+                    b.Navigation("ContractorPayment");
+
                     b.Navigation("SiteMovement");
+
+                    b.Navigation("SiteMovementSettlement");
 
                     b.Navigation("SupplierPayment");
                 });
@@ -3400,6 +3448,11 @@ namespace EMG.Infrastructure.Db.Migrations
 
             modelBuilder.Entity("EMG.Domain.Entities.ContractorPayment", b =>
                 {
+                    b.HasOne("EMG.Domain.Entities.AdvancePayment", "AdvancePayment")
+                        .WithMany()
+                        .HasForeignKey("AdvancePaymentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("EMG.Domain.Entities.Contractor", "Contractor")
                         .WithMany()
                         .HasForeignKey("ContractorId")
@@ -3421,6 +3474,8 @@ namespace EMG.Infrastructure.Db.Migrations
                         .WithMany()
                         .HasForeignKey("SiteMovementId")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("AdvancePayment");
 
                     b.Navigation("Contractor");
 
@@ -3859,11 +3914,18 @@ namespace EMG.Infrastructure.Db.Migrations
 
             modelBuilder.Entity("EMG.Domain.Entities.SiteMovementSettlement", b =>
                 {
+                    b.HasOne("EMG.Domain.Entities.AdvancePayment", "AdvancePayment")
+                        .WithMany()
+                        .HasForeignKey("AdvancePaymentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("EMG.Domain.Entities.Project", "Project")
                         .WithMany()
                         .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("AdvancePayment");
 
                     b.Navigation("Project");
                 });
@@ -4008,6 +4070,11 @@ namespace EMG.Infrastructure.Db.Migrations
 
             modelBuilder.Entity("EMG.Domain.Entities.SupplierPayment", b =>
                 {
+                    b.HasOne("EMG.Domain.Entities.AdvancePayment", "AdvancePayment")
+                        .WithMany()
+                        .HasForeignKey("AdvancePaymentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("EMG.Domain.Entities.SupplierInvoice", "Invoice")
                         .WithMany("Payments")
                         .HasForeignKey("InvoiceId")
@@ -4028,6 +4095,8 @@ namespace EMG.Infrastructure.Db.Migrations
                         .WithMany("Payments")
                         .HasForeignKey("SupplyId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("AdvancePayment");
 
                     b.Navigation("Invoice");
 

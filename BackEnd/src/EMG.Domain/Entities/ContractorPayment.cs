@@ -11,6 +11,8 @@ public sealed class ContractorPayment
     public ContractorStatement? ContractorStatement { get; set; }
     public int? SiteMovementId { get; set; }
     public SiteMovement? SiteMovement { get; set; }
+    public int? AdvancePaymentId { get; set; }
+    public AdvancePayment? AdvancePayment { get; set; }
     public string? SourceEntityType { get; set; }
     public int? SourceEntityId { get; set; }
     public decimal Amount { get; set; }

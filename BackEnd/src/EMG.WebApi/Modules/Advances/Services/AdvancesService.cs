@@ -79,7 +79,9 @@ public sealed partial class AdvancesService(EmgDbContext db, ISuppliersService? 
                 item.Id, item.AdvancePaymentId, item.SiteMovementId, item.SupplierPaymentId, item.AccountCategory, item.Amount, item.AllocationDate, item.Notes ?? string.Empty)
             {
                 SourceEntityType = item.SourceEntityType,
-                SourceEntityId = item.SourceEntityId
+                SourceEntityId = item.SourceEntityId,
+                ContractorPaymentId = item.ContractorPaymentId,
+                SiteMovementSettlementId = item.SiteMovementSettlementId
             }).ToListAsync(cancellationToken);
     }
 
@@ -219,8 +221,51 @@ public sealed partial class AdvancesService(EmgDbContext db, ISuppliersService? 
         var advance = await LockAdvanceAsync(advanceId, userId, isAdmin, cancellationToken);
         var allocation = await db.AdvanceAllocations.SingleOrDefaultAsync(item => item.Id == allocationId && item.AdvancePaymentId == advanceId && item.Status == "فعّال", cancellationToken);
         if (advance is null || allocation is null) return false;
+        var trimmedReason = reason.Trim();
         allocation.Status = "ملغى";
-        db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog { UserId = userId, Action = "advance-allocation.cancelled", EntityType = "advance-allocation", EntityId = allocation.Id, Details = System.Text.Json.JsonSerializer.Serialize(new { Amount = allocation.Amount, allocation.AccountCategory, Reason = reason.Trim() }) });
+
+        // If this allocation was created as a receipt-funded actual settlement, cancel the paired payment atomically
+        if (allocation.SupplierPaymentId is int spId)
+        {
+            var sp = await db.SupplierPayments.SingleOrDefaultAsync(p => p.Id == spId && p.AdvancePaymentId == advanceId && p.Status != "ملغى", cancellationToken);
+            if (sp is not null)
+            {
+                var prev = sp.Status;
+                sp.Status = "ملغى";
+                db.WorkflowActions.Add(new WorkflowAction { EntityType = "supplier-payment", EntityId = sp.Id, Action = "إلغاء تسوية دفعة مالك", FromStatus = prev, ToStatus = "ملغى", UserId = userId, Notes = trimmedReason });
+            }
+        }
+        if (allocation.ContractorPaymentId is int cpId)
+        {
+            var cp = await db.ContractorPayments.SingleOrDefaultAsync(p => p.Id == cpId && p.AdvancePaymentId == advanceId && p.Status != "ملغى", cancellationToken);
+            if (cp is not null)
+            {
+                var prev = cp.Status;
+                cp.Status = "ملغى";
+                if (cp.ContractorStatementId is int stId)
+                {
+                    var st = await db.ContractorStatements.SingleOrDefaultAsync(s => s.Id == stId, cancellationToken);
+                    if (st is not null)
+                    {
+                        st.PreviousPaymentsAmount = Math.Max(0m, decimal.Round(st.PreviousPaymentsAmount - cp.Amount, 2));
+                        st.NetAmount = decimal.Round(st.GrossAmount - st.PreviousPaymentsAmount - st.DeductionsAmount, 2);
+                    }
+                }
+                db.WorkflowActions.Add(new WorkflowAction { EntityType = "contractor-payment", EntityId = cp.Id, Action = "إلغاء تسوية دفعة مالك", FromStatus = prev, ToStatus = "ملغى", UserId = userId, Notes = trimmedReason });
+            }
+        }
+        if (allocation.SiteMovementSettlementId is int smsId)
+        {
+            var sms = await db.SiteMovementSettlements.SingleOrDefaultAsync(s => s.Id == smsId && s.AdvancePaymentId == advanceId && s.Status != "ملغى", cancellationToken);
+            if (sms is not null)
+            {
+                var prev = sms.Status;
+                sms.Status = "ملغى";
+                db.WorkflowActions.Add(new WorkflowAction { EntityType = "site-movement-settlement", EntityId = sms.Id, Action = "إلغاء تسوية دفعة مالك", FromStatus = prev, ToStatus = "ملغى", UserId = userId, Notes = trimmedReason });
+            }
+        }
+
+        db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog { UserId = userId, Action = "advance-allocation.cancelled", EntityType = "advance-allocation", EntityId = allocation.Id, Details = System.Text.Json.JsonSerializer.Serialize(new { Amount = allocation.Amount, allocation.AccountCategory, allocation.SupplierPaymentId, allocation.ContractorPaymentId, allocation.SiteMovementSettlementId, Reason = trimmedReason }) });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return true;
@@ -264,5 +309,11 @@ public sealed partial class AdvancesService(EmgDbContext db, ISuppliersService? 
         item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) - item.Amount > 0 ? item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) - item.Amount : 0,
         item.Amount - item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) < 0 ? "تجاوز التخصيص" : "مسجلة",
         item.PaymentDate, item.PaymentMethod, item.Reference ?? string.Empty, item.Status, item.Notes ?? string.Empty)
-        { ReceivingCustody = item.ReceivingCustody, ReceivingCustodianId = item.ReceivingCustodianId, ReceivingCustodyBasis = item.ReceivingCustodyBasis };
+        {
+            ReceivingCustody = item.ReceivingCustody,
+            ReceivingCustodianId = item.ReceivingCustodianId,
+            ReceivingCustodyBasis = item.ReceivingCustodyBasis,
+            LinkedSettlementAmount = item.Allocations.Where(allocation => allocation.Status == "فعّال" && (allocation.SupplierPaymentId != null || allocation.ContractorPaymentId != null || allocation.SiteMovementSettlementId != null)).Sum(allocation => allocation.Amount),
+            LegacyAllocatedAmount = item.Allocations.Where(allocation => allocation.Status == "فعّال" && allocation.SupplierPaymentId == null && allocation.ContractorPaymentId == null && allocation.SiteMovementSettlementId == null).Sum(allocation => allocation.Amount)
+        };
 }
