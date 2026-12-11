@@ -1,0 +1,201 @@
+name: Phase 03 Receipt Settlement PostgreSQL & XLSX Acceptance
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'BackEnd/src/EMG.WebApi/Modules/Advances/**'
+      - 'BackEnd/src/EMG.Infrastructure/Db/Migrations/20261211212034_AddReceiptSettlementLinks*'
+      - 'BackEnd/tests/phase03_receipt_settlement_acceptance.py'
+      - '.github/workflows/phase03-receipt-settlement-acceptance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase03-receipt-settlement-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phase03-pg16-acceptance:
+    name: PG16 Migration 50->51, 500k Scenario, Concurrency, Scope & XLSX
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16.16
+        env:
+          POSTGRES_DB: emg_phase03_ci
+          POSTGRES_USER: emg_p3
+          POSTGRES_PASSWORD: emg_p3_password
+        ports:
+          - 55436:5432
+        options: >-
+          --health-cmd "pg_isready -U emg_p3 -d emg_phase03_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Setup Python & openpyxl
+        run: python3 -m pip install --quiet openpyxl
+
+      - name: Restore & Build Backend (Release)
+        working-directory: BackEnd
+        run: |
+          dotnet restore EMG.slnx
+          dotnet build EMG.slnx --no-restore --configuration Release
+
+      - name: Apply Migrations 1..50 (Pre-Phase 3 Schema)
+        working-directory: BackEnd
+        env:
+          ConnectionStrings__EmgDb: Host=127.0.0.1;Port=55436;Database=emg_phase03_ci;Username=emg_p3;Password=emg_p3_password
+          EMG_MIGRATION_HOST: 127.0.0.1
+          EMG_MIGRATION_PORT: 55436
+          EMG_MIGRATION_DATABASE: emg_phase03_ci
+        run: |
+          dotnet tool install --global dotnet-ef --version 10.0.4 --add-source https://api.nuget.org/v3/index.json
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          dotnet ef database update 20261209000550_AddAdvanceAllocationSourceLink \
+            --project src/EMG.Infrastructure/EMG.Infrastructure.csproj \
+            --startup-project src/EMG.WebApi/EMG.WebApi.csproj \
+            --configuration Release --no-build
+
+      - name: Seed Populated Synthetic Oraby P84 & Phase 03 P200 on 50-Migration Schema
+        run: |
+          PGPASSWORD=emg_p3_password psql -h 127.0.0.1 -p 55436 -U emg_p3 -d emg_phase03_ci -v ON_ERROR_STOP=1 <<'SQL'
+          BEGIN;
+          INSERT INTO projects ("Id","Name","Code","ClientName","OwnerName","PayerName","Location","Status","EngineerName","OfficeSharePercentage","CreatedAtUtc","ProjectType")
+          VALUES
+            (84, 'تشطيب فيلا عرابي (تجريبي)', 'oraby-syn', 'مجدي شبكة', 'مجدي شبكة', 'مجدي شبكة', 'جمعية عرابي', 'نشط', 'eng@emg.local', 20.00, NOW(), 'Finishing'),
+            (200, 'مشروع المرحلة الثالثة', 'p3-200', 'عميل 200', 'عميل 200', 'عميل 200', 'القاهرة', 'نشط', 'eng@emg.local', 15.00, NOW(), 'Finishing');
+          SELECT setval(pg_get_serial_sequence('projects','Id'), 300, true);
+
+          INSERT INTO suppliers ("Id","Name","SupplierType","IsActive","CreatedAtUtc") VALUES
+            (10, 'شركة ال البيت', 'مورد سباكة', TRUE, NOW()),
+            (11, 'السلاب', 'مورد تشطيبات', TRUE, NOW()),
+            (201, 'المورد أ', 'خامات', TRUE, NOW()),
+            (202, 'المورد ب', 'خامات', TRUE, NOW());
+          SELECT setval(pg_get_serial_sequence('suppliers','Id'), 300, true);
+
+          INSERT INTO contractors ("Id","Name","IsActive","CreatedAtUtc") VALUES
+            (10, 'أبو سمير', TRUE, NOW()),
+            (11, 'هلال', TRUE, NOW()),
+            (201, 'المقاول أ', TRUE, NOW()),
+            (202, 'المقاول ب', TRUE, NOW());
+          SELECT setval(pg_get_serial_sequence('contractors','Id'), 300, true);
+
+          -- Synthetic Oraby P84 exact baseline (528,822.08 works, 559,403 receipts, 527,652.50 legacy allocs, 527,652.08 paid, 170 sup out, 1000 con out)
+          INSERT INTO advance_payments ("Id","ProjectId","ClientName","PayerName","Amount","PaymentDate","PaymentMethod","Reference","Status","Notes","CreatedAtUtc","Currency","ReceivingCustody","ReceivingCustodyBasis")
+          VALUES (8401, 84, 'مجدي شبكة', 'مجدي شبكة', 559403.00, TIMESTAMPTZ '2026-11-12 00:00:00+00', 'نقدي', 'ORABY-SYN-ADV', 'مرحّل', 'مقبوضات عرابي', NOW(), 'EGP', 'office', 'owner_confirmed');
+          SELECT setval(pg_get_serial_sequence('advance_payments','Id'), 9000, true);
+
+          INSERT INTO advance_allocations ("AdvancePaymentId","Amount","AllocationDate","Notes","AccountCategory","Status")
+          VALUES (8401, 527652.50, TIMESTAMPTZ '2026-11-12 00:00:00+00', 'توزيع تاريخي مرجعي', 'الموقع', 'فعّال');
+
+          INSERT INTO site_movements ("Id","ProjectId","SupplierId","CounterpartyType","Currency","MovementType","Description","Unit","Quantity","UnitPrice","TotalAmount","MovementDate","Status","Reference","WorkCategory","IsPaid","CreatedAtUtc")
+          VALUES
+            (8401, 84, 10, 'مورد', 'EGP', 'مصروفات', 'بند موقع مسدد', 'نقلة', 1, 71450.00, 71450.00, TIMESTAMPTZ '2026-11-03 00:00:00+00', 'مرحّل', 'SYN-SM-1', 'أعمال الموقع', TRUE, NOW()),
+            (8402, 84, 10, 'مورد', 'EGP', 'مصروفات', 'لفة سلك شبك', 'لفة', 1, 170.00, 170.00, TIMESTAMPTZ '2026-11-15 00:00:00+00', 'مرحّل', 'SYN-SM-2', 'أعمال الموقع', FALSE, NOW());
+          SELECT setval(pg_get_serial_sequence('site_movements','Id'), 9000, true);
+
+          INSERT INTO finishing_records ("Id","ProjectId","SupplierId","ContractorId","WorkType","AccountCategory","AreaName","Quantity","Unit","UnitPrice","TotalAmount","WorkDate","Description","Status","ValuationBasis","CreatedAtUtc")
+          VALUES
+            (8401, 84, 11, NULL, 'الأرضيات', 'الأرضيات', '', 1, 'فاتورة', 315202.08, 315202.08, TIMESTAMPTZ '2026-11-11 00:00:00+00', 'تشطيبات موردين', 'مرحّل', 'quantity_rate', NOW()),
+            (8402, 84, NULL, 11, 'الجبس', 'الجبس', '', 1, 'مقطوعية', 132400.00, 132400.00, TIMESTAMPTZ '2026-11-08 00:00:00+00', 'تشطيبات مقاولين مسددة', 'مرحّل', 'quantity_rate', NOW()),
+            (8403, 84, NULL, 10, 'المحارة', 'المحارة', '', 100, 'م2', 90.00, 9000.00, TIMESTAMPTZ '2026-11-26 00:00:00+00', 'محارة أبو سمير', 'مرحّل', 'quantity_rate', NOW()),
+            (8404, 84, NULL, NULL, 'السباكة', 'السباكة', '', 1, 'رسوم', 600.00, 600.00, TIMESTAMPTZ '2026-11-14 00:00:00+00', 'مصروفات بدون طرف', 'مرحّل', 'quantity_rate', NOW());
+          SELECT setval(pg_get_serial_sequence('finishing_records','Id'), 9000, true);
+
+          INSERT INTO supplier_payments ("SupplierId","ProjectId","SourceEntityType","SourceEntityId","Amount","PaymentDate","PaymentMethod","Reference","PaymentSource","FinancedAmount","Status","CreatedAtUtc")
+          VALUES
+            (10, 84, 'site-movement', 8401, 71450.00, TIMESTAMPTZ '2026-11-03 00:00:00+00', 'نقدي', 'SYN-SP-SM', 'مكتب', 0, 'مرحّل', NOW()),
+            (11, 84, 'finishing', 8401, 315202.08, TIMESTAMPTZ '2026-11-11 00:00:00+00', 'نقدي', 'SYN-SP-FIN', 'مكتب', 0, 'مرحّل', NOW());
+
+          INSERT INTO contractor_payments ("ProjectId","ContractorId","SourceEntityType","SourceEntityId","Amount","Currency","Status","PaymentDate","PaymentMethod","PaymentSource","FinancedAmount","Reference","CreatedAtUtc")
+          VALUES
+            (84, 11, 'finishing', 8402, 132400.00, 'EGP', 'مرحّل', TIMESTAMPTZ '2026-11-08 00:00:00+00', 'نقدي', 'مكتب', 0, 'SYN-CP-1', NOW()),
+            (84, 10, 'finishing', 8403, 8000.00, 'EGP', 'مرحّل', TIMESTAMPTZ '2026-11-26 00:00:00+00', 'نقدي', 'مكتب', 0, 'SYN-CP-2', NOW());
+
+          INSERT INTO site_movement_settlements ("ProjectId","Currency","Amount","PaymentDate","PaymentMethod","PaymentSource","Reference","Status","FinancedAmount","CreatedAtUtc")
+          VALUES (84, 'EGP', 600.00, TIMESTAMPTZ '2026-11-14 00:00:00+00', 'نقدي', 'مكتب', 'SYN-PARTYLESS-600', 'مرحّل', 0, NOW());
+
+          -- Phase 03 P200 obligations (100k SupA + 80k SupB + 120k ConA + 70k ConB = 370,000)
+          INSERT INTO finishing_records ("ProjectId","SupplierId","ContractorId","WorkType","AccountCategory","AreaName","Quantity","Unit","UnitPrice","TotalAmount","WorkDate","Description","Status","ValuationBasis","CreatedAtUtc")
+          VALUES
+            (200, 201, NULL, 'السباكة', 'السباكة', '', 1, 'فاتورة', 100000.00, 100000.00, TIMESTAMPTZ '2026-12-01 00:00:00+00', 'P3-SupA-100k', 'مرحّل', 'quantity_rate', NOW()),
+            (200, NULL, 201, 'الجبس', 'الجبس', '', 1, 'مقطوعية', 120000.00, 120000.00, TIMESTAMPTZ '2026-12-02 00:00:00+00', 'P3-ConA-120k', 'مرحّل', 'quantity_rate', NOW()),
+            (200, NULL, 202, 'المحارة', 'المحارة', '', 1, 'مقطوعية', 70000.00, 70000.00, TIMESTAMPTZ '2026-12-03 00:00:00+00', 'P3-ConB-70k', 'مرحّل', 'quantity_rate', NOW());
+
+          INSERT INTO site_movements ("ProjectId","SupplierId","CounterpartyType","Currency","MovementType","Description","Unit","Quantity","UnitPrice","TotalAmount","MovementDate","Status","WorkCategory","IsPaid","CreatedAtUtc")
+          VALUES (200, 202, 'مورد', 'EGP', 'مصروفات', 'P3-SupB-80k', 'نقلة', 1, 80000.00, 80000.00, TIMESTAMPTZ '2026-12-02 00:00:00+00', 'مرحّل', 'أعمال الموقع', FALSE, NOW());
+          COMMIT;
+          SQL
+
+      - name: Apply Migration #51 (50 -> 51 Upgrade on Populated DB)
+        working-directory: BackEnd
+        env:
+          ConnectionStrings__EmgDb: Host=127.0.0.1;Port=55436;Database=emg_phase03_ci;Username=emg_p3;Password=emg_p3_password
+          EMG_MIGRATION_HOST: 127.0.0.1
+          EMG_MIGRATION_PORT: 55436
+          EMG_MIGRATION_DATABASE: emg_phase03_ci
+        run: |
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          dotnet ef database update \
+            --project src/EMG.Infrastructure/EMG.Infrastructure.csproj \
+            --startup-project src/EMG.WebApi/EMG.WebApi.csproj \
+            --configuration Release --no-build
+          MIG_CNT=$(PGPASSWORD=emg_p3_password psql -h 127.0.0.1 -p 55436 -U emg_p3 -d emg_phase03_ci -tA -c 'SELECT count(*) FROM "__EFMigrationsHistory";')
+          echo "APPLIED_MIGRATIONS=$MIG_CNT"
+          test "$MIG_CNT" = "51"
+
+      - name: Start Release API & Run Phase 03 PG16 + Concurrency + Scope + XLSX Acceptance
+        run: |
+          ASPNETCORE_URLS=http://127.0.0.1:55985 \
+          ASPNETCORE_ENVIRONMENT=Development \
+          ConnectionStrings__EmgDb="Host=127.0.0.1;Port=55436;Database=emg_phase03_ci;Username=emg_p3;Password=emg_p3_password" \
+          Database__ApplyMigrations=false \
+          Security__BootstrapAdmin__Enabled=true \
+          Security__BootstrapAdmin__UserName=admin \
+          Security__BootstrapAdmin__Email=admin@emg.local \
+          Security__BootstrapAdmin__DisplayName="CI Admin" \
+          Security__BootstrapAdmin__Password="Phase3CiAdmin!2026" \
+          dotnet BackEnd/src/EMG.WebApi/bin/Release/net10.0/EMG.WebApi.dll > /tmp/emg-p3-api.log 2>&1 &
+          API_PID=$!
+          trap "kill $API_PID 2>/dev/null || true" EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:55985/api/health >/dev/null 2>&1; then
+              echo "API_READY"
+              break
+            fi
+            sleep 1
+          done
+
+          # Clear MustChangePassword and create scoped engineer assigned ONLY to Project 200
+          PGPASSWORD=emg_p3_password psql -h 127.0.0.1 -p 55436 -U emg_p3 -d emg_phase03_ci -v ON_ERROR_STOP=1 -c 'UPDATE users SET "MustChangePassword" = FALSE;'
+          # Create scoped engineer via authenticated admin API or direct copy of password hash + engineer role
+          PGPASSWORD=emg_p3_password psql -h 127.0.0.1 -p 55436 -U emg_p3 -d emg_phase03_ci -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO users ("UserName","Email","DisplayName","PasswordHash","IsActive","MustChangePassword","CreatedAtUtc")
+          SELECT 'p3eng', 'p3eng@emg.local', 'Scoped Engineer', "PasswordHash", TRUE, FALSE, NOW()
+          FROM users WHERE "Email" = 'admin@emg.local' LIMIT 1;
+          INSERT INTO user_roles ("UserId","RoleId")
+          SELECT (SELECT "Id" FROM users WHERE "Email"='p3eng@emg.local'), (SELECT "Id" FROM roles WHERE "Name"='engineer');
+          INSERT INTO user_project_assignments ("UserId","ProjectId","AssignedAtUtc","IsActive","IsCustodian")
+          SELECT (SELECT "Id" FROM users WHERE "Email"='p3eng@emg.local'), 200, NOW(), TRUE, FALSE;
+          SQL
+
+          EMG_API_BASE=http://localhost:55985 \
+          EMG_ADMIN_EMAIL=admin@emg.local \
+          EMG_ADMIN_PASSWORD="Phase3CiAdmin!2026" \
+          EMG_ENG_EMAIL=p3eng@emg.local \
+          EMG_ENG_PASSWORD="Phase3CiAdmin!2026" \
+          python3 BackEnd/tests/phase03_receipt_settlement_acceptance.py
