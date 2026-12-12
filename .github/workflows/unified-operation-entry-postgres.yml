@@ -161,7 +161,12 @@ jobs:
       - name: Install Playwright Chromium
         run: |
           npm install --no-save playwright@1.50.1
-          npx playwright install --with-deps chromium
+          for attempt in 1 2 3; do
+            npx playwright install --with-deps chromium && exit 0
+            echo "Playwright Chromium installation attempt ${attempt} failed; retrying..."
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       - name: Run integrated browser acceptance
         env:
@@ -494,7 +499,12 @@ jobs:
       - name: Install Chromium
         run: |
           npm install --no-save playwright@1.50.1
-          npx playwright install --with-deps chromium
+          for attempt in 1 2 3; do
+            npx playwright install --with-deps chromium && exit 0
+            echo "Playwright Chromium installation attempt ${attempt} failed; retrying..."
+            sleep $((attempt * 5))
+          done
+          exit 1
       - name: Run isolated PRO-07 browser acceptance
         env:
           ASPNETCORE_ENVIRONMENT: Development
