@@ -47,6 +47,7 @@ import {
 } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
 import {
+  closeEmgProject,
   downloadEmgProjectWorkbook,
   EmgAdvanceLedger,
   EmgOperationalAudit,
@@ -58,6 +59,7 @@ import {
   getEmgProjectAudit,
   getEmgProjectReport,
   getEmgSiteMovements,
+  reopenEmgProject,
   updateEmgProject,
 } from 'api/emg';
 import useAuth from 'hooks/useAuth';
@@ -133,6 +135,21 @@ function ProjectDetails({ id }: { id: number }) {
   const [editOpen, setEditOpen] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [closingBusy, setClosingBusy] = useState(false);
+  const isAdmin = Boolean(user?.roles?.includes('admin'));
+  const isClosed = project?.status === 'مغلق';
+
+  const toggleProjectClosure = async () => {
+    if (!project || !isAdmin || closingBusy) return;
+    setClosingBusy(true);
+    try {
+      const res = isClosed ? await reopenEmgProject(project.id) : await closeEmgProject(project.id);
+      setProject({ ...project, status: res.status });
+      refreshFinancials((v) => v + 1);
+    } finally {
+      setClosingBusy(false);
+    }
+  };
   const [editForm, setEditForm] = useState({ name: '', clientName: '', ownerName: '', payerName: '', location: '', status: '', engineerName: '' });
 
   useEffect(() => {
@@ -205,6 +222,12 @@ function ProjectDetails({ id }: { id: number }) {
         </Typography>
       </Breadcrumbs>
 
+      {isClosed && (
+        <Alert severity="warning" sx={{ mb: 2, borderRadius: 2 }}>
+          هذا المشروع مغلق للقراءة فقط. تظل السجلات والتقارير والمرفقات متاحة للعرض، ولا يمكن إضافة أو تعديل أو حذف أي عمليات حتى يعيد المدير فتح المشروع.
+        </Alert>
+      )}
+
       <MainCard sx={{ borderRadius: 3, minWidth: 0, maxWidth: '100%' }}>
         <Stack
           direction={{ xs: 'column', md: 'row' }}
@@ -270,7 +293,19 @@ function ProjectDetails({ id }: { id: number }) {
           </Stack>
 
           <Stack direction="row" useFlexGap flexWrap="wrap" spacing={1} sx={{ flexShrink: 0 }}>
-            {canEditProject && <Button size="small" variant="outlined" onClick={openEdit} sx={{ borderRadius: 2, fontWeight: 700 }}>تعديل البيانات</Button>}
+            {isAdmin && (
+              <Button
+                size="small"
+                variant="outlined"
+                color={isClosed ? 'success' : 'warning'}
+                disabled={closingBusy}
+                onClick={() => void toggleProjectClosure()}
+                sx={{ borderRadius: 2, fontWeight: 800 }}
+              >
+                {closingBusy ? 'جاري التنفيذ...' : isClosed ? 'إعادة فتح المشروع' : 'إغلاق المشروع'}
+              </Button>
+            )}
+            {canEditProject && !isClosed && <Button size="small" variant="outlined" onClick={openEdit} sx={{ borderRadius: 2, fontWeight: 700 }}>تعديل البيانات</Button>}
             {canExport && (
               <Button
                 size="small"
@@ -385,7 +420,7 @@ function ProjectDetails({ id }: { id: number }) {
       </MainCard>
 
       {hasPermission(user, 'suppliers.view') && <ProjectOutstandingLiabilitiesCard key={`liab-${financialRevision}`} projectId={id} />}
-      {hasPermission(user, 'final-accounts.view') && <OfficeFeePayments projectId={id} arabic={isArabic} onChange={() => refreshFinancials(v => v + 1)} />}
+      {hasPermission(user, 'final-accounts.view') && <OfficeFeePayments projectId={id} arabic={isArabic} readOnly={isClosed} onChange={() => refreshFinancials(v => v + 1)} />}
       <FinancialPanels key={financialRevision} project={project} canViewReports={canViewReports} canViewAdvances={hasPermission(user, 'advances.view')} isArabic={isArabic} allowedSections={allowedSections} />
       <Dialog open={editOpen} onClose={() => !editSaving && setEditOpen(false)} fullWidth maxWidth="sm" dir="rtl">
         <DialogTitle>تعديل بيانات المشروع</DialogTitle>

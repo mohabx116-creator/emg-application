@@ -17,6 +17,7 @@ public sealed record FinalAccountSummary(
     string Status)
 {
     public string ProjectCode { get; init; } = string.Empty;
+    public string ProjectStatus { get; init; } = "نشط";
     public string OwnerName { get; init; } = string.Empty;
     public decimal HistoricalFundingAdjustments { get; init; }
     public bool HasRecoveredWork { get; init; }
@@ -79,6 +80,9 @@ public sealed record CurrencyFinancialSummary(string Currency, decimal Works, de
     public decimal ActualOfficeSpending { get; init; }
     public decimal AvailableProjectLiquidity { get; init; }
     public decimal DirectOwnerPayments { get; init; }
+    public decimal OutstandingPartyLiabilities { get; init; }
+    public decimal RemainingOwnerFundingForWorks { get; init; }
+    public decimal TotalRemainingFromOwner => decimal.Round(RemainingOwnerFundingForWorks + OfficeOutstandingAfterActual, 2);
 }
 
 public sealed record ConfirmedCashMovements(string Currency, decimal OfficeReceipts,

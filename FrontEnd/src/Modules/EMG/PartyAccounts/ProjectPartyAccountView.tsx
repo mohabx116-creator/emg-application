@@ -672,7 +672,7 @@ export default function ProjectPartyAccountView({
                                       setPendingCancelRow({ entityType: row.sourceType, entityId: row.sourceId });
                                     }}
                                   >
-                                    إلغاء
+                                    حذف العملية
                                   </Button>
                                 </Stack>
                               )}
@@ -873,9 +873,9 @@ export default function ProjectPartyAccountView({
 
       <ConfirmDialog
         open={Boolean(pendingCancelRow)}
-        title="إلغاء الحركة بالكامل"
-        message="سيتم إلغاء الحركة وعكس جميع آثارها المحاسبية والارتباطات الخاصة بها تلقائياً."
-        confirmLabel="إلغاء الحركة بالكامل"
+        title="حذف العملية"
+        message="سيتم حذف العملية ماليًا وعكس جميع آثارها المحاسبية والمدفوعات الأولية المرتبطة بها تلقائيًا مع الاحتفاظ بسجل التدقيق الداخلي."
+        confirmLabel="حذف العملية"
         requireReason
         loading={cancelling}
         impactTarget={pendingCancelRow}

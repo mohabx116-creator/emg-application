@@ -56,6 +56,8 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
             ?? throw new UnifiedOperationAccessException("المشروع غير موجود.");
         if (!await CanAccessProjectAsync(project.Id, userId, globalProjectAccess, ct))
             throw new UnifiedOperationAccessException("لا تملك صلاحية المشروع.");
+        if (project.Status == ProjectClosureGuard.ClosedStatus)
+            throw new ProjectClosedException(ProjectClosureGuard.DefaultClosedMessage);
 
         var sections = await ResolveSectionsAsync(project, ct);
         var target = ResolveTarget(request.TargetSection, sections)
@@ -118,6 +120,167 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
         };
         await transaction.CommitAsync(ct);
         return result;
+    }
+
+    public async Task<OperationReturnResult> ReturnAsync(string entityType, int entityId, OperationReturnRequest request, int? userId, bool globalProjectAccess, bool isAdmin, CancellationToken ct)
+    {
+        var type = (entityType ?? string.Empty).Trim().ToLowerInvariant();
+        if (type is not ("site-movement" or "excavation" or "concrete" or "steel" or "finishing"))
+            throw Invalid("return_entity_unsupported", "نوع العملية غير مدعوم للمرتجعات.");
+
+        int projectId;
+        string currency;
+        decimal currentAmount;
+        decimal? currentQty;
+        decimal? unitPrice;
+        int? supplierId;
+        int? contractorId;
+        string status;
+
+        SiteMovement? mov = null;
+        ExcavationRecord? exc = null;
+        ConcreteRecord? con = null;
+        SteelRecord? stl = null;
+        FinishingRecord? fin = null;
+
+        switch (type)
+        {
+            case "site-movement":
+                mov = await db.SiteMovements.SingleOrDefaultAsync(x => x.Id == entityId, ct) ?? throw Invalid("not_found", "الحركة غير موجودة.");
+                (projectId, currency, currentAmount, currentQty, unitPrice, supplierId, contractorId, status) = (mov.ProjectId, mov.Currency, mov.TotalAmount, mov.Quantity, mov.UnitPrice, mov.SupplierId, mov.ContractorId, mov.Status);
+                break;
+            case "excavation":
+                exc = await db.ExcavationRecords.SingleOrDefaultAsync(x => x.Id == entityId, ct) ?? throw Invalid("not_found", "السجل غير موجود.");
+                (projectId, currency, currentAmount, currentQty, unitPrice, supplierId, contractorId, status) = (exc.ProjectId, exc.Currency, exc.TotalAmount, exc.CalculatedQuantity, exc.UnitPrice, exc.SupplierId, exc.ContractorId, exc.Status);
+                break;
+            case "concrete":
+                con = await db.ConcreteRecords.SingleOrDefaultAsync(x => x.Id == entityId, ct) ?? throw Invalid("not_found", "السجل غير موجود.");
+                (projectId, currency, currentAmount, currentQty, unitPrice, supplierId, contractorId, status) = (con.ProjectId, con.Currency, con.TotalAmount, con.Quantity, con.UnitPrice, con.SupplierId, con.ContractorId, con.Status);
+                break;
+            case "steel":
+                stl = await db.SteelRecords.SingleOrDefaultAsync(x => x.Id == entityId, ct) ?? throw Invalid("not_found", "السجل غير موجود.");
+                (projectId, currency, currentAmount, currentQty, unitPrice, supplierId, contractorId, status) = (stl.ProjectId, stl.Currency, stl.TotalAmount, stl.Quantity, stl.UnitPrice, stl.SupplierId, stl.ContractorId, stl.Status);
+                break;
+            default:
+                fin = await db.FinishingRecords.SingleOrDefaultAsync(x => x.Id == entityId, ct) ?? throw Invalid("not_found", "السجل غير موجود.");
+                (projectId, currency, currentAmount, currentQty, unitPrice, supplierId, contractorId, status) = (fin.ProjectId, fin.Currency, fin.TotalAmount, fin.Quantity, fin.UnitPrice, fin.SupplierId, fin.ContractorId, fin.Status);
+                break;
+        }
+
+        if (!await CanAccessProjectAsync(projectId, userId, globalProjectAccess, ct))
+            throw new UnifiedOperationAccessException("لا تملك صلاحية المشروع.");
+        if (!isAdmin && !await db.GrantedAsync(userId, "transactions.correct", projectId, ct))
+            throw new UnifiedOperationAccessException("لا تملك صلاحية تسجيل مرتجع على هذا المشروع.");
+        if (status == "ملغى")
+            throw Invalid("already_cancelled", "لا يمكن تسجيل مرتجع لعملية ملغاة.");
+
+        decimal returnAmount;
+        decimal? newQty = currentQty;
+        if (request.ReturnQuantity is > 0)
+        {
+            if (currentQty is null || unitPrice is null || request.ReturnQuantity > currentQty)
+                throw Invalid("return_quantity_invalid", "كمية المرتجع تتجاوز الكمية المتبقية في العملية.");
+            newQty = decimal.Round(currentQty.Value - request.ReturnQuantity.Value, 3);
+            returnAmount = decimal.Round(request.ReturnQuantity.Value * unitPrice.Value, 2, MidpointRounding.AwayFromZero);
+        }
+        else if (request.ReturnAmount is > 0)
+        {
+            returnAmount = decimal.Round(request.ReturnAmount.Value, 2, MidpointRounding.AwayFromZero);
+        }
+        else
+        {
+            throw Invalid("return_amount_required", "يجب إدخال قيمة أو كمية مرتجع موجبة.");
+        }
+
+        if (returnAmount <= 0m || returnAmount > currentAmount)
+            throw Invalid("return_amount_invalid", "قيمة المرتجع تتجاوز القيمة المتبقية في العملية.");
+
+        var returnDate = NormalizeBusinessDate(request.ReturnDate);
+        var reason = string.IsNullOrWhiteSpace(request.Reason) ? "مرتجع عمل" : request.Reason.Trim();
+
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        await CustodyAssignmentGuard.LockProjectAsync(db, projectId, ct);
+
+        var remainingWork = decimal.Round(currentAmount - returnAmount, 2);
+        if (mov is not null) { mov.TotalAmount = remainingWork; mov.Quantity = newQty; }
+        else if (exc is not null) { exc.TotalAmount = remainingWork; exc.CalculatedQuantity = newQty; }
+        else if (con is not null) { con.TotalAmount = remainingWork; con.Quantity = newQty; }
+        else if (stl is not null) { stl.TotalAmount = remainingWork; stl.Quantity = newQty; }
+        else if (fin is not null) { fin.TotalAmount = remainingWork; fin.Quantity = newQty; }
+
+        int? refundResolutionId = null;
+        if (request.CashRefunded)
+        {
+            string? origPayType = null;
+            int? origPayId = null;
+            string origSource = "مكتب";
+            decimal origPaidAmount = 0m;
+
+            var supPay = await db.SupplierPayments.AsNoTracking()
+                .FirstOrDefaultAsync(p => p.ProjectId == projectId && p.SourceEntityType == type && p.SourceEntityId == entityId && PostedStatuses.Contains(p.Status), ct);
+            if (supPay is not null) { origPayType = "supplier-payment"; origPayId = supPay.Id; origSource = supPay.PaymentSource; origPaidAmount = supPay.Amount; }
+            else
+            {
+                var conPay = await db.ContractorPayments.AsNoTracking()
+                    .FirstOrDefaultAsync(p => p.ProjectId == projectId && p.SourceEntityType == type && p.SourceEntityId == entityId && p.Status != "ملغى", ct);
+                if (conPay is not null) { origPayType = "contractor-payment"; origPayId = conPay.Id; origSource = conPay.PaymentSource; origPaidAmount = conPay.Amount; }
+                else
+                {
+                    var sms = await db.SiteMovementSettlements.AsNoTracking()
+                        .FirstOrDefaultAsync(s => s.ProjectId == projectId && s.SourceEntityType == type && s.SourceEntityId == entityId && PostedStatuses.Contains(s.Status), ct);
+                    if (sms is not null) { origPayType = "site-settlement"; origPayId = sms.Id; origSource = sms.PaymentSource; origPaidAmount = sms.Amount; }
+                }
+            }
+
+            if (origPayId is null || origPaidAmount <= 0m)
+                throw Invalid("return_no_paid_amount", "لا توجد دفعة نقدية مسجلة على هذه العملية لاستردادها؛ سجّل المرتجع بدون استرداد نقدي.");
+            if (returnAmount > origPaidAmount)
+                throw Invalid("return_refund_exceeds_paid", $"قيمة الاسترداد النقدي ({returnAmount:N2}) تتجاوز المبلغ المدفوع فعليًا على العملية ({origPaidAmount:N2}).");
+
+            var resolution = new FinancialResolution
+            {
+                ProjectId = projectId,
+                PartyType = supplierId.HasValue ? "supplier" : contractorId.HasValue ? "contractor" : "site",
+                PartyId = supplierId ?? contractorId ?? 0,
+                Currency = currency,
+                ResolutionType = "refund",
+                Amount = returnAmount,
+                RemainingAmount = 0m,
+                ResolutionDate = returnDate,
+                RecipientType = origSource == "مالك مباشر" ? "direct-owner" : "office",
+                OriginalPaymentEntityType = origPayType!,
+                OriginalPaymentEntityId = origPayId.Value,
+                Reason = reason,
+                Status = "فعّال",
+                CreatedByUserId = userId ?? 0
+            };
+            db.FinancialResolutions.Add(resolution);
+            await db.SaveChangesAsync(ct);
+            refundResolutionId = resolution.Id;
+        }
+
+        db.WorkflowActions.Add(new WorkflowAction
+        {
+            EntityType = type,
+            EntityId = entityId,
+            Action = "مرتجع عمل",
+            FromStatus = status,
+            ToStatus = status,
+            UserId = userId,
+            Notes = $"{reason} — قيمة المرتجع: {returnAmount:N2} {currency}"
+        });
+        db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
+        {
+            UserId = userId,
+            Action = "operation.returned",
+            EntityType = type,
+            EntityId = entityId,
+            Details = $"{{\"returnedAmount\":{returnAmount},\"remainingWork\":{remainingWork},\"cashRefunded\":{(request.CashRefunded ? "true" : "false")},\"currency\":\"{currency}\"}}"
+        });
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+
+        return new OperationReturnResult(type, entityId, projectId, currency, returnAmount, remainingWork, request.CashRefunded, refundResolutionId);
     }
 
     private async Task<UnifiedOperationResult> CreateSiteMovementAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,

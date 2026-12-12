@@ -84,3 +84,20 @@ public sealed record UnifiedOperationResult(
     string PaymentState = "credit",
     decimal PaidAmount = 0m,
     decimal RemainingAmount = 0m);
+
+public sealed record OperationReturnRequest(
+    decimal? ReturnAmount = null,
+    decimal? ReturnQuantity = null,
+    DateTime? ReturnDate = null,
+    bool CashRefunded = false,
+    string? Reason = null);
+
+public sealed record OperationReturnResult(
+    string EntityType,
+    int EntityId,
+    int ProjectId,
+    string Currency,
+    decimal ReturnedAmount,
+    decimal RemainingWorkAmount,
+    bool CashRefunded,
+    int? RefundResolutionId);

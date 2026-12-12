@@ -32,12 +32,14 @@ public sealed class OfficeFeePaymentsController(EmgDbContext db) : ControllerBas
     {
         if (!await CanAccessProject(projectId, ct)) return Forbid();
         var currency = request.Currency.Trim().ToUpperInvariant();
-        var source = request.FundingSource.Trim();
+        var source = string.IsNullOrWhiteSpace(request.FundingSource) ? "مالك مباشر" : request.FundingSource.Trim();
         if (request.Amount <= 0 || request.Amount > 9999999999999999.99m || request.Amount != decimal.Round(request.Amount, 2) ||
             currency is not ("EGP" or "USD" or "EUR") || source is not ("مكتب" or "مالك مباشر") ||
-            request.PaymentDate == default || string.IsNullOrWhiteSpace(request.Reference) || request.Reference.Trim().Length > 150)
+            request.PaymentDate == default || (request.Reference != null && request.Reference.Trim().Length > 150))
             return BadRequest(new { message = "بيانات سداد رسوم المكتب غير صحيحة." });
-        var reference = request.Reference.Trim();
+        var reference = string.IsNullOrWhiteSpace(request.Reference)
+            ? $"FEE-{projectId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}"
+            : request.Reference.Trim();
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return Forbid();
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         await LockAsync(projectId, ct);

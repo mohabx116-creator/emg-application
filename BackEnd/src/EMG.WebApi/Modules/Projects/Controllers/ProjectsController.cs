@@ -80,6 +80,9 @@ public sealed class ProjectsController(IProjectsService projectsService, EmgDbCo
         if (request.ProjectType is not null && EMG.Domain.Entities.ProjectTypeCatalog.Normalize(request.ProjectType) is null)
             return BadRequest(new { message = "نوع المشروع غير مدعوم." });
 
+        if (db is not null)
+            await ProjectClosureGuard.EnsureOpenAsync(db, id, cancellationToken);
+
         try
         {
             var project = await projectsService.UpdateAsync(id, request, cancellationToken, CurrentUserId());
@@ -88,5 +91,75 @@ public sealed class ProjectsController(IProjectsService projectsService, EmgDbCo
         catch (UnauthorizedAccessException) { return Forbid(); }
         catch (Microsoft.EntityFrameworkCore.DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
         { return Conflict(new { message = "كود المشروع مستخدم بالفعل." }); }
+    }
+
+    [HttpPost("{id:int}/close")]
+    [Authorize(Roles = "admin")]
+    public async Task<IActionResult> CloseProject(int id, CancellationToken cancellationToken)
+    {
+        if (db is null) return StatusCode(StatusCodes.Status500InternalServerError);
+        var project = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleOrDefaultAsync(db.Projects, p => p.Id == id, cancellationToken);
+        if (project is null) return NotFound();
+        if (project.Status == ProjectClosureGuard.ClosedStatus)
+            return Ok(new { projectId = project.Id, status = project.Status });
+
+        var prev = project.Status;
+        project.Status = ProjectClosureGuard.ClosedStatus;
+        var actor = CurrentUserId();
+        db.WorkflowActions.Add(new EMG.Domain.Entities.WorkflowAction
+        {
+            EntityType = "project",
+            EntityId = project.Id,
+            Action = "إغلاق المشروع",
+            FromStatus = prev,
+            ToStatus = project.Status,
+            UserId = actor,
+            Notes = "إغلاق المشروع للقراءة فقط بواسطة المدير"
+        });
+        db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
+        {
+            UserId = actor,
+            Action = "project.closed",
+            EntityType = "project",
+            EntityId = project.Id,
+            Details = $"{{\"fromStatus\":\"{prev}\",\"toStatus\":\"{project.Status}\"}}"
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(new { projectId = project.Id, status = project.Status });
+    }
+
+    [HttpPost("{id:int}/reopen")]
+    [Authorize(Roles = "admin")]
+    public async Task<IActionResult> ReopenProject(int id, CancellationToken cancellationToken)
+    {
+        if (db is null) return StatusCode(StatusCodes.Status500InternalServerError);
+        var project = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleOrDefaultAsync(db.Projects, p => p.Id == id, cancellationToken);
+        if (project is null) return NotFound();
+        if (project.Status != ProjectClosureGuard.ClosedStatus)
+            return Ok(new { projectId = project.Id, status = project.Status });
+
+        var prev = project.Status;
+        project.Status = "نشط";
+        var actor = CurrentUserId();
+        db.WorkflowActions.Add(new EMG.Domain.Entities.WorkflowAction
+        {
+            EntityType = "project",
+            EntityId = project.Id,
+            Action = "إعادة فتح المشروع",
+            FromStatus = prev,
+            ToStatus = project.Status,
+            UserId = actor,
+            Notes = "إعادة فتح المشروع بواسطة المدير"
+        });
+        db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
+        {
+            UserId = actor,
+            Action = "project.reopened",
+            EntityType = "project",
+            EntityId = project.Id,
+            Details = $"{{\"fromStatus\":\"{prev}\",\"toStatus\":\"{project.Status}\"}}"
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(new { projectId = project.Id, status = project.Status });
     }
 }

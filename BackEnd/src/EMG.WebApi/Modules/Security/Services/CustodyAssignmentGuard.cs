@@ -18,6 +18,7 @@ public static class CustodyAssignmentGuard
 
     public static async Task LockProjectAsync(EmgDbContext db, int projectId, CancellationToken ct)
     {
+        await EMG.Api.Modules.Projects.Services.ProjectClosureGuard.EnsureOpenAsync(db, projectId, ct);
         if (db.Database.IsNpgsql())
         {
             await db.Database.ExecuteSqlInterpolatedAsync(

@@ -158,6 +158,21 @@ var profileImagesPath = Path.Combine(uploadsPath, "profiles");
 Directory.CreateDirectory(profileImagesPath);
 
 app.UseCors("Frontend");
+app.Use(async (context, next) =>
+{
+    try
+    {
+        await next();
+    }
+    catch (EMG.Api.Modules.Projects.Services.ProjectClosedException ex)
+    {
+        if (!context.Response.HasStarted)
+        {
+            context.Response.StatusCode = StatusCodes.Status409Conflict;
+            await context.Response.WriteAsJsonAsync(new { code = "project_closed", message = ex.Message });
+        }
+    }
+});
 // Only profile images are exposed as static assets. Project attachments remain
 // private and are served through the authorized download endpoint.
 app.UseStaticFiles(new StaticFileOptions

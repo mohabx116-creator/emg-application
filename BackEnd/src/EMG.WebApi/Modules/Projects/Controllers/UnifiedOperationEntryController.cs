@@ -29,6 +29,17 @@ public sealed class UnifiedOperationEntryController(UnifiedOperationEntryService
         catch (UnifiedOperationValidationException exception) { return BadRequest(new { code = exception.Code, message = exception.Message }); }
     }
 
+    [HttpPost("api/operations/{entityType}/{entityId:int}/return")]
+    public async Task<ActionResult<OperationReturnResult>> ReturnOperation(string entityType, int entityId, OperationReturnRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await service.ReturnAsync(entityType, entityId, request, CurrentUserId(), IsGlobalProjectAccess(), IsCanonicalAdmin(), ct));
+        }
+        catch (UnifiedOperationAccessException exception) { return StatusCode(StatusCodes.Status403Forbidden, new { message = exception.Message }); }
+        catch (UnifiedOperationValidationException exception) { return BadRequest(new { code = exception.Code, message = exception.Message }); }
+    }
+
     private int? CurrentUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
     private bool IsCanonicalAdmin() => User.IsInRole("admin");
     private bool IsGlobalProjectAccess() => User.IsInRole("admin") || User.IsInRole("director") || User.IsInRole("accountant");

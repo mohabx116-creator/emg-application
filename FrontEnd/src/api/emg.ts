@@ -94,6 +94,9 @@ export type EmgFinalAccount = {
     actualOfficeSpending?: number;
     availableProjectLiquidity?: number;
     directOwnerPayments?: number;
+    outstandingPartyLiabilities?: number;
+    remainingOwnerFundingForWorks?: number;
+    totalRemainingFromOwner?: number;
   }>;
   sections?: Array<{
     sectionKey?: string;
@@ -2000,6 +2003,22 @@ export async function settleEmgPartyProject(
 
 export async function getEmgProjectOutstandingLiabilities(projectId: number): Promise<EmgProjectOutstandingLiability[]> {
   return (await axios.get<EmgProjectOutstandingLiability[]>(`/api/projects/${projectId}/outstanding-liabilities`)).data;
+}
+
+export async function closeEmgProject(projectId: number): Promise<{ projectId: number; status: string }> {
+  return (await axios.post<{ projectId: number; status: string }>(`/api/projects/${projectId}/close`)).data;
+}
+
+export async function reopenEmgProject(projectId: number): Promise<{ projectId: number; status: string }> {
+  return (await axios.post<{ projectId: number; status: string }>(`/api/projects/${projectId}/reopen`)).data;
+}
+
+export async function returnEmgOperation(
+  entityType: string,
+  entityId: number,
+  payload: { returnAmount?: number | null; returnQuantity?: number | null; returnDate?: string | null; cashRefunded: boolean; reason?: string | null }
+) {
+  return (await axios.post(`/api/operations/${entityType}/${entityId}/return`, payload)).data;
 }
 
 export async function downloadEmgProjectPartyAccountXlsx(

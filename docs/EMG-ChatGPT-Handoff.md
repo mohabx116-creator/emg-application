@@ -581,4 +581,26 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - **Obsolete Features Removed & Protected Reservations:**
   - Removed ordinary per-row invoice settlement actions in `ProjectPartyAccountView` and removed the `تصحيح الخصم` button in `contractorstatements/index.tsx`.
   - `SupplierMaterialReservations` remains locked and untouched (funding, restricted balances, pricing, delivery, refunds, closing, cancellation, and UI preserved).
-- **Remaining Roadmap:** **REF-04** (Final Accounting, Reports, Cancellation, Returns, Project Closure & Cleanup), **REF-05** (Comprehensive Integrated Acceptance), then owner-authorized Production Release.
+- **Remaining Roadmap:** **REF-04** (Final Accounting, Reports, Cancellation, Returns, Project Closure & Cleanup — *completed below*), **REF-05** (Comprehensive Integrated Acceptance), then owner-authorized Production Release.
+
+## 2026-12-12 — REF-04 FINAL ACCOUNTING, REPORTS, CANCELLATION, RETURNS, CLOSURE & CLEANUP (AUTHORITATIVE CURRENT CHECKPOINT)
+
+- **Status:** `REF-04 — IMPLEMENTATION COMPLETE / BUILD & RUN PASS / FINAL ACCEPTANCE DEFERRED`
+- **Production Status:** **UNMODIFIED.** Production remains on `2852c88241cace6f3ff06e0663384a56308c15e3` (`50` migrations); zero production data, containers, or migrations were touched.
+- **Canonical Project Final Account & Multi-Currency Integration (`FinalAccountsService.cs`, `FinalAccountSummary.cs`, `CanonicalFinalAccountPanel.tsx`):**
+  - Removed ordinary `AdvanceAllocations` dependency from `FinalAccountsService`.
+  - Fixed all remaining EGP hardcoding so `SupplierSupplies`, `SupplierPayments`, `ExcavationRecords`, `ConcreteRecords`, `SteelRecords`, `FinishingRecords`, and `ReadDirectOwnerStatementRowsAsync` / `ReadDirectOwnerFundingByCategoryAsync` isolate EGP and USD independently.
+  - Added canonical per-currency fields to `CurrencyFinancialSummary`: `OutstandingPartyLiabilities`, `RemainingOwnerFundingForWorks` (`Works - ActualOwnerReceipts - DirectOwnerPayments`, signed, never clamped to 0), and `TotalRemainingFromOwner` (`RemainingOwnerFundingForWorks + OfficeOutstandingAfterActual`).
+  - Redesigned Final Account UI (`CanonicalFinalAccountPanel.tsx` mounted on `ReportsDetails/index.tsx`) with separate currency tabs (never summing EGP + USD), the 6 core metrics (`إجمالي الأعمال`, `دفعات المشروع`, `مدفوع مباشرة من المالك`, `المتاح للصرف`, `مستحقات المقاولين والموردين`, `المتبقي على المالك للأعمال`), simple section totals table, separate Office Fee section (`نسبة المكتب`, `إجمالي أتعاب المكتب`, `المدفوع من الأتعاب`, `المتبقي من الأتعاب`), and final amount required from owner.
+- **Office Fee Collection Simplification (`OfficeFeePaymentsController.cs`, `OfficeFeePayments.tsx`):**
+  - Separate from project funding liquidity; optional reference (auto-generated if omitted), optional notes, optional receipt attachment, EGP/USD currency selector, zero payment-method or funding-allocation friction, read-only when project is closed.
+- **Admin-Only Project Closure & Reopening (`ProjectClosureGuard.cs`, `ProjectsController.cs`, `CustodyAssignmentGuard.cs`, `Program.cs`, `ProjectDetails/index.tsx`):**
+  - Added `[Authorize(Roles = "admin")]` `POST /api/projects/{id}/close` and `POST /api/projects/{id}/reopen` with `WorkflowAction` and `SecurityAuditLog` (`project.closed` / `project.reopened`).
+  - Enforced `ProjectClosureGuard.EnsureOpenAsync` inside `CustodyAssignmentGuard.LockProjectAsync` (covering all financial & reservation mutations), `UnifiedOperationEntryService.CreateAsync`, and `ProjectsController.UpdateProject`, returning HTTP `409 Conflict` (`project_closed`) via middleware while keeping all reads, reports, exports, and attachments accessible.
+- **Atomic Cancellation (`حذف العملية`) & Simple Returns (`POST /api/operations/{entityType}/{entityId}/return`):**
+  - Confirmed `TransactionCorrectionService.AtomicCancel.cs` atomically reverses linked `SupplierPayments`, `ContractorPayments`, and `SiteMovementSettlements` (`SourceEntityType`/`SourceEntityId`) when cancelling any work operation without touching unrelated receipts or independent settlements. Updated UI cancel label to `حذف العملية`.
+  - Added `UnifiedOperationEntryService.ReturnAsync` (`POST /api/operations/{entityType}/{entityId}/return`) supporting quantity or amount returns, distinguishing unpaid returns from paid returns with explicit `cashRefunded: true` (creating canonical `FinancialResolution` refund to original funding destination without fabricating cash or double counting).
+- **Production Data Reset Plan:** Documented in `docs/REF-04-Production-Data-Reset-Plan.md` (not executed; flags master party directory and active reservations for explicit owner confirmation).
+- **Database & Migration Impact:** Zero new migrations beyond #52 (`20261212005618_AddOrdinaryMultiCurrencySupport`).
+- **Protected Reservations:** `SupplierMaterialReservations` business logic, funding, restricted balances, pricing, delivery, refunds, closing, cancellation, and UI remain locked and untouched (covered by project-level read-only closure guard when closed; liquidity integration risk remains tracked for REF-05).
+- **Next Step:** **REF-05** (Comprehensive Integrated Acceptance across REF-01..REF-04: accounting reconciliation, concurrency, browser UX, XLSX exports, and reservation-liquidity evaluation), followed by owner-authorized Production Release.

@@ -59,6 +59,7 @@ import {
   getEmgProjectReport
 } from 'api/emg';
 import FinishingReportPanel from './FinishingReportPanel';
+import CanonicalFinalAccountPanel from './CanonicalFinalAccountPanel';
 
 const money = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const formatMoney = (value: number | null | undefined, currency = 'EGP') => value == null || !Number.isFinite(value) ? 'غير محدد' : `${money.format(value)} ${currency === 'EGP' ? 'ج.م' : currency}`;
@@ -453,6 +454,9 @@ export default function EmgReportsDetails() {
           </Button>
         </Stack>
       </Stack>
+
+      {/* Canonical REF-04 Final Account Panel (separate currency views, 6 core metrics, section totals & separate office fees) */}
+      <CanonicalFinalAccountPanel account={account} />
 
       {/* Finishing-specific period report & XLSX export when projectType === 'Finishing' */}
       {report.projectType === 'Finishing' && (
