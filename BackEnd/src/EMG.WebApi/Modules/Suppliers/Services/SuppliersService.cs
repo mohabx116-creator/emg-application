@@ -537,6 +537,37 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         if (effectiveProjectId is int paymentProject)
         {
             await Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, paymentProject, cancellationToken);
+            if (sourceType is null && request.SupplyId is null)
+            {
+                // REF-03/REF-05: Enforce canonical project-level supplier outstanding liability on pooled settlements (no ordinary advances / overpayments).
+                var supWorks =
+                    (await db.SupplierSupplies.AsNoTracking().Where(s => s.ProjectId == paymentProject && s.SupplierId == supplierId && s.Currency == normalizedCurrency && FinanciallyEffectiveStatuses.Contains(s.Status)).SumAsync(s => (decimal?)s.TotalAmount, cancellationToken) ?? 0m) +
+                    (await db.ExcavationRecords.AsNoTracking().Where(s => s.ProjectId == paymentProject && s.SupplierId == supplierId && s.Currency == normalizedCurrency && FinanciallyEffectiveStatuses.Contains(s.Status)).SumAsync(s => (decimal?)s.TotalAmount, cancellationToken) ?? 0m) +
+                    (await db.ConcreteRecords.AsNoTracking().Where(s => s.ProjectId == paymentProject && s.SupplierId == supplierId && s.Currency == normalizedCurrency && FinanciallyEffectiveStatuses.Contains(s.Status)).SumAsync(s => (decimal?)s.TotalAmount, cancellationToken) ?? 0m) +
+                    (await db.SteelRecords.AsNoTracking().Where(s => s.ProjectId == paymentProject && s.SupplierId == supplierId && s.Currency == normalizedCurrency && FinanciallyEffectiveStatuses.Contains(s.Status)).SumAsync(s => (decimal?)s.TotalAmount, cancellationToken) ?? 0m) +
+                    (await db.FinishingRecords.AsNoTracking().Where(s => s.ProjectId == paymentProject && s.SupplierId == supplierId && s.Currency == normalizedCurrency && FinanciallyEffectiveStatuses.Contains(s.Status)).SumAsync(s => (decimal?)s.TotalAmount, cancellationToken) ?? 0m) +
+                    (await db.SiteMovements.AsNoTracking().Where(m => m.ProjectId == paymentProject && m.SupplierId == supplierId && m.Currency == normalizedCurrency && m.MovementType != "وارد" && FinanciallyEffectiveStatuses.Contains(m.Status) && !db.SupplierInvoices.Any(i => i.SiteMovementId == m.Id)).SumAsync(m => (decimal?)m.TotalAmount, cancellationToken) ?? 0m) +
+                    (await db.HistoricalWorkLines.AsNoTracking().Where(w => w.Batch.ProjectId == paymentProject && w.SupplierId == supplierId && w.Currency == normalizedCurrency).SumAsync(w => (decimal?)w.Amount, cancellationToken) ?? 0m);
+                var effectiveSupplierPayments = db.SupplierPayments.AsNoTracking()
+                    .Where(p => p.ProjectId == paymentProject && p.SupplierId == supplierId && p.Currency == normalizedCurrency && p.SourceEntityType != "supplier-reservation" && FinanciallyEffectiveStatuses.Contains(p.Status) && (p.SupplyId == null || p.Supply == null || p.Supply.Status != "ملغى"));
+                var supPaid = await effectiveSupplierPayments.SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
+                var supRefunded = await db.FinancialResolutions.AsNoTracking()
+                    .Where(r => r.ProjectId == paymentProject && r.PartyType == "supplier" && r.PartyId == supplierId && r.Currency == normalizedCurrency && r.ResolutionType == "refund" && r.Status == "فعّال" &&
+                        r.OriginalPaymentEntityType == "supplier-payment" && effectiveSupplierPayments.Any(p => p.Id == r.OriginalPaymentEntityId))
+                    .SumAsync(r => (decimal?)r.Amount, cancellationToken) ?? 0m;
+                var supResDeliveries = await db.SupplierMaterialReservationDeliveries.AsNoTracking()
+                    .Where(d => d.Reservation.ProjectId == paymentProject && d.Reservation.SupplierId == supplierId && d.Reservation.Currency == normalizedCurrency && FinanciallyEffectiveStatuses.Contains(d.Status))
+                    .SumAsync(d => (decimal?)d.Amount, cancellationToken) ?? 0m;
+                var supCreditApplied = await db.FinancialResolutions.AsNoTracking()
+                    .Where(r => r.ProjectId == paymentProject && r.PartyType == "supplier" && r.PartyId == supplierId && r.Currency == normalizedCurrency && r.ResolutionType == "credit-consumption" && r.Status == "فعّال")
+                    .SumAsync(r => (decimal?)r.Amount, cancellationToken) ?? 0m;
+                var histPaid = await db.HistoricalSettlements.AsNoTracking()
+                    .Where(s => s.Batch.ProjectId == paymentProject && s.SupplierId == supplierId && s.Currency == normalizedCurrency)
+                    .SumAsync(s => (decimal?)s.Amount, cancellationToken) ?? 0m;
+                var remainingSupLiability = decimal.Round(supWorks - (supPaid - supRefunded) - supResDeliveries - supCreditApplied - histPaid, 2);
+                if (remainingSupLiability <= 0m || request.Amount > remainingSupLiability)
+                    throw new DuplicateSupplierTransactionException($"قيمة الدفع ({request.Amount:N2} {normalizedCurrency}) تتجاوز المستحق المتبقي للمورد في المشروع ({Math.Max(0m, remainingSupLiability):N2} {normalizedCurrency}).");
+            }
             await PaymentCustodyGuard.ValidateAsync(db, paymentProject, normalizedCurrency, normalizedSource, request.Amount, request.Custody, cancellationToken);
         }
         var payment = new SupplierPayment

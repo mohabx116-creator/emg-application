@@ -28,6 +28,8 @@ public sealed class DirectPostingTests
         var supplier = new Supplier { Name = "Direct posting supplier" };
         db.AddRange(project, supplier);
         await db.SaveChangesAsync();
+        db.AdvancePayments.Add(new AdvancePayment { ProjectId = project.Id, Amount = 1000m, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل", Reference = "DP-FUND" });
+        await db.SaveChangesAsync();
 
         var movement = await new SiteMovementsService(db).CreateAsync(
             new CreateSiteMovementRequest(project.Id, supplier.Id, null, null, null, null, null, null, "مصروفات", "Direct expense", "مقطوعية", null, null, 125m,

@@ -60,7 +60,8 @@ public sealed class ConsolidatedStatementTests
         Assert.True(row.OfficeAccrual.IsOfficial);
         Assert.Equal(6464498m, final.TotalOutgoing);
         Assert.Equal(323224.90m, final.OfficeShareAmount);
-        Assert.Equal(96224.90m, final.OfficeNetDue);
+        // REF-01/REF-04: Ordinary AdvanceAllocations no longer reduce OfficeNetDue; only actual OfficeFeePayments do.
+        Assert.Equal(323224.90m, final.OfficeNetDue);
         Assert.Equal(final.TotalOutgoing, row.OfficeAccrual.BasisAmount);
         Assert.Equal(final.OfficeShareAmount, row.OfficeAccrual.OfficeFee);
         Assert.Equal(final.OfficeNetDue, row.OfficeAccrual.OfficeOutstanding);

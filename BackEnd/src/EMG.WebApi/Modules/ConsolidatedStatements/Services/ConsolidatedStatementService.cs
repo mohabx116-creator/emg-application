@@ -95,7 +95,8 @@ public sealed class ConsolidatedStatementService(EmgDbContext db, IAccountingCla
         var hasUnresolvedBasis = source.HasUnresolvedImportRecords && !source.HasRecoveredLedger ||
             visible.Any(item => item.Resolution == ClassificationResolution.Unresolved && IsOperationalSource(item.EntityType));
         var officeBasis = hasUnresolvedBasis ? resolvedOperational : visible.Where(item => IsOperationalSource(item.EntityType)).Sum(item => item.Amount);
-        var office = OfficeFeeCalculation.Calculate(officeBasis, officePercentage, dimensions.OfficePayments.CurrentAmount);
+        // REF-01/REF-04: Only actual OfficeFeePayments reduce office fee outstanding (never retired AdvanceAllocations).
+        var office = OfficeFeeCalculation.Calculate(officeBasis, officePercentage, dimensions.OfficeFeePayments.CurrentAmount);
         var officeAccrual = new OfficeAccrualPreview(office.Fee, officePercentage, officeBasis, !hasUnresolvedBasis,
             hasUnresolvedBasis ? "INCOMPLETE_UNVERIFIED" : "VERIFIED_PROJECTION",
             hasUnresolvedBasis

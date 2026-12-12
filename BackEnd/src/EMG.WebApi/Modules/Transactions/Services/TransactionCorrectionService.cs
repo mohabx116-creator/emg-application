@@ -273,7 +273,7 @@ public sealed partial class TransactionCorrectionService(EmgDbContext db) : ITra
         Apply(record, request.Values, EditableProperties[type]);
         var custodyPayment = record switch
         {
-            SupplierPayment p => (p.ProjectId, p.PayingCustodianId, "EGP", p.PaymentSource),
+            SupplierPayment p => (p.ProjectId, p.PayingCustodianId, p.Currency, p.PaymentSource),
             ContractorPayment p => ((int?)p.ProjectId, p.PayingCustodianId, p.Currency, p.PaymentSource),
             SiteMovementSettlement p => ((int?)p.ProjectId, p.PayingCustodianId, p.Currency, p.PaymentSource),
             _ => (null, null, "", "")
@@ -366,6 +366,12 @@ public sealed partial class TransactionCorrectionService(EmgDbContext db) : ITra
             if (preview is null || !string.Equals(preview.StateVersion, previewStateVersion, StringComparison.OrdinalIgnoreCase))
                 throw new TransactionValidationException(["المعاينة المالية قديمة؛ أعد تحميل المعاينة قبل التنفيذ."]);
         }
+        // Dependency checks must precede the atomic operation path. Otherwise an
+        // operation with an independent settlement can cancel its attributable
+        // initial payment before the dependency guard gets a chance to preserve it.
+        if (type is "excavation" or "concrete" or "steel" or "finishing" &&
+            await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken)) return null;
+
         var atomicResult = await TryAtomicCancelOperationAsync(type, entityId, record, userId.Value, auditReason, cancellationToken);
         if (atomicResult is not null)
         {
@@ -373,7 +379,6 @@ public sealed partial class TransactionCorrectionService(EmgDbContext db) : ITra
             await transaction.CommitAsync(cancellationToken);
             return atomicResult;
         }
-        if (await HasDependentFinancialEffectsAsync(type, entityId, cancellationToken)) return null;
         if (type == "custody-transfer" && record is CustodyTransfer transfer)
         {
             var recipientPosition = await Advances.Services.CustodyTransferReader.PositionAsync(db, transfer.ProjectId, transfer.Currency, transfer.ToCustodianId, cancellationToken);
@@ -423,10 +428,16 @@ public sealed partial class TransactionCorrectionService(EmgDbContext db) : ITra
             await db.SaveChangesAsync(cancellationToken);
             await SynchronizeContractorStatementAsync(type, payment, cancellationToken);
         }
-        else if (record is SupplierPayment { InvoiceId: not null } supplierPayment)
+        else if (record is SupplierPayment supplierPayment)
         {
-            db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = entityId, Action = "إلغاء", FromStatus = supplierPayment.Status, ToStatus = "ملغى", UserId = userId, Notes = auditReason });
+            var prevSp = supplierPayment.Status;
             supplierPayment.Status = "ملغى";
+            db.WorkflowActions.Add(new WorkflowAction { EntityType = type, EntityId = entityId, Action = "إلغاء", FromStatus = prevSp, ToStatus = "ملغى", UserId = userId, Notes = auditReason });
+            var linkedAllocations = await db.AdvanceAllocations
+                .Where(a => a.SupplierPaymentId == supplierPayment.Id && a.Status == "فعّال")
+                .ToListAsync(cancellationToken);
+            foreach (var alloc in linkedAllocations)
+                alloc.Status = "ملغى";
         }
         else if (record is SiteMovement movement)
         {
@@ -539,11 +550,16 @@ public sealed partial class TransactionCorrectionService(EmgDbContext db) : ITra
         if (type == "supplier-invoice" && (await db.SupplierInvoiceLines.AnyAsync(x => x.InvoiceId == id, cancellationToken) || await db.SupplierPayments.AnyAsync(x => x.InvoiceId == id, cancellationToken))) return true;
         if (type == "contractor-contract" && (await db.ContractorContractItems.AnyAsync(x => x.ContractId == id, cancellationToken) || await db.ContractorStatements.AnyAsync(x => x.ContractId == id, cancellationToken))) return true;
         if (type == "contractor-statement" && (await db.ContractorStatementLines.AnyAsync(x => x.StatementId == id, cancellationToken) || await db.ContractorPayments.AnyAsync(x => x.ContractorStatementId == id, cancellationToken))) return true;
-        if (type == "supplier-payment" && await db.AdvanceAllocations.AnyAsync(x => x.SupplierPaymentId == id && x.Status == "فعّال", cancellationToken)) return true;
         if (type == "site-movement" && (await db.ContractorPayments.AnyAsync(p => p.SiteMovementId == id && p.Status != "ملغى", cancellationToken) ||
             await db.SupplierInvoices.AnyAsync(i => i.SiteMovementId == id, cancellationToken) ||
             await db.SiteMovementSettlementAllocations.AnyAsync(a => a.SiteMovementId == id && a.Settlement.Status != "ملغى", cancellationToken))) return true;
         if (type == "site-movement" && await db.AdvanceAllocations.AnyAsync(x => x.SiteMovementId == id && x.Status == "فعّال", cancellationToken)) return true;
+        if (type is "excavation" or "concrete" or "steel" or "finishing")
+        {
+            if (await db.SupplierPayments.CountAsync(p => p.Status != "ملغى" && p.SourceEntityType == type && p.SourceEntityId == id, cancellationToken) > 1) return true;
+            if (await db.ContractorPayments.CountAsync(p => p.Status != "ملغى" && p.SourceEntityType == type && p.SourceEntityId == id, cancellationToken) > 1) return true;
+            if (await db.SiteMovementSettlements.CountAsync(p => p.Status != "ملغى" && p.SourceEntityType == type && p.SourceEntityId == id, cancellationToken) > 1) return true;
+        }
         return await db.ContractorStatementLines.AnyAsync(x => x.SourceEntityType == type && x.SourceEntityId == id, cancellationToken);
     }
 

@@ -78,8 +78,14 @@ public sealed class SupplierInvoiceTests
         Assert.NotNull(supply);
 
         var service = new SuppliersService(db);
+        db.AdvancePayments.Add(new AdvancePayment { ProjectId = project.Id, Amount = 500m, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل", Reference = "PAY-PROJ-FUND" });
+        await db.SaveChangesAsync();
+        // REF-01/REF-03: Direct owner settlement of previously outstanding liability is rejected; office funding succeeds.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.AddPaymentAsync(supplier.Id,
+            new CreateSupplierPaymentRequest(null, supply!.Id, 40m, null, null, "PAY-OWN", null, "مالك مباشر"),
+            7, true, CancellationToken.None));
         var payment = await service.AddPaymentAsync(supplier.Id,
-            new CreateSupplierPaymentRequest(null, supply!.Id, 40m, null, null, "PAY-1", null, "مالك مباشر"),
+            new CreateSupplierPaymentRequest(null, supply!.Id, 40m, null, null, "PAY-1", null, "مكتب"),
             7, true, CancellationToken.None);
         Assert.NotNull(payment);
         Assert.Equal(project.Id, await db.SupplierPayments.Where(item => item.Id == payment!.Id).Select(item => item.ProjectId).SingleAsync());
@@ -105,6 +111,8 @@ public sealed class SupplierInvoiceTests
         var supplier = new Supplier { Name = $"Invoice supplier {paid}" };
         db.Users.Add(new EMG.Domain.Security.AppUser { Id = 7, UserName = "invoice-creator", Email = "invoice@example.test", DisplayName = "Invoice creator", PasswordHash = "test" });
         db.AddRange(project, supplier);
+        await db.SaveChangesAsync();
+        db.AdvancePayments.Add(new AdvancePayment { ProjectId = project.Id, Amount = 100_000m, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل", Reference = $"INV-FUND-{paid}" });
         await db.SaveChangesAsync();
 
         var result = await new SupplierInvoiceService(db, TestEnvironment()).CreateAsync(new CreateSupplierInvoiceRequest(
@@ -160,6 +168,8 @@ public sealed class SupplierInvoiceTests
         var supplier = new Supplier { Name = "Subsequent payment supplier" };
         db.AddRange(project, supplier);
         await db.SaveChangesAsync();
+        db.AdvancePayments.Add(new AdvancePayment { ProjectId = project.Id, Amount = 100_000m, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل", Reference = "SUBSEQ-FUND" });
+        await db.SaveChangesAsync();
         var invoice = await new SupplierInvoiceService(db, TestEnvironment()).CreateAsync(new CreateSupplierInvoiceRequest(supplier.Id, project.Id, null, null,
             [new SupplierInvoiceLineRequest("خامات", "مقطوعية", 1m, 39223m, null)], 0, "آجل", null, null), 7, true, CancellationToken.None);
         var line = Assert.Single(invoice!.Lines);
@@ -183,6 +193,8 @@ public sealed class SupplierInvoiceTests
         var project = new Project { Name = "Competing settlement QA", Code = "COMPETING-SETTLEMENT-QA" };
         var supplier = new Supplier { Name = "Competing settlement supplier" };
         db.AddRange(project, supplier);
+        await db.SaveChangesAsync();
+        db.AdvancePayments.Add(new AdvancePayment { ProjectId = project.Id, Amount = 100_000m, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل", Reference = "COMP-FUND" });
         await db.SaveChangesAsync();
 
         var invoice = await new SupplierInvoiceService(db, TestEnvironment()).CreateAsync(new CreateSupplierInvoiceRequest(
@@ -329,11 +341,13 @@ public sealed class SupplierInvoiceTests
         var supplier = new Supplier { Name = "Supplier C" };
         db.AddRange(user, project, supplier);
         await db.SaveChangesAsync();
+        db.AdvancePayments.Add(new AdvancePayment { ProjectId = project.Id, Amount = 200_000m, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل", Reference = "REV02C1-FUND" });
+        await db.SaveChangesAsync();
 
         var invoice = await new SupplierInvoiceService(db, TestEnvironment()).CreateAsync(new CreateSupplierInvoiceRequest(
             supplier.Id, project.Id, null, null,
             [new SupplierInvoiceLineRequest("حديد تسليح", "طن", 1m, 100_000m, "الحديد")],
-            40_000m, "تحويل", "INV-INIT-40K", "دفعة أولى مباشرة", null, "الحديد", null, null, "مالك مباشر", "EGP"),
+            40_000m, "تحويل", "INV-INIT-40K", "دفعة أولى", null, "الحديد", null, null, "مكتب", "EGP"),
             user.Id, true, CancellationToken.None);
         Assert.NotNull(invoice);
         var supplyId = Assert.Single(invoice!.Lines).SupplyId;
@@ -346,8 +360,12 @@ public sealed class SupplierInvoiceTests
         var initialLiq = Assert.Single((await advances.GetLedgerAsync(project.Id, "EGP", user.Id, true, CancellationToken.None))!.Totals).Liquidity!;
         Assert.Equal((40_000m, 60_000m), (initialLiq.EffectiveSettlements, initialLiq.OutstandingSupplierObligations));
 
+        // REF-01/REF-03: Subsequent settlement of outstanding liabilities uses pooled project funding (direct owner rejected).
+        await Assert.ThrowsAsync<InvalidOperationException>(() => suppliers.AddPaymentAsync(supplier.Id,
+            new CreateSupplierPaymentRequest(project.Id, supplyId, 60_000m, null, "تحويل", "INV-FOLLOW-OWN", "سداد المتبقي", "مالك مباشر", "EGP"),
+            user.Id, true, CancellationToken.None));
         Assert.NotNull(await suppliers.AddPaymentAsync(supplier.Id,
-            new CreateSupplierPaymentRequest(project.Id, supplyId, 60_000m, null, "تحويل", "INV-FOLLOW-60K", "سداد المتبقي", "مالك مباشر", "EGP"),
+            new CreateSupplierPaymentRequest(project.Id, supplyId, 60_000m, null, "تحويل", "INV-FOLLOW-60K", "سداد المتبقي", "مكتب", "EGP"),
             user.Id, true, CancellationToken.None));
 
         var finalObl = Assert.Single(await suppliers.GetObligationsAsync(supplier.Id, user.Id, true, CancellationToken.None));
@@ -393,7 +411,8 @@ public sealed class SupplierInvoiceTests
         var oblA = Assert.Single(await suppliers.GetObligationsAsync(supplierA.Id, user.Id, true, CancellationToken.None));
         Assert.Equal((100_000m, 80_000m, 20_000m), (oblA.TotalAmount, oblA.PaidAmount, oblA.RemainingAmount));
         var liqA = Assert.Single((await advances.GetLedgerAsync(projectA.Id, "EGP", user.Id, true, CancellationToken.None))!.Totals).Liquidity!;
-        Assert.Equal((80_000m, 20_000m, 80_000m, -20_000m), (liqA.EffectiveSettlements, liqA.OutstandingSupplierObligations, liqA.RecognizedOwnerFunding, liqA.ClientAccountingBalance));
+        // REF-01: Direct owner payments are excluded from RecognizedOwnerFunding (office receipts = 0).
+        Assert.Equal((80_000m, 20_000m, 0m, -20_000m), (liqA.EffectiveSettlements, liqA.OutstandingSupplierObligations, liqA.RecognizedOwnerFunding, liqA.ClientAccountingBalance));
 
         // Case 2: Supply-level office payment (100,000) + 20,000 refund to office custody
         var rcptB = (await advances.CreateAsync(new EMG.Api.Modules.Advances.Dtos.CreateAdvanceRequest(projectB.Id, "Client B", "Payer B", 100_000m, day, "تحويل", "E1A-RCPT-B", null, "EGP", "office"), user.Id, true, CancellationToken.None))!;

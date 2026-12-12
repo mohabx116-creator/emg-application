@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
-import { IconCash, IconExternalLink } from '@tabler/icons-react';
+import { IconArrowBackUp, IconCash, IconExternalLink } from '@tabler/icons-react';
 import useAuth from 'hooks/useAuth';
 import { hasPermission } from 'Modules/EMG/roleAccess';
 import DirectOperationSettlementDialog, { type DirectSettlementContext } from './DirectOperationSettlementDialog';
+import OperationReturnDialog from './OperationReturnDialog';
 
 export type OperationFinancialActionsProps = {
   projectId: number;
@@ -44,10 +45,19 @@ export default function OperationFinancialActions({
   const navigate = useNavigate();
   const { user } = useAuth();
   const [settleOpen, setSettleOpen] = useState(false);
+  const [returnOpen, setReturnOpen] = useState(false);
 
   const isActive = status !== 'ملغى';
   const canPay = hasPermission(user, 'suppliers.payments-create');
+  const canReturn = hasPermission(user, 'transactions.correct');
   const canViewReports = hasPermission(user, 'reports.view') || hasPermission(user, 'suppliers.view');
+  const isReturnableType =
+    entityType === 'site-movement' ||
+    entityType === 'finishing' ||
+    entityType === 'excavation' ||
+    entityType === 'concrete' ||
+    entityType === 'steel';
+  const canReturnThis = isActive && canReturn && isReturnableType && totalAmount > 0;
 
   const canSettleThis =
     isActive &&
@@ -106,7 +116,7 @@ export default function OperationFinancialActions({
     };
   };
 
-  if (!canSettleThis && (hideAccountLink || !accountUrl || !canViewReports)) {
+  if (!canSettleThis && !canReturnThis && (hideAccountLink || !accountUrl || !canViewReports)) {
     return null;
   }
 
@@ -122,6 +132,18 @@ export default function OperationFinancialActions({
           sx={{ whiteSpace: 'nowrap' }}
         >
           تسجيل سداد
+        </Button>
+      )}
+      {canReturnThis && (
+        <Button
+          size="small"
+          variant="outlined"
+          color="warning"
+          startIcon={<IconArrowBackUp size={14} />}
+          onClick={() => setReturnOpen(true)}
+          sx={{ whiteSpace: 'nowrap' }}
+        >
+          مرتجع عمل
         </Button>
       )}
       {!hideAccountLink && accountUrl && canViewReports && (
@@ -143,6 +165,21 @@ export default function OperationFinancialActions({
           onClose={() => setSettleOpen(false)}
           onSettled={() => {
             setSettleOpen(false);
+            onMutated?.();
+          }}
+        />
+      )}
+      {returnOpen && isReturnableType && (
+        <OperationReturnDialog
+          open={returnOpen}
+          entityType={entityType}
+          entityId={entityId}
+          description={description}
+          totalAmount={totalAmount}
+          currency={currency}
+          onClose={() => setReturnOpen(false)}
+          onReturned={() => {
+            setReturnOpen(false);
             onMutated?.();
           }}
         />

@@ -52,12 +52,23 @@ public sealed partial class PartyAccountsController(EmgDbContext db, ISuppliersS
         if (!await db.AccessibleProjectIds(actor, "suppliers.view").ContainsAsync(projectId, ct))
             return NotFound();
 
-        var supplierRows = (await Read(false, null, ct))
-            .Where(p => p.ProjectId == projectId && p.OutstandingLiability > 0m)
-            .Select(p => new ProjectOutstandingLiabilityRow(p.PartyId, p.PartyName, "supplier", p.Currency, p.OutstandingLiability));
-        var contractorRows = (await Read(true, null, ct))
-            .Where(p => p.ProjectId == projectId && p.OutstandingLiability > 0m)
-            .Select(p => new ProjectOutstandingLiabilityRow(p.PartyId, p.PartyName, "contractor", p.Currency, p.OutstandingLiability));
+        var supplierRows = await ReadSupplierLiabilities(projectId, ct);
+        var global = await db.HasGlobalProjectAccessAsync(actor, "suppliers.view", ct);
+        var parties = await contractors.GetContractorsAsync(actor, global, ct, projectId);
+        var payments = await db.ContractorPayments.Where(p => p.ProjectId == projectId && p.Status != "ملغى")
+            .GroupBy(p => new { p.ContractorId, p.Currency })
+            .Select(g => new { g.Key.ContractorId, g.Key.Currency, Amount = g.Sum(p => p.Amount) }).ToListAsync(ct);
+        var resolutions = await db.FinancialResolutions.Where(r => r.ProjectId == projectId && r.PartyType == "contractor" &&
+                r.Status == "فعّال" && (r.ResolutionType == "refund" || r.ResolutionType == "credit" || r.ResolutionType == "credit-consumption"))
+            .Select(r => new { r.PartyId, r.Currency, Amount = r.ResolutionType == "credit-consumption" ? -r.Amount : r.Amount }).ToListAsync(ct);
+        var adjustments = payments.Select(p => (Id: p.ContractorId, p.Currency, Amount: -p.Amount))
+            .Concat(resolutions.Select(r => (Id: r.PartyId, r.Currency, r.Amount))).ToLookup(p => p.Id);
+        var contractorRows = parties.SelectMany(p => p.AccountSources.Where(s => s.SourceType != "contractor-credit")
+            .Select(s => (s.Currency, Amount: s.Obligation - (s.SourceType == "contractor-payment" ? 0m : s.Paid)))
+            .Concat(adjustments[p.Id].Select(a => (a.Currency, a.Amount)))
+            .GroupBy(s => s.Currency)
+            .Select(g => new ProjectOutstandingLiabilityRow(p.Id, p.Name, "contractor", g.Key, g.Sum(s => s.Amount))))
+            .Where(r => r.OutstandingAmount > 0m);
 
         var combined = supplierRows.Concat(contractorRows)
             .OrderByDescending(r => r.OutstandingAmount)
@@ -317,6 +328,42 @@ public sealed partial class PartyAccountsController(EmgDbContext db, ISuppliersS
         return result;
     }
 
-    private static bool IsKnownOperationalTable(string? table) =>
-        table is "SiteMovement" or "ExcavationRecord" or "ConcreteRecord" or "SteelRecord" or "FinishingRecord" or "SupplierSupply";
+    private async Task<List<ProjectOutstandingLiabilityRow>> ReadSupplierLiabilities(int projectId, CancellationToken ct)
+    {
+        string[] effective = ["معتمد", "مرحّل"];
+        var entries = db.SupplierSupplies.Where(s => s.ProjectId == projectId && effective.Contains(s.Status))
+            .Select(s => new { Id = s.SupplierId, s.Currency, Amount = s.TotalAmount })
+            .Concat(db.ExcavationRecords.Where(s => s.ProjectId == projectId && s.SupplierId != null && effective.Contains(s.Status))
+                .Select(s => new { Id = s.SupplierId!.Value, s.Currency, Amount = s.TotalAmount }))
+            .Concat(db.ConcreteRecords.Where(s => s.ProjectId == projectId && s.SupplierId != null && effective.Contains(s.Status))
+                .Select(s => new { Id = s.SupplierId!.Value, s.Currency, Amount = s.TotalAmount }))
+            .Concat(db.SteelRecords.Where(s => s.ProjectId == projectId && s.SupplierId != null && effective.Contains(s.Status))
+                .Select(s => new { Id = s.SupplierId!.Value, s.Currency, Amount = s.TotalAmount }))
+            .Concat(db.FinishingRecords.Where(s => s.ProjectId == projectId && s.SupplierId != null && effective.Contains(s.Status))
+                .Select(s => new { Id = s.SupplierId!.Value, s.Currency, Amount = s.TotalAmount }))
+            .Concat(db.SiteMovements.Where(s => s.ProjectId == projectId && s.SupplierId != null && effective.Contains(s.Status)
+                    && s.MovementType != "وارد" && !db.SupplierInvoices.Any(i => i.SiteMovementId == s.Id))
+                .Select(s => new { Id = s.SupplierId!.Value, s.Currency, Amount = s.TotalAmount }))
+            .Concat(db.SupplierPayments.Where(p => effective.Contains(p.Status) && p.SourceEntityType != "supplier-reservation" &&
+                    (p.ProjectId == projectId || (p.ProjectId == null && p.Supply!.ProjectId == projectId)))
+                .Select(p => new { Id = p.SupplierId, p.Currency, Amount = -p.Amount }))
+            .Concat(db.SupplierMaterialReservationDeliveries.Where(d => d.Reservation.ProjectId == projectId && effective.Contains(d.Status))
+                .Select(d => new { Id = d.Reservation.SupplierId, d.Reservation.Currency, Amount = -d.Amount }))
+            .Concat(db.HistoricalWorkLines.Where(h => h.Batch.ProjectId == projectId && h.SupplierId != null &&
+                    (h.OperationalId == null || h.OperationalTable == null || !KnownOperationalTables.Contains(h.OperationalTable)))
+                .Select(h => new { Id = h.SupplierId!.Value, h.Currency, h.Amount }))
+            .Concat(db.HistoricalSettlements.Where(h => h.Batch.ProjectId == projectId && h.SupplierId != null)
+                .Select(h => new { Id = h.SupplierId!.Value, h.Currency, Amount = -h.Amount }))
+            .Concat(db.FinancialResolutions.Where(r => r.ProjectId == projectId && r.PartyType == "supplier" && r.Status == "فعّال" &&
+                    (r.ResolutionType == "credit-consumption" || ((r.ResolutionType == "refund" || r.ResolutionType == "credit") && r.OriginalPaymentEntityType != "supplier-reservation")))
+                .Select(r => new { Id = r.PartyId, r.Currency, Amount = r.ResolutionType == "credit-consumption" ? -r.Amount : r.Amount }));
+
+        var totals = entries.GroupBy(e => new { e.Id, e.Currency })
+            .Select(g => new { g.Key.Id, g.Key.Currency, Amount = g.Sum(e => e.Amount) }).Where(g => g.Amount > 0m);
+        return await totals.Join(db.Suppliers, g => g.Id, s => s.Id,
+            (g, s) => new ProjectOutstandingLiabilityRow(s.Id, s.Name, "supplier", g.Currency, g.Amount)).ToListAsync(ct);
+    }
+
+    private static readonly string[] KnownOperationalTables = ["SiteMovement", "ExcavationRecord", "ConcreteRecord", "SteelRecord", "FinishingRecord", "SupplierSupply"];
+    private static bool IsKnownOperationalTable(string? table) => KnownOperationalTables.Contains(table);
 }

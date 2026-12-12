@@ -82,6 +82,7 @@ public sealed class ContractorStatementTests
         await using var fixture = await Fixture.CreateAsync();
         var contract = await fixture.Db.ContractorContracts.SingleAsync();
         contract.Currency = "EUR";
+        fixture.Db.AdvancePayments.Add(new AdvancePayment { ProjectId = fixture.ProjectId, Amount = 1000m, Currency = "EUR", ReceivingCustody = "office", Status = "مرحّل", Reference = "CS-EUR-FUND" });
         await fixture.Db.SiteMovements.Where(item => item.Id == fixture.MovementId).ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Currency, "EUR"));
         await fixture.Db.SaveChangesAsync();
         var service = new ContractorStatementService(fixture.Db);
@@ -100,19 +101,23 @@ public sealed class ContractorStatementTests
         Assert.Equal("EUR", workbook.Worksheet(1).Cell("B7").GetString());
     }
 
-    [Theory]
-    [InlineData("مكتب", 0)]
-    [InlineData("مالك مباشر", 100)]
-    public async Task SuccessivePaymentsSettleOnlyTheRemainingEntitlement(string source, int ownerFunding)
+    [Fact]
+    public async Task SuccessivePaymentsSettleOnlyTheRemainingEntitlement()
     {
         await using var fixture = await Fixture.CreateAsync();
+        fixture.Db.AdvancePayments.Add(new AdvancePayment { ProjectId = fixture.ProjectId, Amount = 1000m, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل", Reference = "CS-EGP-FUND" });
+        await fixture.Db.SaveChangesAsync();
         var service = new ContractorStatementService(fixture.Db);
         var request = fixture.Request(1m, 100m, 1);
         var statement = await service.CreateDraftAsync(request, fixture.UserId, false, default);
         Assert.NotNull(statement);
         await fixture.Db.ContractorStatements.Where(item => item.Id == statement!.Id).ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, "معتمد"));
+        // REF-01/REF-03: Direct owner settlement of previously outstanding liabilities is rejected.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.AddPaymentAsync(request.ContractorId,
+            new CreateContractorPaymentRequest(fixture.ProjectId, statement.Id, 30m, "EGP", DateTime.UtcNow.Date, null, "payment-own", null, "مالك مباشر"),
+            fixture.UserId, false, default));
         var payment = new CreateContractorPaymentRequest(fixture.ProjectId, statement.Id, 30m, "EGP",
-            DateTime.UtcNow.Date, null, "payment-1", null, source);
+            DateTime.UtcNow.Date, null, "payment-1", null, "مكتب");
         Assert.NotNull(await service.AddPaymentAsync(request.ContractorId, payment, fixture.UserId, false, default));
         Assert.Equal(70m, await fixture.Db.ContractorStatements.Select(s => s.NetAmount).SingleAsync());
         Assert.NotNull(await service.AddPaymentAsync(request.ContractorId,
@@ -124,14 +129,14 @@ public sealed class ContractorStatementTests
         Assert.Equal(0m, settled.NetAmount);
         Assert.Equal(100m, settled.PreviousPaymentsAmount);
         Assert.Equal(2, await fixture.Db.ContractorPayments.CountAsync());
-        Assert.False(await fixture.Db.AdvancePayments.AnyAsync());
+        Assert.Equal(1, await fixture.Db.AdvancePayments.CountAsync());
         Assert.False(await fixture.Db.AdvanceAllocations.AnyAsync());
         var account = await new EMG.Api.Modules.FinalAccounts.Services.FinalAccountsService(fixture.Db)
             .GetAsync(fixture.ProjectId, fixture.UserId, false, default);
         Assert.NotNull(account);
         Assert.Equal(100m, account.TotalWorks);
-        Assert.Equal((decimal)ownerFunding, account.TotalPayments);
-        Assert.Equal(ownerFunding - 100m, account.CashBalance);
+        Assert.Equal(1000m, account.TotalPayments);
+        Assert.Equal(900m, account.CashBalance);
     }
 
     [Fact]
@@ -190,6 +195,8 @@ public sealed class ContractorStatementTests
     public async Task StatementLifecycleAndPaymentCancellationRestoreLiability()
     {
         await using var fixture = await Fixture.CreateAsync();
+        fixture.Db.AdvancePayments.Add(new AdvancePayment { ProjectId = fixture.ProjectId, Amount = 1000m, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل", Reference = "CS-LIFE-FUND" });
+        await fixture.Db.SaveChangesAsync();
         var statementService = new ContractorStatementService(fixture.Db);
         var statement = await statementService.CreateAsync(fixture.Request(1m, 100m, 1), fixture.UserId, false, default);
         Assert.NotNull(statement);

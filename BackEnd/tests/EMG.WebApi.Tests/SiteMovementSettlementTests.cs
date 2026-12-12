@@ -42,10 +42,13 @@ public sealed class SiteMovementSettlementTests
             Assert.Equal(outstanding, detail.OutstandingAmount);
         }
         await Receive(20_000m, "ADV-1");
-        await payments.CreateAsync(movement.Id, Request(30_000m, "مكتب", "PAY-1"), null, true, default);
-        await Verify(20_000m, -30_000m, 20_000m);
-        Assert.Equal(-10_000m, await db.AdvancePayments.SumAsync(r => r.Amount) - await db.SiteMovementSettlements.SumAsync(p => p.Amount));
+        // REF-01: Office spending exceeding available project liquidity (30k > 20k) is rejected atomically.
+        await Assert.ThrowsAsync<SiteMovementSettlementException>(() =>
+            payments.CreateAsync(movement.Id, Request(30_000m, "مكتب", "PAY-OVER"), null, true, default));
+        await Verify(20_000m, -30_000m, 50_000m);
         await Receive(30_000m, "ADV-2");
+        await Verify(50_000m, 0m, 50_000m);
+        await payments.CreateAsync(movement.Id, Request(30_000m, "مكتب", "PAY-1"), null, true, default);
         await Verify(50_000m, 0m, 20_000m);
         await payments.CreateAsync(movement.Id, Request(20_000m, "مكتب", "PAY-2"), null, true, default);
         await Verify(50_000m, 0m, 0m);
@@ -60,6 +63,8 @@ public sealed class SiteMovementSettlementTests
         await db.Database.EnsureCreatedAsync();
         var project = new Project { Name = "Settlement QA", Code = "SETTLEMENT-QA" };
         db.Projects.Add(project);
+        await db.SaveChangesAsync();
+        db.AdvancePayments.Add(new AdvancePayment { ProjectId = project.Id, Amount = 20_000m, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل", Reference = "SET-FUND" });
         await db.SaveChangesAsync();
 
         var movement = await CreateMovement(db, project.Id, 10_000m);
@@ -93,6 +98,8 @@ public sealed class SiteMovementSettlementTests
         await db.Database.EnsureCreatedAsync();
         var project = new Project { Name = "Batch settlement QA", Code = "BATCH-SETTLEMENT-QA" };
         db.Projects.Add(project);
+        await db.SaveChangesAsync();
+        db.AdvancePayments.Add(new AdvancePayment { ProjectId = project.Id, Amount = 1_000m, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل", Reference = "BSET-FUND" });
         await db.SaveChangesAsync();
 
         var result = await new SiteMovementsService(db).CreateBatchAsync(new CreateSiteMovementBatchRequest([
@@ -150,6 +157,7 @@ public sealed class SiteMovementSettlementTests
         db.AddRange(project, otherProject);
         await db.SaveChangesAsync();
         db.UserProjectAssignments.Add(new UserProjectAssignment { UserId = 7, ProjectId = project.Id, IsActive = true });
+        db.AdvancePayments.Add(new AdvancePayment { ProjectId = project.Id, Amount = 10_000m, Currency = "EGP", ReceivingCustody = "office", Status = "مرحّل", Reference = "COR-FUND" });
         await db.SaveChangesAsync();
 
         var movement = await CreateMovement(db, project.Id, 5_000m, 7);

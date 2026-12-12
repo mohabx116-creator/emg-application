@@ -90,7 +90,8 @@ public sealed record OperationReturnRequest(
     decimal? ReturnQuantity = null,
     DateTime? ReturnDate = null,
     bool CashRefunded = false,
-    string? Reason = null);
+    string? Reason = null,
+    decimal? RefundAmount = null);
 
 public sealed record OperationReturnResult(
     string EntityType,
@@ -100,4 +101,7 @@ public sealed record OperationReturnResult(
     decimal ReturnedAmount,
     decimal RemainingWorkAmount,
     bool CashRefunded,
-    int? RefundResolutionId);
+    int? RefundResolutionId,
+    decimal OriginalAmountBeforeReturn = 0m,
+    decimal RefundedAmount = 0m,
+    decimal RecoverableAmount = 0m);

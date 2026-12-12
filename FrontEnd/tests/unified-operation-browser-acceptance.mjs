@@ -15,7 +15,7 @@ const { chromium } = require('playwright');
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const DIST_DIR = path.join(REPO_ROOT, 'FrontEnd', 'dist');
-const SCREENSHOT_DIR = path.join(REPO_ROOT, 'FrontEnd', 'test-artifacts', 'unified-operation-acceptance');
+const SCREENSHOT_DIR = process.env.EMG_BROWSER_ARTIFACT_DIR || path.join(REPO_ROOT, 'FrontEnd', 'test-artifacts', 'unified-operation-acceptance');
 fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
 const PG_CONNECTION = process.env.EMG_UNIFIED_OPERATION_PG_CONNECTION;
@@ -103,7 +103,8 @@ try {
   let apiLog = '';
   apiProc.stdout.on('data', (d) => (apiLog = (apiLog + d).slice(-25000)));
   apiProc.stderr.on('data', (d) => (apiLog = (apiLog + d).slice(-25000)));
-  for (let i = 0; i < 200 && !apiLog.includes('Now listening on:') && apiProc.exitCode === null; i++) {
+  const startupDeadline = Date.now() + (env.Database__ApplyMigrations === 'true' ? 240000 : 40000);
+  while (Date.now() < startupDeadline && !apiLog.includes('Now listening on:') && apiProc.exitCode === null) {
     await delay(200);
   }
   const apiBase = apiLog.match(/Now listening on: (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
@@ -169,11 +170,27 @@ try {
   const page = await ctx.newPage();
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
-  await ctx.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url: origin })));
+  await page.goto(`${origin}/login`);
+  await page.locator('#outlined-adornment-email-login').fill(ADMIN_EMAIL);
+  await page.locator('#outlined-adornment-password-login').fill(rotatedPassword);
+  const [login] = await Promise.all([
+    page.waitForResponse(r => r.url() === origin + '/api/account/login' && r.request().method() === 'POST'),
+    page.locator('button[type="submit"]').click()
+  ]);
+  assert.equal(login.status(), 200, `browser login HTTP ${login.status()}`);
+  assert.equal((await login.json()).user.email, ADMIN_EMAIL);
+  await page.waitForURL(url => url.origin === origin && url.pathname !== '/login');
+  const sessionCookies = await ctx.cookies(origin);
+  assert.ok(sessionCookies.some(c => c.name === 'emg_session' && c.httpOnly));
+  assert.ok(sessionCookies.some(c => c.name === 'emg_csrf' && !c.httpOnly));
+  const profile = await page.request.get(origin + '/api/account/me');
+  assert.equal(profile.status(), 200);
+  assert.equal((await profile.json()).user.email, ADMIN_EMAIL);
+  console.log('Browser login HTTP 200, authenticated profile HTTP 200, session and CSRF cookies present, landing path', new URL(page.url()).pathname);
 
   // 0. Receipt form allows an omitted receiver and the API applies the office default.
   await page.goto(`${origin}/emg/projects/${receiptUiProject.id}/advances`, { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'تسجيل دفعة', exact: true }).click();
+  await page.getByRole('button', { name: 'إضافة دفعة', exact: true }).click();
   const receiptDialog = page.getByRole('dialog');
   await receiptDialog.getByLabel('قيمة الدفعة').fill('1234.56');
   await receiptDialog.getByLabel('المرجع').fill('UI-DEFAULT-OFFICE');
@@ -202,6 +219,7 @@ try {
   await dialog.getByText('مورد', { exact: true }).first().click();
   await dialog.locator('input[placeholder*="المورد"]').first().click();
   await page.getByRole('option', { name: new RegExp(supplier.name) }).first().click();
+  await dialog.getByRole('button', { name: 'آجل', exact: true }).click();
   await dialog.getByRole('button', { name: /تفاصيل إضافية/ }).click();
   await dialog.getByLabel('العنصر الإنشائي').fill('قواعد');
   await dialog.getByLabel('ملاحظات').fill('صب معتمد بالمعمل');
@@ -230,6 +248,7 @@ try {
   await dialog.getByText('مقاول', { exact: true }).first().click();
   await dialog.locator('input[placeholder*="المقاول"]').first().click();
   await page.getByRole('option', { name: contractor.name }).first().click();
+  await dialog.getByRole('button', { name: 'آجل', exact: true }).click();
   await dialog.getByRole('button', { name: 'حفظ العملية', exact: true }).click();
   await dialog.waitFor({ state: 'hidden', timeout: 15000 });
 
@@ -260,7 +279,7 @@ try {
   await dialog.getByRole('button', { name: /مبلغ مباشر/ }).click();
   await dialog.getByLabel(/وصف العملية/).fill('مصروف موقع نقدي CI');
   await dialog.getByLabel(/المبلغ المباشر/).fill('3500');
-  await dialog.getByRole('button', { name: 'نقدي', exact: true }).click();
+  await dialog.getByRole('button', { name: 'مدفوع من دفعات المشروع', exact: true }).click();
   await dialog.getByRole('button', { name: 'حفظ العملية', exact: true }).click();
   await dialog.waitFor({ state: 'hidden', timeout: 15000 });
 
@@ -269,34 +288,29 @@ try {
   assert.deepEqual([strFa.totalWorks, strFa.recognizedOwnerFunding, strFa.clientBalance], [70000, 200000, 130000]);
   console.log('PASS 4: Global "+" site movement + settlement -> works=70000, funding=200000, balance=130000 (0 duplicates)');
 
-  // 5. Specialized Supplier Partial + Full Payment via Level 3 Supplier Project Account UI (sourceEntityType='concrete')
-  await page.goto(`${origin}/emg/suppliers/${supplier.id}/projects/${structural.id}`, { waitUntil: 'networkidle' });
-  await page.getByRole('tab', { name: 'التوريدات' }).click();
-  await page.getByText('صب قاعدة المحور A').first().waitFor({ state: 'visible', timeout: 10000 });
-  await page.getByRole('button', { name: 'سداد', exact: true }).first().click();
-  await page.getByLabel(/قيمة الدفعة/).fill('20000');
-  await page.getByRole('button', { name: 'حفظ الدفعة', exact: true }).click();
-  await page.waitForTimeout(800);
-  const obsAfterPart = await apiReq(`suppliers/${supplier.id}/obligations`);
-  assert.equal(obsAfterPart[0].paidAmount, 20000);
-  assert.equal(obsAfterPart[0].remainingAmount, 30000);
-  console.log('PASS 5: Supplier specialized partial payment 20,000 EGP -> paid=20000, remaining=30000');
-
-  // 6. Specialized Contractor Partial Payment via 3-Level Contractor Account UI (sourceEntityType='steel')
-  await page.goto(`${origin}/emg/contractor-statements`, { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'فتح الحساب', exact: true }).first().click();
-  await page.getByRole('button', { name: 'فتح حساب المشروع', exact: true }).first().click();
-  await page.getByRole('tab', { name: 'نظرة عامة على الحساب' }).click();
-  await page.getByText(/الحديد #/).first().waitFor({ state: 'visible', timeout: 10000 });
-  await page.getByRole('button', { name: 'سداد', exact: true }).first().click();
-  const payDialog = page.getByRole('dialog');
-  await payDialog.waitFor({ state: 'visible' });
-  await payDialog.getByRole('spinbutton').first().fill('5000');
-  await payDialog.getByRole('button', { name: 'حفظ الدفع', exact: true }).click();
-  await payDialog.waitFor({ state: 'hidden', timeout: 15000 });
-  const cAfter = (await apiReq('contractors')).find((c) => c.id === contractor.id);
-  assert.deepEqual(cAfter.accountBalances.map((b) => [b.obligation, b.paid, b.outstanding]), [[12500, 5000, 7500]]);
-  console.log('PASS 6: Contractor specialized partial payment 5,000 EGP -> obligation=12500, paid=5000, outstanding=7500');
+  // Independent settlements are pooled within the selected project and currency.
+  async function settleParty(segment, partyId, amount, remaining, liquidity) {
+    const account = `${segment}/${partyId}/projects/${structural.id}`;
+    await page.goto(`${origin}/emg/${account}`, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'دفع المستحقات' }).first().click();
+    await dialog.getByLabel(/مبلغ السداد/).fill(String(amount));
+    const [posted] = await Promise.all([
+      page.waitForResponse(r => r.url() === origin + '/api/' + account + '/settle' && r.request().method() === 'POST'),
+      dialog.getByRole('button', { name: 'تأكيد السداد' }).click()
+    ]);
+    assert.ok(posted.ok(), `Settlement HTTP ${posted.status()}`);
+    const payment = await posted.json();
+    assert.deepEqual([payment.partyId, payment.projectId, payment.currency, payment.amount,
+      payment.remainingOutstanding, payment.remainingProjectLiquidity],
+      [partyId, structural.id, 'EGP', amount, remaining, liquidity]);
+    await dialog.waitFor({ state: 'hidden' });
+    const rows = await apiReq(`projects/${structural.id}/outstanding-liabilities`);
+    const kind = segment === 'suppliers' ? 'supplier' : 'contractor';
+    assert.equal(rows.find(r => r.partyType === kind && r.partyId === partyId && r.currency === 'EGP')?.outstandingAmount, remaining);
+  }
+  await settleParty('suppliers', supplier.id, 20000, 30000, 172500);
+  await settleParty('contractors', contractor.id, 5000, 7500, 167500);
+  console.log('PASS 5–6: Project settlements reconcile supplier and contractor balances and funding');
 
   // 7. Finishing custom section page ("أعمال لاندسكيب") section-local add -> 2,000 EGP
   await page.goto(`${origin}/emg/projects/${finishing.id}/finishing?section=${encodeURIComponent('أعمال لاندسكيب')}`, { waitUntil: 'networkidle' });
@@ -305,11 +319,15 @@ try {
   await dialog.getByRole('button', { name: /مبلغ مباشر/ }).click();
   await dialog.getByLabel(/وصف العملية/).fill('تنفيذ لاندسكيب CI');
   await dialog.getByLabel(/المبلغ المباشر/).fill('2000');
+  await dialog.getByRole('button', { name: 'مدفوع من المالك', exact: true }).click();
   await dialog.getByRole('button', { name: 'حفظ العملية', exact: true }).click();
   await dialog.waitFor({ state: 'hidden', timeout: 15000 });
   await page.getByText('تنفيذ لاندسكيب CI').first().waitFor({ state: 'visible', timeout: 10000 });
   const finFa = await apiReq(`final-accounts/projects/${finishing.id}`);
   assert.equal(finFa.totalWorks, 2000);
+  const finishingEgp = finFa.currencies.find(row => row.currency === 'EGP');
+  assert.deepEqual([finishingEgp.directOwnerPayments, finishingEgp.actualOwnerReceipts,
+    finishingEgp.availableProjectLiquidity, finishingEgp.outstandingPartyLiabilities], [2000, 0, 0, 0]);
   console.log('PASS 7: Finishing custom section "أعمال لاندسكيب" -> 2,000 EGP + immediate refresh');
 
   // 8. Legacy project compatibility catalog check
@@ -371,16 +389,13 @@ try {
   await page.goto(`${origin}/emg/contractors/${uiContractor.id}/projects/${contractorProject.id}`, { waitUntil: 'networkidle' });
   await page.getByText(/ZZZ PRO-04A UI contractor/).first().waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('tab', { name: /الكشوف/ }).click();
-  await page.getByRole('button', { name: 'تصحيح الخصم', exact: true }).click();
-  let resolutionDialog = page.getByRole('dialog').last();
-  await resolutionDialog.getByLabel('قيمة الخصم').fill('20000');
-  await resolutionDialog.getByLabel('سبب العملية (إجباري)').fill('UI deduction acceptance');
-  await resolutionDialog.getByRole('button', { name: 'معاينة مالية', exact: true }).click();
-  await resolutionDialog.getByRole('button', { name: 'تنفيذ', exact: true }).click();
+  // Ordinary contractor accounts do not offer discounts under REF-03.
+  await page.getByRole('button', { name: 'تصحيح العمل المصدر', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'تصحيح الخصم', exact: true }).count(), 0);
   let contractorFinal = await apiReq(`final-accounts/projects/${contractorProject.id}`);
   assert.deepEqual([contractorFinal.totalWorks, contractorFinal.recognizedOwnerFunding, contractorFinal.officeCashBalance], [100000, 200000, 160000]);
   await page.getByRole('button', { name: 'تصحيح العمل المصدر', exact: true }).click();
-  resolutionDialog = page.getByRole('dialog').last();
+  let resolutionDialog = page.getByRole('dialog').last();
   await resolutionDialog.getByLabel('قيمة العمل المصدر').fill('80000');
   await resolutionDialog.getByLabel('سبب العملية (إجباري)').fill('UI source work correction');
   await resolutionDialog.getByRole('button', { name: 'معاينة مالية', exact: true }).click();

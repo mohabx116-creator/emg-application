@@ -13,17 +13,17 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
     private static readonly string[] EligibleTypes = ["site-movement", "excavation", "concrete", "steel", "finishing"];
     private static readonly string[] FinanciallyEffectiveStatuses = ["معتمد", "مرحّل"];
 
-    public async Task<IReadOnlyList<ContractorSummary>> GetContractorsAsync(int? userId, bool globalAccess, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ContractorSummary>> GetContractorsAsync(int? userId, bool globalAccess, CancellationToken cancellationToken, int? projectId = null)
     {
         var query = db.Contractors.AsNoTracking().Where(item => item.IsActive);
         var assigned = db.UserProjectAssignments.Where(a => a.IsActive && a.UserId == userId).Select(a => a.ProjectId);
-        var history = await db.HistoricalWorkLines.Where(w => w.ContractorId != null && (globalAccess || assigned.Contains(w.Batch.ProjectId)))
+        var history = await db.HistoricalWorkLines.Where(w => w.ContractorId != null && (!projectId.HasValue || w.Batch.ProjectId == projectId) && (globalAccess || assigned.Contains(w.Batch.ProjectId)))
             .Select(w => new { w.OperationalTable, w.OperationalId, Row = new ContractorAccountSource(w.ContractorId!.Value, w.Batch.ProjectId, w.Currency, "historical-work", w.Id, w.Amount, 0, null, null), w.Batch.Project.Name }).ToListAsync(cancellationToken);
-        var receipts = await db.HistoricalSettlements.Where(s => s.ContractorId != null && (globalAccess || assigned.Contains(s.Batch.ProjectId)))
+        var receipts = await db.HistoricalSettlements.Where(s => s.ContractorId != null && (!projectId.HasValue || s.Batch.ProjectId == projectId) && (globalAccess || assigned.Contains(s.Batch.ProjectId)))
             .Select(s => new { Row = new ContractorAccountSource(s.ContractorId!.Value, s.Batch.ProjectId, s.Currency, "historical-settlement", s.Id, 0, s.Amount, null, null), s.Batch.Project.Name }).ToListAsync(cancellationToken);
         var historical = history.Where(x => !x.OperationalId.HasValue || !IsKnownOperationalTable(x.OperationalTable))
             .Select(x => (x.Row, x.Name)).Concat(receipts.Select(x => (x.Row, x.Name))).ToList();
-        var statements = await db.ContractorStatements.Where(s => FinanciallyEffectiveStatuses.Contains(s.Status) && (globalAccess || assigned.Contains(s.ProjectId)))
+        var statements = await db.ContractorStatements.Where(s => FinanciallyEffectiveStatuses.Contains(s.Status) && (!projectId.HasValue || s.ProjectId == projectId) && (globalAccess || assigned.Contains(s.ProjectId)))
             .Select(s => new { s.Id, s.ContractorId, s.ProjectId, s.Currency, s.DeductionsAmount, Lines = s.Lines.Select(l => new { l.SourceEntityType, l.SourceEntityId, l.GrossAmount }).ToList() }).ToListAsync(cancellationToken);
         var represented = statements.SelectMany(s => s.Lines.Where(l => l.SourceEntityType == "site-movement").Select(l => l.SourceEntityId)).ToHashSet();
         var representedSources = statements.SelectMany(s => s.Lines.Select(l => $"{l.SourceEntityType}:{l.SourceEntityId}"))
@@ -40,27 +40,27 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
             }
             if (s.DeductionsAmount != 0) sources.Add(new(s.ContractorId, s.ProjectId, s.Currency, "statement-deduction", s.Id, -s.DeductionsAmount, 0, s.Id));
         }
-        var movements = await db.SiteMovements.Where(m => m.ContractorId != null && m.MovementType != "وارد" && FinanciallyEffectiveStatuses.Contains(m.Status) && (globalAccess || assigned.Contains(m.ProjectId)))
+        var movements = await db.SiteMovements.Where(m => m.ContractorId != null && m.MovementType != "وارد" && FinanciallyEffectiveStatuses.Contains(m.Status) && (!projectId.HasValue || m.ProjectId == projectId) && (globalAccess || assigned.Contains(m.ProjectId)))
             .Select(m => new ContractorAccountSource(m.ContractorId!.Value, m.ProjectId, m.Currency, "site-movement", m.Id, m.TotalAmount, 0, null, m.Id)).ToListAsync(cancellationToken);
         sources.AddRange(movements.Where(m => !represented.Contains(m.MovementId!.Value) && !linked.Contains(("SiteMovement", m.MovementId.Value))));
-        sources.AddRange(await db.ExcavationRecords.Where(m => m.ContractorId != null && FinanciallyEffectiveStatuses.Contains(m.Status) && (globalAccess || assigned.Contains(m.ProjectId)))
+        sources.AddRange(await db.ExcavationRecords.Where(m => m.ContractorId != null && FinanciallyEffectiveStatuses.Contains(m.Status) && (!projectId.HasValue || m.ProjectId == projectId) && (globalAccess || assigned.Contains(m.ProjectId)))
             .Select(m => new ContractorAccountSource(m.ContractorId!.Value, m.ProjectId, m.Currency, "excavation", m.Id, m.TotalAmount, 0, null, null)).ToListAsync(cancellationToken));
-        sources.AddRange(await db.ConcreteRecords.Where(m => m.ContractorId != null && FinanciallyEffectiveStatuses.Contains(m.Status) && (globalAccess || assigned.Contains(m.ProjectId)))
+        sources.AddRange(await db.ConcreteRecords.Where(m => m.ContractorId != null && FinanciallyEffectiveStatuses.Contains(m.Status) && (!projectId.HasValue || m.ProjectId == projectId) && (globalAccess || assigned.Contains(m.ProjectId)))
             .Select(m => new ContractorAccountSource(m.ContractorId!.Value, m.ProjectId, m.Currency, "concrete", m.Id, m.TotalAmount, 0, null, null)).ToListAsync(cancellationToken));
-        sources.AddRange(await db.SteelRecords.Where(m => m.ContractorId != null && FinanciallyEffectiveStatuses.Contains(m.Status) && (globalAccess || assigned.Contains(m.ProjectId)))
+        sources.AddRange(await db.SteelRecords.Where(m => m.ContractorId != null && FinanciallyEffectiveStatuses.Contains(m.Status) && (!projectId.HasValue || m.ProjectId == projectId) && (globalAccess || assigned.Contains(m.ProjectId)))
             .Select(m => new ContractorAccountSource(m.ContractorId!.Value, m.ProjectId, m.Currency, "steel", m.Id, m.TotalAmount, 0, null, null)).ToListAsync(cancellationToken));
-        sources.AddRange(await db.FinishingRecords.Where(m => m.ContractorId != null && FinanciallyEffectiveStatuses.Contains(m.Status) && (globalAccess || assigned.Contains(m.ProjectId)))
+        sources.AddRange(await db.FinishingRecords.Where(m => m.ContractorId != null && FinanciallyEffectiveStatuses.Contains(m.Status) && (!projectId.HasValue || m.ProjectId == projectId) && (globalAccess || assigned.Contains(m.ProjectId)))
             .Select(m => new ContractorAccountSource(m.ContractorId!.Value, m.ProjectId, m.Currency, "finishing", m.Id, m.TotalAmount, 0, null, null)).ToListAsync(cancellationToken));
         sources = sources.Where(source => source.StatementId != null ||
             source.SourceType is not ("excavation" or "concrete" or "steel" or "finishing") ||
             !representedSources.Contains($"{source.SourceType}:{source.SourceId}")).ToList();
         sources.AddRange(await db.ContractorPayments.Where(p => p.Status != "ملغى" &&
                 (p.ContractorStatementId == null || p.ContractorStatement!.Status != "ملغى") &&
-                (globalAccess || assigned.Contains(p.ProjectId)))
+                (!projectId.HasValue || p.ProjectId == projectId) && (globalAccess || assigned.Contains(p.ProjectId)))
             .Select(p => new ContractorAccountSource(p.ContractorId, p.ProjectId, p.Currency, "contractor-payment", p.Id, 0, p.Amount, p.ContractorStatementId, p.SiteMovementId)).ToListAsync(cancellationToken));
-        sources.AddRange(await db.FinancialResolutions.Where(r => r.ResolutionType == "credit-consumption" && r.Status == "فعّال" && r.PartyType == "contractor" && (globalAccess || assigned.Contains(r.ProjectId)))
+        sources.AddRange(await db.FinancialResolutions.Where(r => r.ResolutionType == "credit-consumption" && r.Status == "فعّال" && r.PartyType == "contractor" && (!projectId.HasValue || r.ProjectId == projectId) && (globalAccess || assigned.Contains(r.ProjectId)))
             .Select(r => new ContractorAccountSource(r.PartyId, r.ProjectId, r.Currency, "contractor-credit", r.Id, 0, r.Amount, r.TargetEntityType == "contractor-statement" ? r.TargetEntityId : null, null)).ToListAsync(cancellationToken));
-        sources.AddRange(await db.FinancialResolutions.Where(r => r.ResolutionType == "credit" && r.Status == "فعّال" && r.PartyType == "contractor" && r.RemainingAmount > 0m && (globalAccess || assigned.Contains(r.ProjectId)))
+        sources.AddRange(await db.FinancialResolutions.Where(r => r.ResolutionType == "credit" && r.Status == "فعّال" && r.PartyType == "contractor" && r.RemainingAmount > 0m && (!projectId.HasValue || r.ProjectId == projectId) && (globalAccess || assigned.Contains(r.ProjectId)))
             .Select(r => new ContractorAccountSource(r.PartyId, r.ProjectId, r.Currency, "contractor-credit", r.Id, 0, r.RemainingAmount, null, null)).ToListAsync(cancellationToken));
         var accounts = sources.ToLookup(x => x.ContractorId);
         var legacy = historical.GroupBy(x => new { x.Row.ContractorId, x.Row.ProjectId, x.Name, x.Row.Currency })
@@ -294,7 +294,7 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
             throw new InvalidOperationException("حركة الموقع مسددة أو مرتبطة بسجل مالي سابق.");
         if (movement is not null && await db.ContractorStatementLines.AnyAsync(line => line.SourceEntityType == "site-movement" && line.SourceEntityId == movement.Id && FinanciallyEffectiveStatuses.Contains(line.Statement.Status), cancellationToken))
             throw new InvalidOperationException("حركة الموقع مرتبطة بكشف مقاول معتمد؛ اربط الدفعة بالكشف بدلًا من سداد الحركة مباشرة.");
-        if (contractor is null || request.ContractorStatementId.HasValue && statement is null || specializedSourceType is null && !request.SiteMovementId.HasValue && statement is null)
+        if (contractor is null || (request.ContractorStatementId.HasValue && statement is null))
             throw new InvalidOperationException("يجب ربط دفعة المقاول بحركة مقاول مباشرة أو بكشف مقاول مثبت.");
         var currency = (request.Currency ?? statement?.Currency ?? movement?.Currency ?? specializedSource?.Currency ?? "EGP").Trim().ToUpperInvariant();
         if (movement is not null && movement.Currency != currency) throw new InvalidOperationException("عملة دفعة المقاول يجب أن تطابق عملة حركة الموقع.");
@@ -321,6 +321,25 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
             var paid = await db.ContractorPayments.Where(item => item.SourceEntityType == specializedSourceType && item.SourceEntityId == request.SourceEntityId && item.Status != "ملغى")
                 .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
             if (request.Amount > specializedSource.Amount - paid) throw new InvalidOperationException("قيمة الدفعة تتجاوز المتبقي على الالتزام المتخصص.");
+        }
+        if (statement is null && movement is null && specializedSource is null)
+        {
+            // REF-03: Pooled project-level contractor settlement (without requiring a specific statement or work record)
+            var contractorWorks =
+                (await db.SiteMovements.AsNoTracking().Where(m => m.ProjectId == request.ProjectId && m.ContractorId == contractorId && m.Currency == currency && m.MovementType != "وارد" && FinanciallyEffectiveStatuses.Contains(m.Status)).SumAsync(m => (decimal?)m.TotalAmount, cancellationToken) ?? 0m) +
+                (await db.ExcavationRecords.AsNoTracking().Where(m => m.ProjectId == request.ProjectId && m.ContractorId == contractorId && m.Currency == currency && FinanciallyEffectiveStatuses.Contains(m.Status)).SumAsync(m => (decimal?)m.TotalAmount, cancellationToken) ?? 0m) +
+                (await db.ConcreteRecords.AsNoTracking().Where(m => m.ProjectId == request.ProjectId && m.ContractorId == contractorId && m.Currency == currency && FinanciallyEffectiveStatuses.Contains(m.Status)).SumAsync(m => (decimal?)m.TotalAmount, cancellationToken) ?? 0m) +
+                (await db.SteelRecords.AsNoTracking().Where(m => m.ProjectId == request.ProjectId && m.ContractorId == contractorId && m.Currency == currency && FinanciallyEffectiveStatuses.Contains(m.Status)).SumAsync(m => (decimal?)m.TotalAmount, cancellationToken) ?? 0m) +
+                (await db.FinishingRecords.AsNoTracking().Where(m => m.ProjectId == request.ProjectId && m.ContractorId == contractorId && m.Currency == currency && FinanciallyEffectiveStatuses.Contains(m.Status)).SumAsync(m => (decimal?)m.TotalAmount, cancellationToken) ?? 0m);
+            var contractorPaid = await db.ContractorPayments.AsNoTracking()
+                .Where(p => p.ProjectId == request.ProjectId && p.ContractorId == contractorId && p.Currency == currency && p.Status != "ملغى")
+                .SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m;
+            var contractorRefunded = await db.FinancialResolutions.AsNoTracking()
+                .Where(r => r.ProjectId == request.ProjectId && r.PartyType == "contractor" && r.PartyId == contractorId && r.Currency == currency && r.ResolutionType == "refund" && r.Status == "فعّال")
+                .SumAsync(r => (decimal?)r.Amount, cancellationToken) ?? 0m;
+            var remainingLiability = decimal.Round(contractorWorks - (contractorPaid - contractorRefunded), 2);
+            if (remainingLiability <= 0m || request.Amount > remainingLiability)
+                throw new InvalidOperationException($"قيمة الدفعة ({request.Amount:N2} {currency}) تتجاوز المتبقي المستحق للمقاول في هذا المشروع ({Math.Max(0m, remainingLiability):N2} {currency}).");
         }
         var payment = new ContractorPayment
         {

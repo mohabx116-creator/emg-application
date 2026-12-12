@@ -141,7 +141,7 @@ public sealed class FinishingWorkbookRendererTests
         Assert.Equal(450.0, finalWs.Cell("K15").GetDouble());
         Assert.Equal(200.0, finalWs.Cell("I13").GetDouble());
         Assert.Equal(4000.0, finalWs.Cell("E15").GetDouble()); // Client accounting balance = 10000 - 6000
-        Assert.Equal(1000.0, finalWs.Cell("H15").GetDouble()); // Office allocated funding
+        Assert.Equal(0.0, finalWs.Cell("H15").GetDouble()); // REF-01/REF-04: Ordinary receipt allocations retired
 
         // 6. Foreign currency sheet has USD=500 works isolated from EGP
         var fxWs = wb.Worksheet("ملخص العملات الأجنبية");

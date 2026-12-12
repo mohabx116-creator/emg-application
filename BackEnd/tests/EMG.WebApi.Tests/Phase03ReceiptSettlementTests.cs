@@ -61,37 +61,37 @@ public sealed class Phase03ReceiptSettlementTests
         var r3 = await advancesSvc.CreateAsync(new(project.Id, "عميل", "عميل", 150000m, DateTime.UtcNow.Date, "تحويل", "R3", "دفعة 3", "EGP", "office", null), admin.Id, true, default);
         Assert.NotNull(r1); Assert.NotNull(r2); Assert.NotNull(r3);
 
-        // Step 1: R1 -> Supplier A: 30,000 (partial)
+        // Step 1: Pooled settlement -> Supplier A: 30,000 (partial); REF-01 uses pooled project liquidity (500,000 - 30,000 = 470,000).
         var s1 = await advancesSvc.SettleFromAdvanceAsync(r1!.Id, new([new("supplier", "finishing", workSupA.Id, 30000m, "P3-S1")]), admin.Id, true, default);
-        Assert.Equal(170000m, s1.RemainingReceiptCapacityAfter);
+        Assert.Equal(470000m, s1.RemainingReceiptCapacityAfter);
         Assert.Equal(470000m, s1.AvailableCustodyCashAfter);
         Assert.Equal(70000m, s1.Items[0].RemainingObligationAfter);
 
-        // Step 2 & 3 (multi-target batch): R1 -> Supplier B: 80,000 (full) + Contractor A: 90,000 (partial)
+        // Step 2 & 3 (multi-target batch): Supplier B: 80,000 (full) + Contractor A: 90,000 (partial)
         var s23 = await advancesSvc.SettleFromAdvanceAsync(r1.Id, new([
             new("supplier", "site-movement", workSupB.Id, 80000m, "P3-S2"),
             new("contractor", "finishing", workConA.Id, 90000m, "P3-S3")
         ]), admin.Id, true, default);
-        Assert.Equal(0m, s23.RemainingReceiptCapacityAfter);
+        Assert.Equal(300000m, s23.RemainingReceiptCapacityAfter);
         Assert.Equal(300000m, s23.AvailableCustodyCashAfter);
         Assert.Equal(0m, s23.Items[0].RemainingObligationAfter);
         Assert.Equal(30000m, s23.Items[1].RemainingObligationAfter);
 
-        // Step 4, 5, 6: R2 -> Supplier A: 40,000 + Contractor A: 30,000 + Contractor B: 70,000
+        // Step 4, 5, 6: Supplier A: 40,000 + Contractor A: 30,000 + Contractor B: 70,000
         var s456 = await advancesSvc.SettleFromAdvanceAsync(r2!.Id, new([
             new("supplier", "finishing", workSupA.Id, 40000m, "P3-S4"),
             new("contractor", "finishing", workConA.Id, 30000m, "P3-S5"),
             new("contractor", "finishing", workConB.Id, 70000m, "P3-S6")
         ]), admin.Id, true, default);
-        Assert.Equal(10000m, s456.RemainingReceiptCapacityAfter);
+        Assert.Equal(160000m, s456.RemainingReceiptCapacityAfter);
         Assert.Equal(160000m, s456.AvailableCustodyCashAfter);
         Assert.Equal(30000m, s456.Items[0].RemainingObligationAfter);
         Assert.Equal(0m, s456.Items[1].RemainingObligationAfter);
         Assert.Equal(0m, s456.Items[2].RemainingObligationAfter);
 
-        // Step 7: R3 -> Supplier A: 30,000 (final)
+        // Step 7: Supplier A: 30,000 (final)
         var s7 = await advancesSvc.SettleFromAdvanceAsync(r3!.Id, new([new("supplier", "finishing", workSupA.Id, 30000m, "P3-S7")]), admin.Id, true, default);
-        Assert.Equal(120000m, s7.RemainingReceiptCapacityAfter);
+        Assert.Equal(130000m, s7.RemainingReceiptCapacityAfter);
         Assert.Equal(130000m, s7.AvailableCustodyCashAfter);
         Assert.Equal(0m, s7.Items[0].RemainingObligationAfter);
 
@@ -158,17 +158,14 @@ public sealed class Phase03ReceiptSettlementTests
         Assert.Equal(0, await db.SiteMovementSettlements.CountAsync());
         Assert.Equal(0, await db.AdvanceAllocations.CountAsync());
 
-        // 2. Insufficient actual custody (transfer 35k out of 40k office cash -> only 5k office cash left, even though receipt capacity is 40k)
-        db.CustodyTransfers.Add(new CustodyTransfer { ProjectId = project.Id, Currency = "EGP", FromCustodianId = null, ToCustodianId = eng.Id, Amount = 35000m, TransferDate = DateTime.UtcNow.Date, Status = "مرحّل", Reference = "CT-1", CreatedByUserId = admin.Id });
-        await db.SaveChangesAsync();
-
-        var targetsAfterTransfer = await advancesSvc.GetSettlementTargetsAsync(r1!.Id, admin.Id, true, default);
-        Assert.Equal(40000m, targetsAfterTransfer!.RemainingReceiptCapacity);
-        Assert.Equal(5000m, targetsAfterTransfer.AvailableCustodyCash);
-        Assert.Equal(5000m, targetsAfterTransfer.MaxDistributableAmount);
+        // 2. REF-01: Engineer custody transfers are retired; pooled project liquidity is 40,000 EGP and over-liquidity settlement (45,000) is rejected atomically.
+        var targetsPooled = await advancesSvc.GetSettlementTargetsAsync(r1!.Id, admin.Id, true, default);
+        Assert.Equal(40000m, targetsPooled!.RemainingReceiptCapacity);
+        Assert.Equal(40000m, targetsPooled.AvailableCustodyCash);
+        Assert.Equal(40000m, targetsPooled.MaxDistributableAmount);
 
         await Assert.ThrowsAsync<ReceiptSettlementException>(() =>
-            advancesSvc.SettleFromAdvanceAsync(r1.Id, new([new("supplier", "finishing", work1.Id, 10000m)]), admin.Id, true, default));
+            advancesSvc.SettleFromAdvanceAsync(r1.Id, new([new("supplier", "finishing", work1.Id, 45000m)]), admin.Id, true, default));
 
         // 3. Valid partial settlement (4,400 supplier + 600 partyless = 5,000) + duplicate reference check
         var settled = await advancesSvc.SettleFromAdvanceAsync(r1.Id, new([
@@ -176,22 +173,22 @@ public sealed class Phase03ReceiptSettlementTests
             new("partyless", "finishing", partyless.Id, 600m, "PARTYLESS-1")
         ]), admin.Id, true, default);
         Assert.Equal(5000m, settled.TotalSettledInRequest);
-        Assert.Equal(0m, settled.AvailableCustodyCashAfter);
+        Assert.Equal(35000m, settled.AvailableCustodyCashAfter);
 
         // Duplicate ref rejected
         await Assert.ThrowsAsync<ReceiptSettlementException>(() =>
             advancesSvc.SettleFromAdvanceAsync(r1.Id, new([new("supplier", "finishing", work1.Id, 100m, "DUP-REF-1")]), admin.Id, true, default));
 
-        // 4. Cancellation symmetry: cancelling the supplier settlement allocation cancels BOTH allocation and SupplierPayment
-        var supAllocId = settled.Items[0].AllocationId;
+        // 4. Cancellation symmetry: cancelling the supplier settlement restores pooled liquidity and outstanding liability
         var supPayId = settled.Items[0].PaymentId;
-        Assert.True(await advancesSvc.CancelAllocationAsync(r1.Id, supAllocId, "خطأ إدخال", admin.Id, true, default));
-        Assert.Equal("ملغى", (await db.AdvanceAllocations.SingleAsync(a => a.Id == supAllocId)).Status);
+        var cancelled = await new EMG.Api.Modules.Transactions.Services.TransactionCorrectionService(db)
+            .DeleteAsync("supplier-payment", supPayId, admin.Id, true, true, default, reason: "خطأ إدخال");
+        Assert.NotNull(cancelled);
         Assert.Equal("ملغى", (await db.SupplierPayments.SingleAsync(p => p.Id == supPayId)).Status);
         Assert.Equal("مرحّل", (await db.AdvancePayments.SingleAsync(a => a.Id == r1.Id)).Status);
 
         var targetsAfterCancel = await advancesSvc.GetSettlementTargetsAsync(r1.Id, admin.Id, true, default);
-        Assert.Equal(4400m, targetsAfterCancel!.AvailableCustodyCash);
+        Assert.Equal(39400m, targetsAfterCancel!.AvailableCustodyCash);
         Assert.Equal(50000m, targetsAfterCancel.Targets.Single(t => t.SourceEntityType == "finishing" && t.SourceEntityId == work1.Id).RemainingAmount);
     }
 }

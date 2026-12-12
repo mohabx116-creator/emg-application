@@ -45,19 +45,23 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         var standaloneSupplierSupplies = await db.SupplierSupplies
             .Where(item => item.ProjectId == projectId && item.Currency == "EGP" && item.InvoiceId == null && (item.Status == "معتمد" || item.Status == "مرحّل"))
             .SumAsync(item => item.TotalAmount, cancellationToken);
-        var supplierPaid = await db.SupplierPayments
+        var effectiveSupplierPayments = db.SupplierPayments
             .Where(item => item.ProjectId == projectId && item.Currency == "EGP" && item.SourceEntityType != "supplier-reservation" && (item.Status == "معتمد" || item.Status == "مرحّل") &&
-                (item.SupplyId == null || item.Supply == null || item.Supply.Status != "ملغى"))
-            .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
+                (item.SupplyId == null || item.Supply == null || item.Supply.Status != "ملغى"));
+        var supplierPaid = await effectiveSupplierPayments.SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
         var supplierReservationDeliveries = await db.SupplierMaterialReservationDeliveries.AsNoTracking()
             .Where(d => d.Reservation.ProjectId == projectId && d.Reservation.Currency == "EGP" && (d.Status == "معتمد" || d.Status == "مرحّل"))
             .SumAsync(d => (decimal?)d.Amount, cancellationToken) ?? 0m;
         var supplierCreditApplied = await db.FinancialResolutions
             .Where(item => item.ProjectId == projectId && item.Currency == "EGP" && item.PartyType == "supplier" && item.ResolutionType == "credit-consumption" && item.Status == "فعّال")
             .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
+        var supplierRefunds = await db.FinancialResolutions
+            .Where(item => item.ProjectId == projectId && item.Currency == "EGP" && item.PartyType == "supplier" && item.ResolutionType == "refund" && item.Status == "فعّال" &&
+                item.OriginalPaymentEntityType == "supplier-payment" && effectiveSupplierPayments.Any(p => p.Id == item.OriginalPaymentEntityId))
+            .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
         var historicalSupplierWorks = await db.HistoricalWorkLines.Where(w => w.Batch.ProjectId == projectId && w.SupplierId != null && w.Currency == "EGP").SumAsync(w => w.Amount,cancellationToken);
         var historicalSupplierPaid = await db.HistoricalSettlements.Where(s => s.Batch.ProjectId == projectId && s.SupplierId != null && s.Currency == "EGP").SumAsync(s => s.Amount,cancellationToken);
-        var supplierOutstanding = Math.Max(0m, decimal.Round(supplierSupplies + historicalSupplierWorks - supplierPaid - supplierReservationDeliveries - supplierCreditApplied - historicalSupplierPaid, 2));
+        var supplierOutstanding = Math.Max(0m, decimal.Round(supplierSupplies + historicalSupplierWorks - (supplierPaid - supplierRefunds) - supplierReservationDeliveries - supplierCreditApplied - historicalSupplierPaid, 2));
         var outgoingByCategory = new Dictionary<string, decimal>(StringComparer.Ordinal);
         var history = db.HistoricalWorkLines.AsNoTracking().Where(w => w.Batch.ProjectId == projectId);
         var unlinked = await history.Where(w => w.OperationalId == null)
@@ -196,7 +200,10 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
         egpContractorWorks += await db.ConcreteRecords.AsNoTracking().Where(m => m.ProjectId == projectId && m.Currency == "EGP" && m.ContractorId != null && (m.Status == "معتمد" || m.Status == "مرحّل")).SumAsync(m => (decimal?)m.TotalAmount, cancellationToken) ?? 0m;
         egpContractorWorks += await db.SteelRecords.AsNoTracking().Where(m => m.ProjectId == projectId && m.Currency == "EGP" && m.ContractorId != null && (m.Status == "معتمد" || m.Status == "مرحّل")).SumAsync(m => (decimal?)m.TotalAmount, cancellationToken) ?? 0m;
         egpContractorWorks += await db.FinishingRecords.AsNoTracking().Where(m => m.ProjectId == projectId && m.Currency == "EGP" && m.ContractorId != null && (m.Status == "معتمد" || m.Status == "مرحّل")).SumAsync(m => (decimal?)m.TotalAmount, cancellationToken) ?? 0m;
-        var egpContractorPaid = contractorPayments.GetValueOrDefault(false) + contractorPayments.GetValueOrDefault(true);
+        var egpContractorRefunds = await db.FinancialResolutions.AsNoTracking()
+            .Where(item => item.ProjectId == projectId && item.Currency == "EGP" && item.PartyType == "contractor" && item.ResolutionType == "refund" && item.Status == "فعّال")
+            .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
+        var egpContractorPaid = contractorPayments.GetValueOrDefault(false) + contractorPayments.GetValueOrDefault(true) - egpContractorRefunds;
         var egpContractorOutstanding = Math.Max(0m, decimal.Round(egpContractorWorks - egpContractorPaid, 2));
         var egpOutstandingPartyLiabilities = decimal.Round(supplierOutstanding + egpContractorOutstanding, 2);
         var egpRemainingOwnerFundingForWorks = decimal.Round(totalOutgoing - egpActualOwnerReceipts - egpDirectOwnerPayments, 2);
@@ -674,5 +681,154 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             "الخرسانات" or "التشطيبات" => "باقي المصنعيات",
             _ => category
         };
+    }
+
+    public async Task<IReadOnlyDictionary<int, FinalAccountSummary>?> GetBatchSummariesAsync(IReadOnlyList<int> projectIds, CancellationToken ct)
+    {
+        if (projectIds.Count == 0) return new Dictionary<int, FinalAccountSummary>();
+        var idSet = projectIds.Distinct().ToArray();
+        var projects = await db.Projects.AsNoTracking()
+            .Where(p => idSet.Contains(p.Id))
+            .Select(p => new { p.Id, p.Name, p.Code, p.ClientName, p.PayerName, p.OwnerName, p.Status, p.OfficeSharePercentage })
+            .ToDictionaryAsync(p => p.Id, ct);
+
+        var worksByKey = new Dictionary<(int ProjectId, string Currency), decimal>();
+        void AddWork(int pid, string? cur, decimal amt)
+        {
+            var c = string.IsNullOrWhiteSpace(cur) ? "EGP" : cur.Trim().ToUpperInvariant();
+            worksByKey[(pid, c)] = worksByKey.GetValueOrDefault((pid, c)) + amt;
+        }
+
+        foreach (var g in await db.SiteMovements.AsNoTracking()
+            .Where(x => idSet.Contains(x.ProjectId) && x.MovementType != "وارد" && (x.Status == "معتمد" || x.Status == "مرحّل"))
+            .GroupBy(x => new { x.ProjectId, x.Currency }).Select(g => new { g.Key.ProjectId, g.Key.Currency, Total = g.Sum(x => x.TotalAmount) }).ToListAsync(ct))
+            AddWork(g.ProjectId, g.Currency, g.Total);
+        foreach (var g in await db.ExcavationRecords.AsNoTracking()
+            .Where(x => idSet.Contains(x.ProjectId) && (x.Status == "معتمد" || x.Status == "مرحّل"))
+            .GroupBy(x => new { x.ProjectId, x.Currency }).Select(g => new { g.Key.ProjectId, g.Key.Currency, Total = g.Sum(x => x.TotalAmount) }).ToListAsync(ct))
+            AddWork(g.ProjectId, g.Currency, g.Total);
+        foreach (var g in await db.ConcreteRecords.AsNoTracking()
+            .Where(x => idSet.Contains(x.ProjectId) && (x.Status == "معتمد" || x.Status == "مرحّل"))
+            .GroupBy(x => new { x.ProjectId, x.Currency }).Select(g => new { g.Key.ProjectId, g.Key.Currency, Total = g.Sum(x => x.TotalAmount) }).ToListAsync(ct))
+            AddWork(g.ProjectId, g.Currency, g.Total);
+        foreach (var g in await db.SteelRecords.AsNoTracking()
+            .Where(x => idSet.Contains(x.ProjectId) && (x.Status == "معتمد" || x.Status == "مرحّل"))
+            .GroupBy(x => new { x.ProjectId, x.Currency }).Select(g => new { g.Key.ProjectId, g.Key.Currency, Total = g.Sum(x => x.TotalAmount) }).ToListAsync(ct))
+            AddWork(g.ProjectId, g.Currency, g.Total);
+        foreach (var g in await db.FinishingRecords.AsNoTracking()
+            .Where(x => idSet.Contains(x.ProjectId) && (x.Status == "معتمد" || x.Status == "مرحّل"))
+            .GroupBy(x => new { x.ProjectId, x.Currency }).Select(g => new { g.Key.ProjectId, g.Key.Currency, Total = g.Sum(x => x.TotalAmount) }).ToListAsync(ct))
+            AddWork(g.ProjectId, g.Currency, g.Total);
+        foreach (var g in await db.SupplierSupplies.AsNoTracking()
+            .Where(x => idSet.Contains(x.ProjectId) && x.InvoiceId == null && (x.Status == "معتمد" || x.Status == "مرحّل"))
+            .GroupBy(x => new { x.ProjectId, x.Currency }).Select(g => new { g.Key.ProjectId, g.Key.Currency, Total = g.Sum(x => x.TotalAmount) }).ToListAsync(ct))
+            AddWork(g.ProjectId, g.Currency, g.Total);
+        foreach (var g in await db.HistoricalWorkLines.AsNoTracking()
+            .Where(x => idSet.Contains(x.Batch.ProjectId) && x.OperationalId == null)
+            .GroupBy(x => new { x.Batch.ProjectId, x.Currency }).Select(g => new { g.Key.ProjectId, g.Key.Currency, Total = g.Sum(x => x.Amount) }).ToListAsync(ct))
+            AddWork(g.ProjectId, g.Currency, g.Total);
+
+        var receiptsByKey = (await db.AdvancePayments.AsNoTracking()
+            .Where(x => idSet.Contains(x.ProjectId) && (x.Status == "معتمد" || x.Status == "مرحّل"))
+            .GroupBy(x => new { x.ProjectId, x.Currency }).Select(g => new { g.Key.ProjectId, g.Key.Currency, Total = g.Sum(x => x.Amount) }).ToListAsync(ct))
+            .ToDictionary(g => (g.ProjectId, (g.Currency ?? "EGP").Trim().ToUpperInvariant()), g => g.Total);
+
+        var officeSpendByKey = new Dictionary<(int ProjectId, string Currency), decimal>();
+        var directOwnerByKey = new Dictionary<(int ProjectId, string Currency), decimal>();
+        void AddPay(int pid, string? cur, string? src, decimal amt)
+        {
+            var c = string.IsNullOrWhiteSpace(cur) ? "EGP" : cur.Trim().ToUpperInvariant();
+            if (src == "مالك مباشر") directOwnerByKey[(pid, c)] = directOwnerByKey.GetValueOrDefault((pid, c)) + amt;
+            else if (src == "مكتب") officeSpendByKey[(pid, c)] = officeSpendByKey.GetValueOrDefault((pid, c)) + amt;
+        }
+
+        foreach (var g in await db.SiteMovementSettlements.AsNoTracking()
+            .Where(x => idSet.Contains(x.ProjectId) && (x.Status == "معتمد" || x.Status == "مرحّل"))
+            .GroupBy(x => new { x.ProjectId, x.Currency, x.PaymentSource }).Select(g => new { g.Key.ProjectId, g.Key.Currency, g.Key.PaymentSource, Total = g.Sum(x => x.Amount) }).ToListAsync(ct))
+            AddPay(g.ProjectId, g.Currency, g.PaymentSource, g.Total);
+        foreach (var g in await db.SupplierPayments.AsNoTracking()
+            .Where(x => x.ProjectId != null && idSet.Contains(x.ProjectId.Value) && (x.Status == "معتمد" || x.Status == "مرحّل"))
+            .GroupBy(x => new { ProjectId = x.ProjectId!.Value, x.Currency, x.PaymentSource }).Select(g => new { g.Key.ProjectId, g.Key.Currency, g.Key.PaymentSource, Total = g.Sum(x => x.Amount) }).ToListAsync(ct))
+            AddPay(g.ProjectId, g.Currency, g.PaymentSource, g.Total);
+        foreach (var g in await db.ContractorPayments.AsNoTracking()
+            .Where(x => idSet.Contains(x.ProjectId) && x.Status != "ملغى")
+            .GroupBy(x => new { x.ProjectId, x.Currency, x.PaymentSource }).Select(g => new { g.Key.ProjectId, g.Key.Currency, g.Key.PaymentSource, Total = g.Sum(x => x.Amount) }).ToListAsync(ct))
+            AddPay(g.ProjectId, g.Currency, g.PaymentSource, g.Total);
+
+        var officeRefundsByKey = new Dictionary<(int ProjectId, string Currency), decimal>();
+        var directRefundsByKey = new Dictionary<(int ProjectId, string Currency), decimal>();
+        foreach (var g in await db.FinancialResolutions.AsNoTracking()
+            .Where(r => idSet.Contains(r.ProjectId) && r.ResolutionType == "refund" && r.Status == "فعّال")
+            .GroupBy(r => new { r.ProjectId, r.Currency, r.RecipientType }).Select(g => new { g.Key.ProjectId, g.Key.Currency, g.Key.RecipientType, Total = g.Sum(r => r.Amount) }).ToListAsync(ct))
+        {
+            var c = string.IsNullOrWhiteSpace(g.Currency) ? "EGP" : g.Currency.Trim().ToUpperInvariant();
+            if (g.RecipientType == "direct-owner") directRefundsByKey[(g.ProjectId, c)] = directRefundsByKey.GetValueOrDefault((g.ProjectId, c)) + g.Total;
+            else officeRefundsByKey[(g.ProjectId, c)] = officeRefundsByKey.GetValueOrDefault((g.ProjectId, c)) + g.Total;
+        }
+
+        var feePaidByKey = (await db.OfficeFeePayments.AsNoTracking()
+            .Where(x => idSet.Contains(x.ProjectId) && (x.Status == "معتمد" || x.Status == "مرحّل"))
+            .GroupBy(x => new { x.ProjectId, x.Currency }).Select(g => new { g.Key.ProjectId, g.Key.Currency, Total = g.Sum(x => x.Amount) }).ToListAsync(ct))
+            .ToDictionary(g => (g.ProjectId, (g.Currency ?? "EGP").Trim().ToUpperInvariant()), g => g.Total);
+
+        var allKeys = worksByKey.Keys.Concat(receiptsByKey.Keys).Concat(officeSpendByKey.Keys).Concat(directOwnerByKey.Keys).Concat(feePaidByKey.Keys).ToHashSet();
+        var currenciesByProject = allKeys.GroupBy(k => k.Item1).ToDictionary(g => g.Key, g => g.Select(k => k.Item2).Distinct().OrderBy(c => c == "EGP" ? 0 : 1).ThenBy(c => c).ToList());
+
+        var result = new Dictionary<int, FinalAccountSummary>(projects.Count);
+        foreach (var pid in idSet)
+        {
+            if (!projects.TryGetValue(pid, out var p)) continue;
+            var curList = currenciesByProject.TryGetValue(pid, out var cl) && cl.Count > 0 ? cl : ["EGP"];
+            if (!curList.Contains("EGP")) curList.Insert(0, "EGP");
+
+            var curSummaries = new List<CurrencyFinancialSummary>(curList.Count);
+            foreach (var cur in curList)
+            {
+                var key = (pid, cur);
+                var w = decimal.Round(worksByKey.GetValueOrDefault(key), 2);
+                var rcpt = decimal.Round(receiptsByKey.GetValueOrDefault(key), 2);
+                var spend = decimal.Round(officeSpendByKey.GetValueOrDefault(key), 2);
+                var refOff = decimal.Round(officeRefundsByKey.GetValueOrDefault(key), 2);
+                var netSpend = decimal.Round(spend - refOff, 2);
+                var avail = decimal.Round(rcpt - netSpend, 2);
+                var direct = decimal.Round(directOwnerByKey.GetValueOrDefault(key) - directRefundsByKey.GetValueOrDefault(key), 2);
+                var totalInc = decimal.Round(rcpt + direct, 2);
+                var cashBal = decimal.Round(totalInc - w, 2);
+                var fee = OfficeFeeCalculation.Calculate(w, p.OfficeSharePercentage, 0m).Fee;
+                var feePaid = decimal.Round(feePaidByKey.GetValueOrDefault(key), 2);
+                var feeOut = decimal.Round(fee - feePaid, 2);
+                var remOwner = decimal.Round(w - rcpt - direct, 2);
+
+                curSummaries.Add(new CurrencyFinancialSummary(cur, w, totalInc, cashBal, fee, 0m, fee, 0m)
+                {
+                    OfficeActualPayments = feePaid,
+                    OfficeOutstandingAfterActual = feeOut,
+                    ActualOwnerReceipts = rcpt,
+                    ActualOfficeSpending = netSpend,
+                    AvailableProjectLiquidity = avail,
+                    DirectOwnerPayments = direct,
+                    RemainingOwnerFundingForWorks = remOwner
+                });
+            }
+
+            var egp = curSummaries[0];
+            var netBefore = decimal.Round((egp.Payments ?? 0m) - egp.Works, 2);
+            var netAfter = decimal.Round(netBefore - egp.OfficeFee, 2);
+            result[pid] = new FinalAccountSummary(
+                p.Id, p.Name, p.ClientName ?? string.Empty, p.PayerName ?? string.Empty,
+                p.OfficeSharePercentage, egp.Payments ?? 0m, egp.ActualOfficeSpending, 0m,
+                netBefore, egp.OfficeFee, netAfter, netBefore, p.Status, "ملخص")
+            {
+                ProjectCode = p.Code,
+                ProjectStatus = p.Status,
+                OwnerName = p.OwnerName ?? string.Empty,
+                TotalOutgoing = egp.Works,
+                OfficeCashExpectation = egp.AvailableProjectLiquidity,
+                CashBalanceStatus = egp.AvailableProjectLiquidity >= 0m ? "confirmed_positive" : "confirmed_negative",
+                Currencies = curSummaries,
+                Sections = []
+            };
+        }
+        return result;
     }
 }

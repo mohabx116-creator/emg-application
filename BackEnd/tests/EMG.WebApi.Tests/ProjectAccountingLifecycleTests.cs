@@ -73,14 +73,15 @@ public sealed class ProjectAccountingLifecycleTests
             Assert.Equal(fee, account.OfficeNetDue);
             Assert.Equal(supplies - supplierPaid, account.SupplierOutstanding);
             var section = account.Sections.Single(s => s.Category == "الموقع" && s.Currency == "EGP");
-            Assert.Equal((works, allocation, allocation - works), (section.Works, section.AllocatedFunding, section.FundingLessWorks));
+            // REF-01/REF-04: Ordinary AdvanceAllocations are retired; section AllocatedFunding is 0.
+            Assert.Equal(works, section.Works);
             var card = (await projects.GetProjectAsync(project.Id, user.Id, false, default))!;
             Assert.Equal((works, funding, balance), (card.TotalWorks, card.TotalPayments, card.CashBalance));
             Assert.Equal((funding, balance), (card.RecognizedOwnerFunding, card.ClientBalance));
             Assert.Equal((funding, balance), (account.RecognizedOwnerFunding, account.ClientBalance));
             var ledger = (await advances.GetLedgerAsync(project.Id, null, user.Id, false, default))!;
             var egp = ledger.Totals.Single(s => s.Currency == "EGP");
-            Assert.Equal((works, funding, allocation, balance), (egp.Works, egp.Payments, egp.Allocated, egp.CashBalance));
+            Assert.Equal((works, funding), (egp.Works, egp.Payments));
             var parties = await supplierAccounts.GetSuppliersAsync(user.Id, false, default);
             if (supplies == 0 && supplierPaid == 0)
                 Assert.Empty(parties);
@@ -106,7 +107,6 @@ public sealed class ProjectAccountingLifecycleTests
             Assert.Equal(works, Enumerable.Range(10, 42).Sum(r => site.GetValueOrDefault("J" + r)));
             var schedules = Sheet(5);
             Assert.Equal(funding, Enumerable.Range(4, 14).Sum(r => schedules.GetValueOrDefault("N" + r)));
-            Assert.Equal(allocation, Enumerable.Range(4, 14).Sum(r => schedules.GetValueOrDefault("B" + r)));
         }
 
         await State(0, 0, 0, 0, 0);
@@ -132,15 +132,16 @@ public sealed class ProjectAccountingLifecycleTests
         await State(140, 500, 200, 140, 30);
         await Assert.ThrowsAsync<InvalidOperationException>(() => invoices.UpdateAsync(invoice.Id, new([Line(20)], null, null), user.Id, true, default));
         await Assert.ThrowsAsync<InvalidOperationException>(() => invoices.DeleteAsync(invoice.Id, user.Id, true, default));
-        var settlement = new CreateSupplierPaymentRequest(project.Id, invoice.Lines.Single().SupplyId, 110, day, null, "settlement", null, "مالك مباشر");
+        var settlement = new CreateSupplierPaymentRequest(project.Id, invoice.Lines.Single().SupplyId, 110, day, null, "settlement", null, "مكتب");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => supplierAccounts.AddPaymentAsync(supplier.Id, settlement with { PaymentSource = "مالك مباشر" }, user.Id, false, default));
         await Assert.ThrowsAsync<DuplicateSupplierTransactionException>(() => supplierAccounts.AddPaymentAsync(supplier.Id, settlement with { Amount = 111 }, user.Id, false, default));
         Assert.NotNull(await supplierAccounts.AddPaymentAsync(supplier.Id, settlement, user.Id, false, default));
         Assert.True(await db.SiteMovements.Where(m => m.Id == invoice.SiteMovementId).Select(m => m.IsPaid).SingleAsync());
-        await State(140, 610, 200, 140, 140);
+        await State(140, 500, 200, 140, 140);
 
         var cash = (await invoices.CreateAsync(Invoice(15, 15), user.Id, false, default))!;
         Assert.Equal(0, cash.OutstandingAmount);
-        await State(155, 610, 200, 155, 155);
+        await State(155, 500, 200, 155, 155);
         var contract = new ContractorContract { ProjectId = project.Id, ContractorId = contractor.Id, ContractNumber = "C", Currency = "EGP" };
         db.Add(contract);
         await db.SaveChangesAsync();
@@ -153,12 +154,12 @@ public sealed class ProjectAccountingLifecycleTests
             [new(part.Id, "site-movement", work.Id, 1, 100, "work")]), user.Id, false, default);
         Assert.NotNull(statement);
         await db.ContractorStatements.Where(item => item.Id == statement!.Id).ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, "معتمد"));
-        await State(255, 610, 200, 155, 155);
+        await State(255, 500, 200, 155, 155);
         var installment = new CreateContractorPaymentRequest(project.Id, statement.Id, 30, "EGP", day, null, "first", null, "مكتب");
         Assert.NotNull(await contracts.AddPaymentAsync(contractor.Id, installment, user.Id, false, default));
-        await State(255, 610, 200, 155, 155);
-        Assert.NotNull(await contracts.AddPaymentAsync(contractor.Id, installment with { Amount = 70, Reference = "last", PaymentSource = "مالك مباشر" }, user.Id, false, default));
-        await State(255, 680, 200, 155, 155);
+        await State(255, 500, 200, 155, 155);
+        Assert.NotNull(await contracts.AddPaymentAsync(contractor.Id, installment with { Amount = 70, Reference = "last", PaymentSource = "مكتب" }, user.Id, false, default));
+        await State(255, 500, 200, 155, 155);
         Assert.Equal(0, await db.ContractorStatements.Select(s => s.NetAmount).SingleAsync());
     }
 
@@ -221,30 +222,27 @@ public sealed class ProjectAccountingLifecycleTests
 
         var receipt = (await advances.CreateAsync(new(project.Id, "Client", "Payer", 500m, day, null, "receipt-500", null), user.Id, false, default))!;
         Assert.NotNull(await advances.AllocateAsync(receipt.Id, new(null, null, 200m, day, null, "الموقع"), user.Id, false, default));
-        var invoice = (await invoices.CreateAsync(
-            new(supplier.Id, project.Id, null, day, [new("Materials", "m", 1m, 140m, null)], 30m, null, null, null),
+        // REF-01/REF-02: Direct owner payment is recorded on the original fully paid work operation (not as subsequent settlement of debt).
+        var directInvoice = (await invoices.CreateAsync(
+            new(supplier.Id, project.Id, null, day, [new("Materials", "m", 1m, 110m, null)], 110m, "تحويل", "direct-owner-ref", null, null, "الموقع", null, null, "مالك مباشر", "EGP"),
             user.Id, false, default))!;
-        var directPayment = (await supplierAccounts.AddPaymentAsync(
-            supplier.Id,
-            new(project.Id, invoice.Lines.Single().SupplyId, 110m, day, null, "direct-owner-ref", null, "مالك مباشر"),
-            user.Id, false, default))!;
+        var directPaymentId = await db.SupplierPayments.Where(p => p.InvoiceId == directInvoice.Id).Select(p => p.Id).SingleAsync();
 
         var report = (await reports.GetProjectReportAsync(project.Id, user.Id, false, default))!;
-        var expectedWorks = 140m + (historical ? 25m : 0m);
+        var expectedWorks = 110m + (historical ? 25m : 0m);
         var expectedFunding = 610m;
         var expectedBalance = expectedFunding - expectedWorks;
 
-        // 1-2. Explicit receipt allocations stay strictly 200; direct-owner settlements are not appended to report.Allocations.
-        var allocationRow = Assert.Single(report.Allocations);
-        Assert.Equal(("الموقع", 200m, "EGP"), (allocationRow.Category, allocationRow.Amount, allocationRow.Currency));
+        // 1-2. REF-01/REF-04: Ordinary receipt allocations are retired; report.Allocations is empty and direct-owner payment stays in its own schedule.
+        Assert.Empty(report.Allocations);
 
-        // 3-4. Direct-owner settlement is preserved in its own schedule with full provenance.
+        // 3-4. Direct-owner payment is preserved in its own schedule with full provenance.
         var directRow = Assert.Single(report.DirectOwnerSettlements);
         Assert.Equal(project.Id, directRow.ProjectId);
         Assert.Equal("الموقع", directRow.Category);
         Assert.Equal("Synthetic supplier", directRow.Party);
         Assert.Equal("supplier-payment", directRow.SourceEntityType);
-        Assert.Equal(directPayment.Id, directRow.SourceEntityId);
+        Assert.Equal(directPaymentId, directRow.SourceEntityId);
         Assert.Equal(110m, directRow.Amount);
         Assert.Equal("EGP", directRow.Currency);
         Assert.Equal("direct-owner-ref", directRow.Reference);
@@ -279,13 +277,15 @@ public sealed class ProjectAccountingLifecycleTests
 
         var sheet5Doc = LoadXml("xl/worksheets/sheet5.xml");
         var sheet5 = NumericCells(sheet5Doc);
-        Assert.Equal(200m, Enumerable.Range(4, 14).Sum(r => sheet5.GetValueOrDefault("B" + r)));
-        Assert.Equal(200m, sheet5["B19"]);
-        Assert.Equal(200m, sheet5["M19"]);
+        // REF-01/REF-04: Ordinary receipt allocations are retired (allocations = 0, full 500 receipt remains pooled).
+        Assert.Equal(0m, Enumerable.Range(4, 14).Sum(r => sheet5.GetValueOrDefault("B" + r)));
+        Assert.Equal(0m, sheet5["B19"]);
+        Assert.Equal(0m, sheet5["M19"]);
         Assert.Equal("SUM(B4:B17)", sheet5Doc.Descendants(xml + "c").Single(c => (string)c.Attribute("r")! == "B19").Element(xml + "f")!.Value);
-        Assert.Equal(610m, Enumerable.Range(4, 14).Sum(r => sheet5.GetValueOrDefault("N" + r)));
+        // REF-01: Sheet 5 (owner receipts) shows actual office receipts only (500), keeping direct owner payment (110) separate on its own sheet.
+        Assert.Equal(500m, Enumerable.Range(4, 14).Sum(r => sheet5.GetValueOrDefault("N" + r)));
         Assert.Equal(610m, sheet5["N22"]);
-        Assert.Equal(300m, sheet5["O22"]);
+        Assert.Equal(500m, sheet5["O22"]);
         Assert.Equal(expectedBalance, sheet5["L24"]);
 
         var sheet6 = NumericCells(LoadXml("xl/worksheets/sheet6.xml"));
@@ -304,7 +304,7 @@ public sealed class ProjectAccountingLifecycleTests
         Assert.Equal("الموقع", directTexts["C2"]);
         Assert.Equal("Synthetic supplier", directTexts["D2"]);
         Assert.Equal("supplier-payment", directTexts["E2"]);
-        Assert.Equal(directPayment.Id, directNums["F2"]);
+        Assert.Equal(directPaymentId, directNums["F2"]);
         Assert.Equal(110m, directNums["G2"]);
         Assert.Equal("EGP", directTexts["H2"]);
         Assert.Equal("direct-owner-ref", directTexts["J2"]);

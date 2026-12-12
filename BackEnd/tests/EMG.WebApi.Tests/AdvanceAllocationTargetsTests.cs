@@ -62,9 +62,9 @@ public sealed class AdvanceAllocationTargetsTests
         var account = await new EMG.Api.Modules.FinalAccounts.Services.FinalAccountsService(db)
             .GetAsync(project.Id, null, true, default);
         var cash = Assert.Single(account!.ConfirmedCashMovements);
-        Assert.Equal(210m, cash.OfficeReceipts);
-        Assert.Equal(25m, cash.UnattributedReceipts);
-        Assert.Contains(account.FinancialWarnings, warning => warning.Contains("25.00"));
+        // REF-01: All posted owner receipts enter the pooled project office liquidity balance.
+        Assert.Equal(235m, cash.OfficeReceipts);
+        Assert.Equal(0m, cash.UnattributedReceipts);
     }
 
     [Fact]
@@ -120,6 +120,8 @@ public sealed class AdvanceAllocationTargetsTests
         public Task<AdvanceSettlementTargetsResponse?> GetSettlementTargetsAsync(int advanceId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<AdvanceSettlementTargetsResponse?>(null);
         public Task<IReadOnlyList<AdvanceSettlementHistoryRow>?> GetSettlementsAsync(int advanceId, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AdvanceSettlementHistoryRow>?>([]);
         public Task<CreateReceiptSettlementsResponse> SettleFromAdvanceAsync(int advanceId, CreateReceiptSettlementsRequest request, int? userId, bool isAdmin, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<ProjectLiquiditySnapshot?> GetProjectLiquidityAsync(int projectId, string currency, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<ProjectLiquiditySnapshot?>(null);
+        public Task<AdvanceSettlementTargetsResponse?> GetProjectSettlementTargetsAsync(int projectId, string currency, int? userId, bool isAdmin, CancellationToken cancellationToken) => Task.FromResult<AdvanceSettlementTargetsResponse?>(null);
     }
 
     [Fact]
@@ -137,17 +139,15 @@ public sealed class AdvanceAllocationTargetsTests
         db.Add(assignment);
         await db.SaveChangesAsync();
         var service = new AdvancesService(db);
+        // REF-01: Engineer receipt custody is retired; engineer receipts are rejected while pooled office receipts succeed.
         var receipt = new CreateAdvanceRequest(project.Id, null, null, 20000, null, null, "R-1", null, "EGP", "engineer", engineer.Id);
         Assert.Null(await service.CreateAsync(receipt, null, true, default));
         assignment.IsCustodian = true;
         await db.SaveChangesAsync();
-        var posted = await service.CreateAsync(receipt, null, true, default);
-        Assert.Equal(engineer.Id, posted!.ReceivingCustodianId);
         Assert.Null(await service.CreateAsync(receipt, null, true, default));
-        Assert.Null(await service.CreateAsync(receipt with { ReceivingCustody = "office" }, null, true, default));
         var office = receipt with { Reference = "R-2", Amount = 80000, ReceivingCustody = "office", ReceivingCustodianId = null };
         Assert.Equal("office", (await service.CreateAsync(office, null, true, default))!.ReceivingCustody);
-        Assert.Equal(100000m, await db.AdvancePayments.SumAsync(p => p.Amount));
+        Assert.Equal(80000m, await db.AdvancePayments.SumAsync(p => p.Amount));
         Assert.Empty(await db.AdvanceAllocations.ToListAsync());
     }
 

@@ -76,10 +76,11 @@ public sealed class AdvanceAllocationIntegrityTests
 
         var summary = Assert.Single(await new AdvancesService(db).GetAsync(null, null, true, CancellationToken.None));
 
-        Assert.Equal(30m, summary.AllocatedAmount);
-        Assert.Equal(70m, summary.UnallocatedAmount);
+        // REF-01: Ordinary AdvanceAllocations are retired; receipt summaries report full pooled receipt amount with zero manual allocation.
+        Assert.Equal(0m, summary.AllocatedAmount);
+        Assert.Equal(100m, summary.UnallocatedAmount);
         Assert.Equal(0m, summary.DueFromPayer);
-        Assert.Equal("مسجلة", summary.BalanceStatus);
+        Assert.Equal("مرحّل", summary.BalanceStatus);
     }
 
     private static AllocateAdvanceRequest Request(decimal amount) => new(null, null, amount, null, "test", "المكتب");

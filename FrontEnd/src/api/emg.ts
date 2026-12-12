@@ -2016,7 +2016,14 @@ export async function reopenEmgProject(projectId: number): Promise<{ projectId: 
 export async function returnEmgOperation(
   entityType: string,
   entityId: number,
-  payload: { returnAmount?: number | null; returnQuantity?: number | null; returnDate?: string | null; cashRefunded: boolean; reason?: string | null }
+  payload: {
+    returnAmount?: number | null;
+    returnQuantity?: number | null;
+    returnDate?: string | null;
+    cashRefunded: boolean;
+    refundAmount?: number | null;
+    reason?: string | null;
+  }
 ) {
   return (await axios.post(`/api/operations/${entityType}/${entityId}/return`, payload)).data;
 }

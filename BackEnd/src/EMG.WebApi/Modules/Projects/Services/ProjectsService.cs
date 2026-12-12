@@ -36,6 +36,14 @@ public sealed class ProjectsService(IProjectsRepository repository, IFinalAccoun
     private async Task<IReadOnlyList<ProjectSummary>> AddFinancialSummariesAsync(IReadOnlyList<ProjectSummary> projects, int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
         if (finalAccountsService is null || projects.Count == 0) return projects;
+        if (projects.Count > 3)
+        {
+            var batch = await finalAccountsService.GetBatchSummariesAsync(projects.Select(p => p.Id).ToArray(), cancellationToken);
+            if (batch is not null)
+            {
+                return projects.Select(project => batch.TryGetValue(project.Id, out var account) ? ApplyAccount(project, account) : project).ToList();
+            }
+        }
         var enriched = new List<ProjectSummary>(projects.Count);
         foreach (var project in projects)
         {
@@ -48,7 +56,11 @@ public sealed class ProjectsService(IProjectsRepository repository, IFinalAccoun
     private async Task<ProjectSummary> AddFinancialSummaryAsync(ProjectSummary project, int? userId, bool isAdmin, CancellationToken cancellationToken)
     {
         var account = await finalAccountsService!.GetAsync(project.Id, userId, isAdmin, cancellationToken);
-        return account is null ? project : project with
+        return account is null ? project : ApplyAccount(project, account);
+    }
+
+    private static ProjectSummary ApplyAccount(ProjectSummary project, FinalAccounts.Dtos.FinalAccountSummary account) =>
+        project with
         {
             TotalWorks = account.TotalWorks,
             TotalPayments = account.TotalPayments,
@@ -65,5 +77,4 @@ public sealed class ProjectsService(IProjectsRepository repository, IFinalAccoun
             TotalIssued = account.TotalWorks,
             TotalReceived = account.TotalIncoming
         };
-    }
 }

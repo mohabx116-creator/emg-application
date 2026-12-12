@@ -219,7 +219,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
                 var resolution = new FinancialResolution
                 {
                     OriginalPaymentEntityType = "supplier-payment", OriginalPaymentEntityId = payments[paymentIndex].Id, ProjectId = supply.ProjectId,
-                    PartyType = "supplier", PartyId = supply.SupplierId, Currency = "EGP", ResolutionType = item.ResolutionType, Amount = applied,
+                    PartyType = "supplier", PartyId = supply.SupplierId, Currency = supply.Currency, ResolutionType = item.ResolutionType, Amount = applied,
                     RemainingAmount = item.ResolutionType == "credit" ? applied : 0m, ReceivingCustodianId = item.ReceivingCustodianId,
                     RecipientType = item.DirectOwnerRecipient ? "direct-owner" : item.ReceivingCustodianId is null ? "office" : "engineer",
                     Reference = item.Reference?.Trim(), Reason = item.Reason.Trim(), Evidence = item.Evidence, ResolutionDate = NormalizeResolutionDate(item.ResolutionDate), CreatedByUserId = userId
@@ -307,7 +307,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
 
     private async Task<(int? ProjectId, decimal Amount, string Currency, string PartyType, int PartyId, string Status)?> LoadSourceAsync(string type, int id, CancellationToken ct) => type switch
     {
-        "supplier-payment" => await db.SupplierPayments.Where(p => p.Id == id).Select(p => new ValueTuple<int?, decimal, string, string, int, string>(p.ProjectId, p.Amount, "EGP", "supplier", p.SupplierId, p.Status)).SingleOrDefaultAsync(ct),
+        "supplier-payment" => await db.SupplierPayments.Where(p => p.Id == id).Select(p => new ValueTuple<int?, decimal, string, string, int, string>(p.ProjectId, p.Amount, p.Currency, "supplier", p.SupplierId, p.Status)).SingleOrDefaultAsync(ct),
         "contractor-payment" => await db.ContractorPayments.Where(p => p.Id == id).Select(p => new ValueTuple<int?, decimal, string, string, int, string>(p.ProjectId, p.Amount, p.Currency, "contractor", p.ContractorId, p.Status)).SingleOrDefaultAsync(ct),
         "site-settlement" => await db.SiteMovementSettlements.Where(p => p.Id == id).Select(p => new ValueTuple<int?, decimal, string, string, int, string>((int?)p.ProjectId, p.Amount, p.Currency, "site", 0, p.Status)).SingleOrDefaultAsync(ct),
         _ => null
