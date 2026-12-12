@@ -65,9 +65,7 @@ import useConfig from 'hooks/useConfig';
 import { useActiveProject } from 'contexts/ActiveProjectContext';
 import { formatEmgMoney } from 'utils/emgFormatting';
 import { hasPermission } from '../roleAccess';
-import CustodyDesignations from './CustodyDesignations';
 import OfficeFeePayments from './OfficeFeePayments';
-import CustodyTransfers from './CustodyTransfers';
 import FinancialSummary from '../FinancialSummary';
 import FundingLiquidityOverview from '../Advances/FundingLiquidityOverview';
 import { extractSectionFinancialSummary, WorkSectionKey } from '../sectionFinancials';
@@ -205,8 +203,6 @@ function ProjectDetails({ id }: { id: number }) {
           {project.name}
         </Typography>
       </Breadcrumbs>
-
-      {hasPermission(user, 'custody.designate') && <CustodyDesignations key={project.id} projectId={project.id} />}
 
       <MainCard sx={{ borderRadius: 3, minWidth: 0, maxWidth: '100%' }}>
         <Stack
@@ -389,7 +385,6 @@ function ProjectDetails({ id }: { id: number }) {
 
       {hasPermission(user, 'final-accounts.view') && <OfficeFeePayments projectId={id} arabic={isArabic} onChange={() => refreshFinancials(v => v + 1)} />}
       <FinancialPanels key={financialRevision} project={project} canViewReports={canViewReports} canViewAdvances={hasPermission(user, 'advances.view')} isArabic={isArabic} allowedSections={allowedSections} />
-      {hasPermission(user, 'custody.view') && <CustodyTransfers projectId={id} arabic={isArabic} changed={() => refreshFinancials(v => v + 1)} />}
       <Dialog open={editOpen} onClose={() => !editSaving && setEditOpen(false)} fullWidth maxWidth="sm" dir="rtl">
         <DialogTitle>تعديل بيانات المشروع</DialogTitle>
         <DialogContent dividers>
@@ -399,7 +394,7 @@ function ProjectDetails({ id }: { id: number }) {
             <TextField select fullWidth label="الحالة" value={editForm.status} onChange={(event) => setEditForm((current) => ({ ...current, status: event.target.value }))} disabled={editSaving}>
               {['نشط', 'مفتوح', 'مغلق'].map((status) => <MenuItem key={status} value={status}>{status}</MenuItem>)}
             </TextField>
-            <Typography variant="caption" color="text.secondary">النسبة ونوع المشروع والكود وحقول العهدة لا تُعدّل من هذا النموذج؛ تتطلب صلاحية الحقول الحساسة على الخادم.</Typography>
+            <Typography variant="caption" color="text.secondary">النسبة ونوع المشروع والكود لا تُعدّل من هذا النموذج؛ تتطلب صلاحية الحقول الحساسة على الخادم.</Typography>
           </Stack>
         </DialogContent>
         <DialogActions><Button onClick={() => setEditOpen(false)} disabled={editSaving}>إلغاء</Button><Button variant="contained" onClick={saveEdit} disabled={editSaving || !editForm.name.trim()}>حفظ</Button></DialogActions>

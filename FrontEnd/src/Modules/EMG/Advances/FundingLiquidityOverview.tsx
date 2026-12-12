@@ -20,9 +20,7 @@ import {
   IconChevronUp,
   IconClipboardList,
   IconFileInvoice,
-  IconReceipt,
   IconTruckDelivery,
-  IconUserCheck,
   IconWallet
 } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
@@ -35,6 +33,7 @@ type Props = {
   projectId?: number | null;
   custodianNames?: Record<string, string>;
   compact?: boolean;
+  hideCompactSummary?: boolean;
 };
 
 type MetricItem = {
@@ -181,56 +180,47 @@ function SectionBlock({
 function CurrencyLiquidityPanel({
   total,
   projectId,
-  custodianNames,
-  compact
+  compact,
+  hideCompactSummary
 }: {
   total: EmgAdvanceCurrencyTotal;
   projectId?: number | null;
-  custodianNames?: Record<string, string>;
   compact?: boolean;
+  hideCompactSummary?: boolean;
 }) {
   const theme = useTheme();
   const [expanded, setExpanded] = useState(!compact);
   const liq: EmgAdvanceLiquidityDetail | null | undefined = total.liquidity;
   if (!liq) return null;
 
-  const engineerEntries = Object.entries(liq.engineerCustodyPositions ?? {});
   const cur = total.currency;
+  const availableLiquidity = liq.officeCash;
 
-  const fundingMetrics: MetricItem[] = [
-    { label: 'إجمالي تمويل المالك', value: liq.recognizedOwnerFunding, highlight: 'secondary' },
-    { label: 'الدفعات المستلمة بالمكتب', value: liq.officeReceipts },
-    { label: 'الدفعات المستلمة بعهدة المهندسين', value: liq.engineerReceipts },
-    { label: 'الدفعات المباشرة من المالك', value: liq.directOwnerSettlements },
-    { label: 'الدفعات غير محددة المستلم', value: liq.unattributedReceipts, highlight: liq.unattributedReceipts > 0 ? 'warning' : undefined }
-  ];
-
-  const allocationMetrics: MetricItem[] = [
-    { label: 'إجمالي التخصيصات الفعالة', value: liq.activeAllocations, highlight: 'primary' },
+  const fundingAndLiquidityMetrics: MetricItem[] = [
+    { label: 'إجمالي الدفعات', value: liq.officeReceipts, highlight: 'secondary' },
+    { label: 'إجمالي المصروف من الدفعات', value: liq.actualOutgoingPayments },
+    { label: 'المبالغ المستردة للمشروع', value: liq.actualRefundsToOffice },
+    { label: 'صافي المصروف من الدفعات', value: liq.netActualCustodyExpenditure },
     {
-      label: 'التمويل المتاح للتخصيص',
-      value: liq.unallocatedReceiptCapacity,
-      highlight: 'primary',
-      hint: 'سعة إيصالات غير مخصصة (ليست نقدية فعلية)'
+      label: 'المتاح للصرف',
+      value: availableLiquidity,
+      highlight: availableLiquidity < 0 ? 'error' : 'success',
+      hint: 'الرصيد المتاح حاليًا في حساب دفعات المشروع'
+    },
+    {
+      label: 'الدفع المباشر من المالك',
+      value: liq.directOwnerSettlements,
+      hint: 'مدفوعات دفعها المالك مباشرة (لا تدخل في سيولة المكتب)'
     }
-  ];
-
-  const custodyMetrics: MetricItem[] = [
-    { label: 'الرصيد النقدي الفعلي بالمكتب', value: liq.officeCash, highlight: liq.officeCash < 0 ? 'error' : 'success' },
-    { label: 'أرصدة عهد المهندسين', value: liq.engineerCash, highlight: liq.engineerCash < 0 ? 'error' : 'primary' },
-    { label: 'إجمالي العهدة النقدية المؤكدة', value: liq.combinedConfirmedCustody, highlight: liq.combinedConfirmedCustody < 0 ? 'error' : 'success' },
-    { label: 'المدفوعات النقدية الفعلية', value: liq.actualOutgoingPayments },
-    { label: 'المبالغ المستردة', value: liq.totalActualCustodyRefunds },
-    { label: 'صافي المصروفات النقدية', value: liq.netActualCustodyExpenditure }
   ];
 
   const obligationsMetrics: MetricItem[] = [
     { label: 'إجمالي الأعمال', value: liq.recognizedWorks, highlight: 'primary' },
     { label: 'التسويات المالية الفعلية', value: liq.effectiveSettlements },
-    { label: 'الالتزامات المتبقية للموردين', value: liq.outstandingSupplierObligations, highlight: (liq.outstandingSupplierObligations ?? 0) > 0 ? 'warning' : undefined },
-    { label: 'الالتزامات المتبقية للمقاولين', value: liq.outstandingContractorObligations, highlight: (liq.outstandingContractorObligations ?? 0) > 0 ? 'warning' : undefined },
-    { label: 'الأرصدة الدائنة غير المقيدة', value: liq.unrestrictedPartyCredit, hint: 'رصيد دائن متاح لدى الموردين/المقاولين' },
-    { label: 'الرصيد المقيد لحجوزات المواد', value: liq.restrictedMaterialReservationBalance, hint: 'مقيد لحجوزات الخامات وغير مخصوم مرتين من النقدية' }
+    { label: 'المتبقي للموردين', value: liq.outstandingSupplierObligations, highlight: (liq.outstandingSupplierObligations ?? 0) > 0 ? 'warning' : undefined },
+    { label: 'المتبقي للمقاولين', value: liq.outstandingContractorObligations, highlight: (liq.outstandingContractorObligations ?? 0) > 0 ? 'warning' : undefined },
+    { label: 'أرصدة دائنة غير مقيدة', value: liq.unrestrictedPartyCredit, hint: 'رصيد دائن متاح لدى الموردين/المقاولين' },
+    { label: 'الرصيد المقيد لحجوزات المواد', value: liq.restrictedMaterialReservationBalance, hint: 'مقيد لحجوزات الخامات وغير مخصوم مرتين من السيولة' }
   ];
 
   const ownerFeesMetrics: MetricItem[] = [
@@ -238,7 +228,7 @@ function CurrencyLiquidityPanel({
       label: 'رصيد حساب المالك',
       value: liq.clientAccountingBalance,
       highlight: liq.clientAccountingBalance == null ? undefined : liq.clientAccountingBalance < 0 ? 'error' : 'success',
-      hint: 'رصيد محاسبي وليس نقدية فعلية'
+      hint: 'رصيد محاسبي للمقارنة بين الدفعات والأعمال'
     },
     { label: 'أتعاب المكتب المستحقة', value: liq.officeFeeEntitlement },
     { label: 'أتعاب المكتب المدفوعة', value: liq.officeFeePayments, highlight: 'success' }
@@ -272,13 +262,13 @@ function CurrencyLiquidityPanel({
         ) : undefined
       }
     >
-      {compact && !expanded && (
+      {compact && !expanded && !hideCompactSummary && (
         <Grid container spacing={1.25} sx={{ mb: 1.5 }}>
           {[
-            { label: 'إجمالي تمويل المالك', value: liq.recognizedOwnerFunding, highlight: 'secondary' as const },
-            { label: 'إجمالي العهدة النقدية المؤكدة', value: liq.combinedConfirmedCustody, highlight: (liq.combinedConfirmedCustody < 0 ? 'error' : 'success') as 'error' | 'success' },
-            { label: 'إجمالي التخصيصات الفعالة', value: liq.activeAllocations, highlight: 'primary' as const },
-            { label: 'التمويل المتاح للتخصيص', value: liq.unallocatedReceiptCapacity, highlight: 'primary' as const }
+            { label: 'إجمالي الدفعات', value: liq.officeReceipts, highlight: 'secondary' as const },
+            { label: 'إجمالي المصروف من الدفعات', value: liq.netActualCustodyExpenditure, highlight: 'primary' as const },
+            { label: 'المتاح للصرف', value: availableLiquidity, highlight: (availableLiquidity < 0 ? 'error' : 'success') as 'error' | 'success' },
+            { label: 'الدفع المباشر من المالك', value: liq.directOwnerSettlements }
           ].map((item) => (
             <Grid key={item.label} size={{ xs: 12, sm: 6, md: 3 }}>
               <MetricTile item={item} currency={cur} />
@@ -296,83 +286,19 @@ function CurrencyLiquidityPanel({
           ))}
 
           <SectionBlock
-            title="التمويل"
-            icon={<IconCash size={18} />}
-            accent={theme.palette.secondary.main}
-            metrics={fundingMetrics}
-            currency={cur}
-          />
-
-          <SectionBlock
-            title="التخصيصات التمويلية"
-            icon={<IconReceipt size={18} />}
-            accent={theme.palette.primary.main}
-            note="التخصيص التمويلي ينسب التمويل لبنود المشروع أو مستهدفاته ولا يُعد دفعة جديدة أو حركة نقدية إضافية."
-            metrics={allocationMetrics}
-            currency={cur}
-          />
-
-          <SectionBlock
-            title="العهدة والسيولة"
+            title="التمويل والسيولة المتاحة"
             icon={<IconWallet size={18} />}
             accent={theme.palette.success.main}
-            note="الأرصدة النقدية الفعلية محسوبة من حركات العهدة المؤكدة على الخادم."
-            metrics={custodyMetrics}
+            note="تُجمع دفعات المالك في رصيد واحد للمشروع لكل عملة، ويتم الصرف مباشرة من السيولة المتاحة دون توزيع يدوي على دفعات محددة."
+            metrics={fundingAndLiquidityMetrics}
             currency={cur}
-          >
-            {engineerEntries.length > 0 && (
-              <Box sx={{ mt: 1.5 }}>
-                <Divider sx={{ mb: 1.25 }} />
-                <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mb: 1 }}>
-                  <IconUserCheck size={16} />
-                  <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
-                    تفصيل أرصدة عهد المهندسين ({engineerEntries.length})
-                  </Typography>
-                </Stack>
-                <Grid container spacing={1}>
-                  {engineerEntries.map(([custodianId, balance]) => (
-                    <Grid key={custodianId} size={{ xs: 12, sm: 6, md: 4 }}>
-                      <Box
-                        sx={{
-                          px: 1.35,
-                          py: 1,
-                          borderRadius: 2,
-                          border: '1px solid',
-                          borderColor: 'divider',
-                          bgcolor: 'background.default',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 1
-                        }}
-                      >
-                        <Typography variant="body2" sx={{ fontWeight: 700, minWidth: 0 }} noWrap>
-                          {custodianNames?.[custodianId] || `مهندس #${custodianId}`}
-                        </Typography>
-                        <Typography
-                          variant="body2"
-                          sx={{
-                            fontWeight: 850,
-                            fontVariantNumeric: 'tabular-nums',
-                            color: balance < 0 ? 'error.main' : 'primary.main',
-                            whiteSpace: 'nowrap'
-                          }}
-                        >
-                          {formatCanonicalValue(balance, cur)}
-                        </Typography>
-                      </Box>
-                    </Grid>
-                  ))}
-                </Grid>
-              </Box>
-            )}
-          </SectionBlock>
+          />
 
           <SectionBlock
-            title="الالتزامات والتسويات"
+            title="الأعمال والالتزامات"
             icon={<IconFileInvoice size={18} />}
             accent={theme.palette.warning.main}
-            note="التسويات المالية الفعلية منفصلة عن التدفق النقدي الفعلي؛ والرصيد المقيد لحجوزات المواد مستقل عن الأرصدة الدائنة غير المقيدة."
+            note="الرصيد المقيد لحجوزات المواد مستقل عن الأرصدة الدائنة غير المقيدة ولا يُخصم مرتين من السيولة."
             metrics={obligationsMetrics}
             currency={cur}
           />
@@ -381,7 +307,7 @@ function CurrencyLiquidityPanel({
             title="حساب المالك وأتعاب المكتب"
             icon={<IconBuildingBank size={18} />}
             accent={theme.palette.info.main}
-            note="رصيد حساب المالك رصيد محاسبي للمقارنة بين التمويل والأعمال وليس نقدية فعلية بالمكتب."
+            note="رصيد حساب المالك رصيد محاسبي للمقارنة بين الدفعات والأعمال."
             metrics={ownerFeesMetrics}
             currency={cur}
           />
@@ -394,13 +320,13 @@ function CurrencyLiquidityPanel({
             {projectId ? (
               <>
                 <Button component={Link} to={`/emg/projects/${projectId}/advances`} size="small" variant="outlined" startIcon={<IconCash size={15} />} sx={{ borderRadius: 2, fontWeight: 700 }}>
-                  الدفعات والتخصيصات
+                  الدفعات والسيولة
                 </Button>
                 <Button component={Link} to={`/emg/projects/${projectId}/movements`} size="small" variant="outlined" startIcon={<IconClipboardList size={15} />} sx={{ borderRadius: 2, fontWeight: 700 }}>
                   حركات الموقع اليومية
                 </Button>
                 <Button component={Link} to={`/emg/projects/${projectId}`} size="small" variant="outlined" startIcon={<IconWallet size={15} />} sx={{ borderRadius: 2, fontWeight: 700 }}>
-                  العهد وأتعاب المكتب
+                  تفاصيل المشروع وأتعاب المكتب
                 </Button>
                 <Button component={Link} to={`/emg/reports/${projectId}`} size="small" variant="outlined" startIcon={<IconFileInvoice size={15} />} sx={{ borderRadius: 2, fontWeight: 700 }}>
                   كشف الحساب النهائي
@@ -420,7 +346,7 @@ function CurrencyLiquidityPanel({
   );
 }
 
-export default function FundingLiquidityOverview({ totals, warnings = [], projectId, custodianNames, compact = false }: Props) {
+export default function FundingLiquidityOverview({ totals, warnings = [], projectId, compact = false, hideCompactSummary = false }: Props) {
   const liquidityTotals = totals.filter((t) => Boolean(t.liquidity));
   const extraWarnings = warnings.filter(
     (w) => !liquidityTotals.some((t) => t.liquidity?.warnings?.includes(w))
@@ -440,8 +366,8 @@ export default function FundingLiquidityOverview({ totals, warnings = [], projec
           key={total.currency}
           total={total}
           projectId={projectId}
-          custodianNames={custodianNames}
           compact={compact}
+          hideCompactSummary={hideCompactSummary}
         />
       ))}
     </Box>

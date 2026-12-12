@@ -184,12 +184,20 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             .GroupBy(p => p.Currency)
             .Select(g => new { g.Key, Amount = g.Sum(p => p.Amount) })
             .ToDictionaryAsync(p => p.Key, p => p.Amount, cancellationToken);
+        var egpCash = cashMovements.SingleOrDefault(c => c.Currency == "EGP");
+        var egpDirectOwnerPayments = decimal.Round(
+            supplierPayments.GetValueOrDefault(true) + contractorPayments.GetValueOrDefault(true) + siteOwnerSettlementTotal
+            - directOwnerRefunds.Where(r => r.Currency == "EGP").Sum(r => r.Amount), 2);
         var currencies = new List<CurrencyFinancialSummary> { new("EGP", totalOutgoing, unknownFunding && totalIncoming == 0 ? null : totalIncoming, unknownFunding ? null : cashBalance,
             office.Fee, officePaid, office.Outstanding, transfers.GetValueOrDefault("EGP"))
         {
             OfficeAllocatedFunding = officePaid,
             OfficeActualPayments = officeActualPayments,
-            OfficeOutstandingAfterActual = officeOutstandingAfterActual
+            OfficeOutstandingAfterActual = officeOutstandingAfterActual,
+            ActualOwnerReceipts = egpCash?.OfficeReceipts ?? 0m,
+            ActualOfficeSpending = egpCash is null ? 0m : decimal.Round(egpCash.RecordedExternalPayments - egpCash.ActualRefundsToOffice, 2),
+            AvailableProjectLiquidity = egpCash?.ConfirmedOfficePosition ?? 0m,
+            DirectOwnerPayments = egpDirectOwnerPayments
         } };
         var foreignReceipts = db.AdvancePayments.Where(p => p.ProjectId == projectId && p.Currency != "EGP" && (p.Status == "معتمد" || p.Status == "مرحّل"));
         var receipts = await foreignReceipts.Select(p => new { p.Currency, p.Amount })
@@ -216,12 +224,18 @@ public sealed class FinalAccountsService(EmgDbContext db) : IFinalAccountsServic
             var works = costs.Values.Sum();
             var officeAllocatedFunding = paid.GetValueOrDefault("المكتب");
             var foreignOfficeActualPayments = actualFeePaymentsByCurrency.GetValueOrDefault(currency);
+            var foreignCash = cashMovements.SingleOrDefault(c => c.Currency == currency);
+            var foreignDirectTotal = decimal.Round(foreignDirectByCategory.Values.Sum(), 2);
             var accrual = OfficeFeeCalculation.Calculate(works,project.OfficeSharePercentage,officeAllocatedFunding);
             currencies.Add(new(currency,works,payments,payments-works,accrual.Fee,officeAllocatedFunding,accrual.Outstanding,transfers.GetValueOrDefault(currency))
             {
                 OfficeAllocatedFunding = officeAllocatedFunding,
                 OfficeActualPayments = foreignOfficeActualPayments,
-                OfficeOutstandingAfterActual = accrual.Fee - foreignOfficeActualPayments
+                OfficeOutstandingAfterActual = accrual.Fee - foreignOfficeActualPayments,
+                ActualOwnerReceipts = foreignCash?.OfficeReceipts ?? 0m,
+                ActualOfficeSpending = foreignCash is null ? 0m : decimal.Round(foreignCash.RecordedExternalPayments - foreignCash.ActualRefundsToOffice, 2),
+                AvailableProjectLiquidity = foreignCash?.ConfirmedOfficePosition ?? 0m,
+                DirectOwnerPayments = foreignDirectTotal
             });
             foreach (var category in costs.Keys.Union(paid.Keys).Union(foreignDirectByCategory.Keys).Where(c => c != "المكتب"))
             {

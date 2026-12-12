@@ -256,8 +256,10 @@ public sealed class ContractorStatementService(EmgDbContext db) : IContractorSta
 
     public async Task<ContractorPaymentSummary?> AddPaymentAsync(int contractorId, CreateContractorPaymentRequest request, int? userId, bool globalAccess, CancellationToken cancellationToken)
     {
-        if (request.Amount <= 0 || request.Amount != decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero) || request.PaymentSource?.Trim() is not ("مكتب" or "مالك مباشر" or "مهندس") || !IsCurrency(request.Currency ?? "EGP") || !await CanAccessProjectAsync(request.ProjectId, userId, globalAccess, cancellationToken)) return null;
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        if (request.PaymentSource?.Trim() == "مهندس")
+            throw new InvalidOperationException("عهدة المهندس غير مفعّلة في النظام المالي الحالي. اختر «من دفعات المشروع» أو «دفع المالك مباشرة».");
+        if (request.Amount <= 0 || request.Amount != decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero) || request.PaymentSource?.Trim() is not ("مكتب" or "مالك مباشر") || !IsCurrency(request.Currency ?? "EGP") || !await CanAccessProjectAsync(request.ProjectId, userId, globalAccess, cancellationToken)) return null;
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         await Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, request.ProjectId, cancellationToken);
         var contractor = await db.Contractors.SingleOrDefaultAsync(item => item.Id == contractorId && item.IsActive, cancellationToken);
         var source = request.PaymentSource!.Trim();

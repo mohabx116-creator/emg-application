@@ -1,5 +1,4 @@
 import useAttachmentPreparation from 'hooks/useAttachmentPreparation';
-import { getReceivingCustodians } from 'api/emg';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -41,7 +40,6 @@ import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 import FinancialSummary from '../FinancialSummary';
 import FundingLiquidityOverview from './FundingLiquidityOverview';
 import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
-import ReceiptSettlementDialog from 'ui-component/emg/ReceiptSettlementDialog';
 
 const MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024;
 const ALLOWED_ATTACHMENT_EXTENSIONS = new Set(['pdf', 'jpg', 'jpeg', 'png', 'webp', 'xlsx', 'xls', 'doc', 'docx']);
@@ -64,16 +62,6 @@ function recordKind(row: HistoricalRecord) {
   return row.basis === 'transfer_breakdown' ? 'تفصيل تحويل' : 'دليل مرجعي';
 }
 
-function custodyLabel(advance: EmgAdvance) {
-  if (advance.receivingCustody === 'office') {
-    return advance.receivingCustodyBasis === 'policy_default' ? 'عهدة المكتب (افتراضي)' : 'عهدة المكتب';
-  }
-  if (advance.receivingCustody === 'engineer') {
-    return advance.receivingCustodianId ? `عهدة المهندس #${advance.receivingCustodianId}` : 'عهدة المهندس';
-  }
-  return 'غير محدد المستلم';
-}
-
 export default function EmgAdvances() {
   const [selectedRecord, setSelectedRecord] = useState<HistoricalRecord | null>(null);
   const { projectId: routeProjectId } = useParams();
@@ -85,9 +73,7 @@ export default function EmgAdvances() {
   const { data: projects = [] } = useEmgProjectsCache(true);
 
   const canCreate = !!user?.permissions?.includes('advances.create') && (!!lockedProjectId || projects.length > 0);
-  const canAllocate = !!user?.permissions?.includes('advances.allocate');
   const canCancelAdvance = !!user?.permissions?.includes('transactions.cancel');
-  const [settleAdvance, setSettleAdvance] = useState<EmgAdvance | null>(null);
   const [ledger, setLedger] = useState<EmgAdvanceLedger | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [receiptsPage, setReceiptsPage] = useState(1);
@@ -99,7 +85,6 @@ export default function EmgAdvances() {
   const recognizedHistoricalReceipts = ledger?.fundingEntries.flatMap(entry => entry.historical ? [entry.historical] : []) ?? [];
   const directReceipts = ledger?.fundingEntries.flatMap(entry => entry.direct ? [entry.direct] : []) ?? [];
   const historicalAllocations = ledger?.allocationEntries.flatMap(entry => entry.historical ? [entry.historical] : []) ?? [];
-  const ordinaryAllocations = ledger?.allocationEntries.flatMap(entry => entry.allocation ? [{ ...entry.allocation, currency: entry.currency }] : []) ?? [];
   const evidenceRows = ledger?.historical.filter(row => !row.fundsProject && !row.isAllocation) ?? [];
   const allocationAndReferenceRows = showEvidence ? evidenceRows : historicalAllocations;
   const [loading, setLoading] = useState(true);
@@ -107,8 +92,6 @@ export default function EmgAdvances() {
   const [currencyFilter, setCurrencyFilter] = useState<'' | 'EGP' | 'USD'>('');
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [recipient, setRecipient] = useState('');
-  const [custodians, setCustodians] = useState<{ id: number; displayName: string }[]>([]);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [message, setMessage] = useState<{ severity: 'success' | 'warning' | 'error'; text: string } | null>(null);
   const [form, setForm] = useState({
@@ -118,23 +101,11 @@ export default function EmgAdvances() {
     amount: '',
     currency: 'EGP',
     paymentDate: getLocalIsoDate(),
-    paymentMethod: 'تحويل',
     reference: '',
     notes: ''
   });
   const draft = useAttachmentPreparation(`${lockedProjectId}:${form.projectId}:${open}`);
   const attachment = draft.entries[0]?.result?.file;
-  useEffect(() => {
-    let active = true;
-    setRecipient('');
-    setCustodians([]);
-    if (open && form.projectId) getReceivingCustodians(Number(form.projectId)).then(rows => {
-      if (active) setCustodians(rows);
-    }).catch(() => {
-      if (active) setMessage({ severity: 'warning', text: 'تعذر تحميل أمناء العهدة.' });
-    });
-    return () => { active = false; };
-  }, [open, form.projectId]);
 
   const activeProject = useMemo(
     () => (lockedProjectId ? projects.find((p) => p.id === lockedProjectId) || null : null),
@@ -220,12 +191,14 @@ export default function EmgAdvances() {
     if (!draft.beginSubmit()) return;
     setSaving(true);
     try {
-      const custody = recipient
-        ? { receivingCustody: recipient === 'office' ? 'office' : 'engineer', receivingCustodianId: recipient === 'office' ? null : Number(recipient) }
-        : {};
-      const created = await createEmgAdvance({ ...form, projectId: Number(form.projectId), amount, ...custody });
+      const created = await createEmgAdvance({
+        ...form,
+        projectId: Number(form.projectId),
+        amount,
+        paymentMethod: 'تحويل'
+      });
       let severity: 'success' | 'warning' | 'error' = 'success';
-      let text = 'تم تسجيل الدفعة تحت الحساب وترحيلها بنجاح.';
+      let text = 'تم إضافة الدفعة وتحديث رصيد المشروع بنجاح.';
       if (attachment) {
         setUploadingAttachment(true);
         try {
@@ -297,16 +270,16 @@ export default function EmgAdvances() {
       <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={2} sx={{ mb: 2.5 }}>
         <Box>
           <Typography variant="h2" sx={{ fontWeight: 850 }}>
-            التمويل والسيولة والدفعات تحت الحساب
+            الدفعات والسيولة
           </Typography>
           <Typography color="text.secondary">
-            {activeProject ? `${activeProject.name} — متابعة الدفعات والتخصيصات التمويلية والسيولة` : 'متابعة تمويل المشروعات، التخصيصات التمويلية، العهد النقدية المؤكدة، والالتزامات'}
+            {activeProject ? `${activeProject.name} — متابعة دفعات المالك والمصروف منها والرصيد المتاح للصرف` : 'متابعة دفعات المالك والمصروف من دفعات المشروع والمتاح للصرف'}
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
           {canCreate && (
             <Button variant="contained" startIcon={<IconPlus size={18} />} onClick={openDialog} sx={{ borderRadius: 2, fontWeight: 700 }}>
-              تسجيل دفعة
+              إضافة دفعة
             </Button>
           )}
           {effectiveProjectId && (
@@ -397,16 +370,16 @@ export default function EmgAdvances() {
           {(ledger?.totals ?? []).map((t) => (
             <Box key={t.currency} sx={{ mb: 2.5 }}>
               <FinancialSummary
-                title={ledger && ledger.totals.length > 1 ? `الملخص المالي (${t.currency})` : undefined}
-                subtitle={
-                  t.allocated != null
-                    ? `إجمالي التخصيص التمويلي الفعال: ${formatEmgMoney(t.allocated, t.currency === 'EGP' ? 'ج.م' : t.currency)}`
-                    : undefined
-                }
+                title={ledger && ledger.totals.length > 1 ? `ملخص الدفعات (${t.currency})` : undefined}
                 currency={t.currency}
-                totalWorks={t.works}
-                totalPayments={t.payments}
-                cashBalance={t.cashBalance}
+                worksLabel="إجمالي الدفعات"
+                totalWorks={t.liquidity?.officeReceipts ?? t.payments}
+                paymentsLabel="إجمالي المصروف من الدفعات"
+                totalPayments={t.liquidity?.netActualCustodyExpenditure ?? 0}
+                balanceLabel="المتاح للصرف"
+                cashBalance={t.liquidity?.officeCash ?? t.cashBalance}
+                balanceContext="الرصيد المتاح حاليًا من دفعات المشروع"
+                hideBalanceStatus
               />
             </Box>
           ))}
@@ -415,13 +388,15 @@ export default function EmgAdvances() {
               totals={ledger.totals}
               warnings={ledger.warnings}
               projectId={effectiveProjectId ?? null}
+              compact
+              hideCompactSummary
             />
           )}
         </>
       )}
 
       <MainCard
-        title={`قائمة الدفعات المقبوضة (${advances.length + recognizedHistoricalReceipts.length + directReceipts.length})`}
+        title={`قائمة الدفعات المقبوضة (${advances.length + recognizedHistoricalReceipts.length})`}
         sx={{ borderRadius: 3 }}
       >
         {loading ? (
@@ -434,95 +409,9 @@ export default function EmgAdvances() {
           </Grid>
         ) : (
           <Grid container spacing={2}>
-            {directReceipts.map((row) => {
-              const currencyLabel = row.currency === 'EGP' ? 'ج.م' : row.currency;
-              const accentColor = theme.vars.palette.secondary.main;
-              return (
-                <Grid key={`direct-${row.source}-${row.id}`} size={{ xs: 12, md: 6, xl: 4 }}>
-                  <Card
-                    variant="outlined"
-                    sx={{
-                      height: '100%',
-                      borderRadius: 3,
-                      bgcolor: 'background.paper',
-                      borderColor: 'divider',
-                      borderTop: '3px solid',
-                      borderTopColor: accentColor,
-                      boxShadow: theme.shadows[1]
-                    }}
-                  >
-                    <CardContent sx={{ p: 2, '&:last-child': { pb: 1.75 }, display: 'flex', flexDirection: 'column', height: '100%', gap: 1.5 }}>
-                      <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1.25}>
-                        <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
-                          <Box
-                            sx={{
-                              width: 38,
-                              height: 38,
-                              borderRadius: 2,
-                              display: 'grid',
-                              placeItems: 'center',
-                              bgcolor: 'rgba(94, 53, 177, 0.12)',
-                              color: accentColor,
-                              flexShrink: 0
-                            }}
-                          >
-                            <IconCash size={20} />
-                          </Box>
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.3 }} noWrap>
-                              {row.party || row.projectName}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }} noWrap>
-                              {row.source} · {row.projectName}
-                            </Typography>
-                          </Box>
-                        </Stack>
-                        <Chip size="small" label="سداد مباشر من المالك" color="secondary" variant="filled" sx={{ fontWeight: 700, height: 24, flexShrink: 0 }} />
-                      </Stack>
-
-                      <Box
-                        sx={{
-                          px: 1.5,
-                          py: 1.1,
-                          borderRadius: 2,
-                          bgcolor: 'action.hover',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 1
-                        }}
-                      >
-                        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-                          قيمة السداد المباشر
-                        </Typography>
-                        <Typography variant="h4" sx={{ fontWeight: 900, color: accentColor, fontVariantNumeric: 'tabular-nums' }}>
-                          {formatEmgMoney(row.amount, currencyLabel)}
-                        </Typography>
-                      </Box>
-
-                      <Box sx={{ mt: 'auto' }}>
-                        <Divider sx={{ mb: 1.1 }} />
-                        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                          <Stack direction="row" spacing={0.5} alignItems="center" color="text.secondary">
-                            <IconCalendar size={14} />
-                            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                              {row.date ? new Date(row.date).toLocaleDateString('ar-EG-u-nu-latn', { timeZone: 'UTC' }) : 'التاريخ غير مدون'}
-                            </Typography>
-                          </Stack>
-                          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }} noWrap>
-                            {row.reference || `#${row.id}`}
-                          </Typography>
-                        </Stack>
-                      </Box>
-                    </CardContent>
-                  </Card>
-                </Grid>
-              );
-            })}
             {advances.map((advance) => {
               const currencyLabel = advance.currency === 'EGP' ? 'ج.م' : advance.currency;
-              const isOverAllocated = advance.dueFromPayer > 0;
-              const accentColor = isOverAllocated ? theme.vars.palette.error.main : theme.vars.palette.secondary.main;
+              const accentColor = theme.vars.palette.secondary.main;
 
               return (
                 <Grid key={advance.id} size={{ xs: 12, md: 6, xl: 4 }}>
@@ -560,7 +449,7 @@ export default function EmgAdvances() {
                               borderRadius: 2,
                               display: 'grid',
                               placeItems: 'center',
-                              bgcolor: isOverAllocated ? 'rgba(211, 47, 47, 0.12)' : 'rgba(94, 53, 177, 0.12)',
+                              bgcolor: 'rgba(94, 53, 177, 0.12)',
                               color: accentColor,
                               flexShrink: 0
                             }}
@@ -579,13 +468,13 @@ export default function EmgAdvances() {
                         <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexShrink: 0 }}>
                           <Chip
                             size="small"
-                            label={advance.balanceStatus}
-                            color={isOverAllocated ? 'error' : 'success'}
+                            label={advance.status}
+                            color={advance.status === 'ملغى' ? 'error' : 'success'}
                             sx={{ fontWeight: 700, height: 24 }}
                           />
                           {canCancelAdvance && (
                             <IconButton
-                              aria-label="حذف الدفعة"
+                              aria-label="إلغاء الدفعة"
                               size="small"
                               color="error"
                               onClick={(event) => {
@@ -627,77 +516,21 @@ export default function EmgAdvances() {
                         </Typography>
                       </Box>
 
-                      <Stack spacing={0.75}>
-                        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                          <Typography variant="body2" color="text.secondary">
-                            مستلم العهدة
-                          </Typography>
-                          <Chip
-                            size="small"
-                            label={custodyLabel(advance)}
-                            color={advance.receivingCustody === 'office' ? 'primary' : advance.receivingCustody === 'engineer' ? 'secondary' : 'warning'}
-                            variant="outlined"
-                            sx={{ fontWeight: 700, height: 22 }}
-                          />
-                        </Stack>
-                        <Stack direction="row" justifyContent="space-between" alignItems="center">
-                          <Typography variant="body2" color="text.secondary">
-                            التسويات الفعلية
-                          </Typography>
-                          <Typography variant="body2" fontWeight={700} sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                            {formatEmgMoney(advance.linkedSettlementAmount ?? 0, currencyLabel)}
-                          </Typography>
-                        </Stack>
-                        {(advance.legacyAllocatedAmount ?? 0) > 0 && (
-                          <Stack direction="row" justifyContent="space-between" alignItems="center">
-                            <Typography variant="caption" color="text.secondary">
-                              توزيعات تاريخية مرجعية
-                            </Typography>
-                            <Typography variant="caption" fontWeight={700} color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                              {formatEmgMoney(advance.legacyAllocatedAmount ?? 0, currencyLabel)}
-                            </Typography>
-                          </Stack>
-                        )}
-                        <Stack direction="row" justifyContent="space-between" alignItems="center">
-                          <Typography variant="body2" color="text.secondary">
-                            المتبقي للتوزيع
-                          </Typography>
-                          <Typography variant="body2" fontWeight={700} color="primary.main" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                            {formatEmgMoney(advance.unallocatedAmount, currencyLabel)}
-                          </Typography>
-                        </Stack>
-                        {canAllocate && (advance.status === 'مرحّل' || advance.status === 'معتمد') && advance.unallocatedAmount > 0 && (
-                          <Button
-                            size="small"
-                            variant="contained"
-                            color="primary"
-                            fullWidth
-                            onClick={(event) => {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              setSettleAdvance(advance);
-                            }}
-                            sx={{ mt: 0.5, fontWeight: 700 }}
-                          >
-                            توزيع الدفعة
-                          </Button>
-                        )}
-                        {isOverAllocated && (
-                          <Stack direction="row" justifyContent="space-between" alignItems="center">
-                            <Typography variant="body2" color="text.secondary">
-                              زيادة التخصيص
-                            </Typography>
-                            <Typography
-                              variant="body2"
-                              fontWeight={700}
-                              color="error.main"
-                              sx={{ fontVariantNumeric: 'tabular-nums' }}
-                            >
-                              {formatEmgMoney(advance.dueFromPayer, currencyLabel)}
-                            </Typography>
-                          </Stack>
-                        )}
-                      </Stack>
+                      {(advance.notes || advance.reference) && (
+                        <Typography
+                          variant="body2"
+                          color="text.secondary"
+                          sx={{
+                            lineHeight: 1.45,
+                            display: '-webkit-box',
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: 'vertical',
+                            overflow: 'hidden'
+                          }}
+                        >
+                          {advance.notes || `المرجع: ${advance.reference}`}
+                        </Typography>
+                      )}
 
                       <Box sx={{ mt: 'auto' }}>
                         <Divider sx={{ mb: 1.1 }} />
@@ -709,7 +542,7 @@ export default function EmgAdvances() {
                             </Typography>
                           </Stack>
                           <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }} noWrap>
-                            {advance.reference ? `${advance.reference} · ` : ''}{advance.paymentMethod} · {advance.status}
+                            {advance.reference ? `${advance.reference} · ` : ''}عرض التفاصيل
                           </Typography>
                         </Stack>
                       </Box>
@@ -873,29 +706,26 @@ export default function EmgAdvances() {
             />
           </Stack>
         )}
-        {!loading && ledger && !directReceipts.length && !advances.length && !recognizedHistoricalReceipts.length && (
+        {!loading && ledger && !advances.length && !recognizedHistoricalReceipts.length && (
           <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>
             {allocationAndReferenceRows.length > 0
-              ? 'لا توجد دفعات مقبوضة مثبتة لهذا الاختيار؛ راجع سجل التوزيعات والمراجع التاريخية أدناه.'
+              ? 'لا توجد دفعات مقبوضة مسجلة لهذا الاختيار؛ راجع المراجع التاريخية أدناه.'
               : 'لا توجد دفعات مقبوضة مسجلة لهذا الاختيار.'}
           </Typography>
         )}
       </MainCard>
 
-      {!loading && ledger && (historicalAllocations.length + ordinaryAllocations.length + evidenceRows.length > 0) && (
+      {!loading && directReceipts.length > 0 && (
         <MainCard
-          title={showEvidence ? 'مراجع المصدر' : 'التخصيصات التمويلية على بنود المشروع'}
-          secondary={evidenceRows.length > 0 && <Button size="small" onClick={() => { setShowEvidence(!showEvidence); setPage(1); }}>
-            {showEvidence ? 'عرض التخصيصات التمويلية' : `مراجع المصدر (${evidenceRows.length})`}
-          </Button>}
+          title={`مدفوعات مباشرة من المالك — خارج رصيد الدفعات (${directReceipts.length})`}
           sx={{ borderRadius: 3, mt: 2.5 }}
         >
           <Grid container spacing={2}>
-            {!showEvidence && ordinaryAllocations.map((row) => {
+            {directReceipts.map((row) => {
               const currencyLabel = row.currency === 'EGP' ? 'ج.م' : row.currency;
-              const accentColor = theme.vars.palette.primary.main;
+              const accentColor = theme.vars.palette.info.main;
               return (
-                <Grid key={`allocation-${row.id}`} size={{ xs: 12, md: 6, xl: 4 }}>
+                <Grid key={`direct-${row.source}-${row.id}`} size={{ xs: 12, md: 6, xl: 4 }}>
                   <Card
                     variant="outlined"
                     sx={{
@@ -905,104 +735,61 @@ export default function EmgAdvances() {
                       borderColor: 'divider',
                       borderTop: '3px solid',
                       borderTopColor: accentColor,
-                      boxShadow: theme.shadows[1],
-                      transition: 'transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease',
-                      '&:hover': {
-                        transform: 'translateY(-2px)',
-                        boxShadow: theme.shadows[4],
-                        borderColor: accentColor
-                      }
+                      boxShadow: theme.shadows[1]
                     }}
                   >
-                    <CardActionArea
-                      component={Link}
-                      to={`/emg/advances/${row.advancePaymentId}`}
-                      sx={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'space-between' }}
-                    >
-                      <CardContent sx={{ width: '100%', p: 2, '&:last-child': { pb: 1.75 }, display: 'flex', flexDirection: 'column', flex: 1, gap: 1.5 }}>
-                        <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1.25}>
-                          <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
-                            <Box
-                              sx={{
-                                width: 38,
-                                height: 38,
-                                borderRadius: 2,
-                                display: 'grid',
-                                placeItems: 'center',
-                                bgcolor: 'rgba(25, 118, 210, 0.12)',
-                                color: accentColor,
-                                flexShrink: 0
-                              }}
-                            >
-                              <IconReceipt size={20} />
-                            </Box>
-                            <Box sx={{ minWidth: 0 }}>
-                              <Typography variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.3 }} noWrap>
-                                {row.accountCategory}
-                              </Typography>
-                              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }} noWrap>
-                                دفعة #{row.advancePaymentId}
-                              </Typography>
-                            </Box>
-                          </Stack>
-                          <Chip size="small" label="تخصيص تمويلي" color="primary" variant="outlined" sx={{ fontWeight: 700, height: 24, flexShrink: 0 }} />
-                        </Stack>
-
-                        <Box
-                          sx={{
-                            px: 1.5,
-                            py: 1.1,
-                            borderRadius: 2,
-                            bgcolor: 'action.hover',
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 1
-                          }}
-                        >
-                          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-                            قيمة التوزيع
+                    <CardContent sx={{ p: 2, '&:last-child': { pb: 1.75 }, display: 'flex', flexDirection: 'column', height: '100%', gap: 1.5 }}>
+                      <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1.25}>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.3 }} noWrap>
+                            {row.party || row.projectName}
                           </Typography>
-                          <Typography variant="h4" sx={{ fontWeight: 900, color: accentColor, fontVariantNumeric: 'tabular-nums' }}>
-                            {formatEmgMoney(row.amount, currencyLabel)}
+                          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }} noWrap>
+                            {row.source} · {row.projectName}
                           </Typography>
                         </Box>
-
-                        <Typography
-                          variant="body2"
-                          color="text.primary"
-                          sx={{
-                            minHeight: '2.6em',
-                            lineHeight: 1.45,
-                            display: '-webkit-box',
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: 'vertical',
-                            overflow: 'hidden'
-                          }}
-                        >
-                          {row.notes || 'توزيع مسجل على بند المشروع'}
+                        <Chip size="small" label="دفع المالك مباشرة" color="info" variant="outlined" sx={{ fontWeight: 700, height: 24, flexShrink: 0 }} />
+                      </Stack>
+                      <Box sx={{ px: 1.5, py: 1.1, borderRadius: 2, bgcolor: 'action.hover', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
+                        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                          القيمة المدفوعة مباشرة
                         </Typography>
-
-                        <Box sx={{ mt: 'auto' }}>
-                          <Divider sx={{ mb: 1.1 }} />
-                          <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                            <Stack direction="row" spacing={0.5} alignItems="center" color="text.secondary">
-                              <IconCalendar size={14} />
-                              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                                {row.allocationDate ? new Date(row.allocationDate).toLocaleDateString('ar-EG-u-nu-latn', { timeZone: 'UTC' }) : 'التاريخ غير مدون'}
-                              </Typography>
-                            </Stack>
-                            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }} noWrap>
-                              {row.siteMovementId ? `حركة موقع #${row.siteMovementId}` : row.supplierPaymentId ? `دفعة مورد #${row.supplierPaymentId}` : `دفعة #${row.advancePaymentId}`}
+                        <Typography variant="h4" sx={{ fontWeight: 900, color: accentColor, fontVariantNumeric: 'tabular-nums' }}>
+                          {formatEmgMoney(row.amount, currencyLabel)}
+                        </Typography>
+                      </Box>
+                      <Box sx={{ mt: 'auto' }}>
+                        <Divider sx={{ mb: 1.1 }} />
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                          <Stack direction="row" spacing={0.5} alignItems="center" color="text.secondary">
+                            <IconCalendar size={14} />
+                            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                              {row.date ? new Date(row.date).toLocaleDateString('ar-EG-u-nu-latn', { timeZone: 'UTC' }) : 'التاريخ غير مدون'}
                             </Typography>
                           </Stack>
-                        </Box>
-                      </CardContent>
-                    </CardActionArea>
+                          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }} noWrap>
+                            {row.reference || `#${row.id}`}
+                          </Typography>
+                        </Stack>
+                      </Box>
+                    </CardContent>
                   </Card>
                 </Grid>
               );
             })}
+          </Grid>
+        </MainCard>
+      )}
+
+      {!loading && ledger && (historicalAllocations.length + evidenceRows.length > 0) && (
+        <MainCard
+          title={showEvidence ? 'مراجع المصدر التاريخية' : 'سجل المراجع التاريخية من الإكسيل'}
+          secondary={evidenceRows.length > 0 && historicalAllocations.length > 0 ? <Button size="small" onClick={() => { setShowEvidence(!showEvidence); setPage(1); }}>
+            {showEvidence ? 'سجل التوزيعات التاريخية' : `مراجع المصدر (${evidenceRows.length})`}
+          </Button> : undefined}
+          sx={{ borderRadius: 3, mt: 2.5 }}
+        >
+          <Grid container spacing={2}>
             {allocationAndReferenceRows.slice((page - 1) * 24, page * 24).map((row) => {
               const isFunding = row.fundsProject && !row.isAllocation;
               const isWarning = row.basis === 'conflicting_ownership';
@@ -1200,7 +987,7 @@ export default function EmgAdvances() {
       <Dialog open={open} onClose={() => !saving && setOpen(false)} fullWidth maxWidth="sm" fullScreen={downSM}>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <Typography variant="h3" sx={{ fontWeight: 800 }}>
-            تسجيل دفعة تحت الحساب
+            إضافة دفعة
           </Typography>
           <IconButton onClick={() => setOpen(false)} disabled={saving} aria-label="إغلاق">
             <IconX size={20} />
@@ -1256,16 +1043,7 @@ export default function EmgAdvances() {
                 />
               </Grid>
               <Grid size={{ xs: 12, sm: 6 }}>
-                <TextField fullWidth label="طريقة الدفع" value={form.paymentMethod} onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })} />
-              </Grid>
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <TextField fullWidth required label="المرجع" value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
-              </Grid>
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <TextField fullWidth select label="مستلم العهدة (اختياري)" value={recipient} onChange={e => setRecipient(e.target.value)} helperText="عند تركه فارغًا تُنسب الدفعة إلى عهدة المكتب تلقائيًا.">
-                  <MenuItem value="office">المكتب</MenuItem>
-                  {custodians.map(c => <MenuItem key={c.id} value={String(c.id)}>{c.displayName} (#{c.id})</MenuItem>)}
-                </TextField>
+                <TextField fullWidth label="المرجع (اختياري)" value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
               </Grid>
               <Grid size={{ xs: 12 }}>
                 <TextField fullWidth multiline minRows={2} label="ملاحظات" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
@@ -1347,21 +1125,11 @@ export default function EmgAdvances() {
       <ConfirmDialog
         open={Boolean(pendingDelete)}
         title="تأكيد إلغاء الدفعة"
-        message="سيتم إلغاء الأثر المالي لهذه الدفعة مع الاحتفاظ بسجل التدقيق. إذا كانت هناك تسويات أو تخصيصات نشطة مرتبطة بها فيلزم إلغاؤها أولًا."
+        message="سيتم إلغاء الأثر المالي لهذه الدفعة مع الاحتفاظ بسجل التدقيق وتحديث رصيد المشروع المتاح للصرف."
         confirmLabel="تأكيد الإلغاء"
         requireReason
         onCancel={() => setPendingDelete(null)}
         onConfirm={(reason) => void confirmRemove(reason)}
-      />
-      <ReceiptSettlementDialog
-        open={Boolean(settleAdvance)}
-        advanceId={settleAdvance?.id ?? null}
-        projectId={settleAdvance?.projectId}
-        onClose={() => setSettleAdvance(null)}
-        onSettled={() => {
-          setMessage({ severity: 'success', text: 'تم تأكيد التسويات الفعلية وتحديث أرصدة الأطراف والعهدة بنجاح.' });
-          void load();
-        }}
       />
     </Box>
   );

@@ -39,6 +39,11 @@ public sealed class SupplierInvoiceService(EmgDbContext db, IWebHostEnvironment 
         }
         if (request.InitialPayment > total) throw new DuplicateSupplierTransactionException("الدفعة الأولية تتجاوز إجمالي الفاتورة.");
         var paymentSource = request.PaymentSource?.Trim() == "مالك مباشر" ? "مالك مباشر" : "مكتب";
+        if (request.InitialPayment > 0)
+        {
+            await EMG.Api.Modules.Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, request.ProjectId, cancellationToken);
+            await EMG.Api.Modules.Advances.Services.PaymentCustodyGuard.ValidateAsync(db, request.ProjectId, "EGP", paymentSource, request.InitialPayment, null, cancellationToken);
+        }
         var invoiceNumber = GenerateInvoiceNumber(request.ProjectId, request.SupplierId);
         var invoiceDate = request.InvoiceDate is null ? DateTime.UtcNow.Date : DateTime.SpecifyKind(request.InvoiceDate.Value.Date, DateTimeKind.Utc);
         if (request.SiteMovementId is null)

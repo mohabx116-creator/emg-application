@@ -81,7 +81,20 @@ export type EmgFinalAccount = {
     engineerPayments?: number;
     engineerCustodyPositions?: Record<string, number>;
   }>;
-  currencies?: Array<{ currency: string; works: number; payments: number | null; cashBalance: number | null; officeFee: number; officePayments: number; officeOutstanding: number; referenceTransfers: number }>;
+  currencies?: Array<{
+    currency: string;
+    works: number;
+    payments: number | null;
+    cashBalance: number | null;
+    officeFee: number;
+    officePayments: number;
+    officeOutstanding: number;
+    referenceTransfers: number;
+    actualOwnerReceipts?: number;
+    actualOfficeSpending?: number;
+    availableProjectLiquidity?: number;
+    directOwnerPayments?: number;
+  }>;
   sections?: Array<{
     sectionKey?: string;
     fundingUnknown?: boolean;
@@ -1315,6 +1328,20 @@ export async function getEmgAdvanceLedger(
   if (!Array.isArray(data.fundingEntries) || !Array.isArray(data.allocationEntries)) throw new Error('تعذر تحميل دفتر الدفعات المحدث.');
   return data;
 }
+export type EmgProjectLiquiditySnapshot = {
+  projectId: number;
+  currency: string;
+  totalReceipts: number;
+  actualOfficeSpending: number;
+  actualRefunds: number;
+  netOfficeSpending: number;
+  availableLiquidity: number;
+};
+
+export async function getEmgProjectLiquidity(projectId: number, currency = 'EGP'): Promise<EmgProjectLiquiditySnapshot> {
+  return (await axios.get<EmgProjectLiquiditySnapshot>(`/api/advances/projects/${projectId}/liquidity`, { params: { currency } })).data;
+}
+
 export async function getEmgAdvances(projectId?: number): Promise<EmgAdvance[]> {
   return (await axios.get<EmgAdvance[]>('/api/advances', { params: projectId ? { projectId } : undefined })).data;
 }

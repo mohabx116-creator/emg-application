@@ -45,6 +45,16 @@ Both paths are authorized checkouts of `git@github.com:mohabx116-creator/emg-app
 - Preserve accepted behavior and financial history. Prefer minimal changes, canonical shared services and real numeric reconciliation over speculative refactoring, redundant acceptance loops or build-only claims.
 - Maintain the existing agent responsibility separation and production deployment protocol below. This development skill does not authorize production access or release deployment.
 
+## Permanent Owner-Approved Engineering & Financial Principles (REF-01, 2026-12-12)
+
+These four principles are mandatory for all EMG development and supersede conflicting historical PHASE-03 receipt-specific allocation or engineer-custody rules:
+
+- **A. Excel First:** The original company Excel workbooks under `docs\اعمال المواقع` are the primary business and accounting reference. Preserve original workbooks unchanged, do not invent generic ERP rules, let latest explicit owner decisions supersede conflicting historical workbook behavior, and document material discrepancies explicitly.
+- **B. Simplicity First:** Achieve the required business outcome using the simplest reliable implementation. Avoid unnecessary abstractions, entities, services, parallel accounting engines, or manual bookkeeping workflows; prefer automatic server-side calculations without ever sacrificing financial accuracy or integrity.
+- **C. UI/UX First:** Every affected screen must be intuitive for ordinary users without accounting or technical knowledge. Use familiar, simple Arabic terminology, minimize fields/clicks/dialogs/cards, establish clear visual hierarchy, use progressive disclosure for secondary details, and preserve the approved Berry design system, RTL, customization gear, responsive layouts, and light/dark modes.
+- **D. Accuracy First:** Maintain one canonical server-side source for financial calculations. Prevent double counting and artificial financial movements. Preserve transactional atomicity, authorization, project isolation, currency isolation, and concurrency protection. Never hide inconsistencies by returning fabricated zero balances.
+- **Authoritative Pooled Project Financial Model:** Each project maintains an independent pooled funding balance per supported currency (`AvailableLiquidity = TotalActualOwnerReceipts + ActualRefundsToProject - ActualOfficeSpending`). Individual owner receipts remain inspectable, but ordinary spending is never tied to a specific receipt or manual allocation. Only two active payment sources exist: office payment from available project funding (`مكتب` / `من دفعات المشروع`, atomically rejected if project liquidity is insufficient) and direct owner payment (`مالك مباشر` / `دفع المالك مباشرة`, excluded from `إجمالي الدفعات` and office liquidity). Engineer financial custody is retired while preserving engineer operational roles and shared locking (`CustodyAssignmentGuard.LockProjectAsync`). Accepted supplier material reservations remain locked and protected.
+
 ## Permanent Production Deployment Protocol — Codex & Antigravity
 
 - Treat explicit production-deployment requests, including `ننشر`, `انشر`, `يلا ننشر`, `ارفع على اللايف`, `Deploy`, `Deploy to production`, `publish to production`, and equivalent wording, as requests to use the shared EMG production deployment workflow.

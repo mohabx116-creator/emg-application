@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
-import { IconCash, IconExternalLink, IconWallet } from '@tabler/icons-react';
+import { IconCash, IconExternalLink } from '@tabler/icons-react';
 import useAuth from 'hooks/useAuth';
 import { hasPermission } from 'Modules/EMG/roleAccess';
 import DirectOperationSettlementDialog, { type DirectSettlementContext } from './DirectOperationSettlementDialog';
-import FundingAllocationDialog, { type AllocationTargetContext } from './FundingAllocationDialog';
 
 export type OperationFinancialActionsProps = {
   projectId: number;
@@ -45,11 +44,9 @@ export default function OperationFinancialActions({
   const navigate = useNavigate();
   const { user } = useAuth();
   const [settleOpen, setSettleOpen] = useState(false);
-  const [allocOpen, setAllocOpen] = useState(false);
 
   const isActive = status !== 'ملغى';
   const canPay = hasPermission(user, 'suppliers.payments-create');
-  const canAllocate = hasPermission(user, 'advances.allocate');
   const canViewReports = hasPermission(user, 'reports.view') || hasPermission(user, 'suppliers.view');
 
   const canSettleThis =
@@ -58,8 +55,6 @@ export default function OperationFinancialActions({
     totalAmount > 0 &&
     (outstandingAmount === undefined || outstandingAmount > 0) &&
     (Boolean(supplierId) || Boolean(contractorId) || entityType === 'site-movement');
-
-  const canAllocateThis = isActive && canAllocate && totalAmount > 0;
 
   const accountUrl = supplierId
     ? `/emg/suppliers/${supplierId}/projects/${projectId}?sourceType=${encodeURIComponent(entityType)}&sourceId=${entityId}`
@@ -111,16 +106,7 @@ export default function OperationFinancialActions({
     };
   };
 
-  const buildAllocationTarget = (): AllocationTargetContext => ({
-    kind: entityType === 'site-movement' ? 'movement' : entityType,
-    id: entityId,
-    description,
-    totalAmount,
-    currency,
-    accountCategory
-  });
-
-  if (!canSettleThis && !canAllocateThis && (hideAccountLink || !accountUrl || !canViewReports)) {
+  if (!canSettleThis && (hideAccountLink || !accountUrl || !canViewReports)) {
     return null;
   }
 
@@ -136,18 +122,6 @@ export default function OperationFinancialActions({
           sx={{ whiteSpace: 'nowrap' }}
         >
           تسجيل سداد
-        </Button>
-      )}
-      {canAllocateThis && (
-        <Button
-          size="small"
-          variant="outlined"
-          color="primary"
-          startIcon={<IconWallet size={14} />}
-          onClick={() => setAllocOpen(true)}
-          sx={{ whiteSpace: 'nowrap' }}
-        >
-          تخصيص تمويل
         </Button>
       )}
       {!hideAccountLink && accountUrl && canViewReports && (
@@ -169,18 +143,6 @@ export default function OperationFinancialActions({
           onClose={() => setSettleOpen(false)}
           onSettled={() => {
             setSettleOpen(false);
-            onMutated?.();
-          }}
-        />
-      )}
-      {allocOpen && (
-        <FundingAllocationDialog
-          open={allocOpen}
-          projectId={projectId}
-          target={buildAllocationTarget()}
-          onClose={() => setAllocOpen(false)}
-          onAllocated={() => {
-            setAllocOpen(false);
             onMutated?.();
           }}
         />

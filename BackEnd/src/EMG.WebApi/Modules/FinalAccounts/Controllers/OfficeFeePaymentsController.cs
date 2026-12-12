@@ -39,9 +39,20 @@ public sealed class OfficeFeePaymentsController(EmgDbContext db) : ControllerBas
             return BadRequest(new { message = "بيانات سداد رسوم المكتب غير صحيحة." });
         var reference = request.Reference.Trim();
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return Forbid();
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         await LockAsync(projectId, ct);
         if (!await Granted(projectId, "final-accounts.office-fees.pay", currency, request.Amount, actor, ct)) return Forbid();
+        if (source == "مكتب")
+        {
+            try
+            {
+                await EMG.Api.Modules.Advances.Services.PaymentCustodyGuard.ValidateAsync(db, projectId, currency, source, request.Amount, null, ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
         if (await db.OfficeFeePayments.AnyAsync(p => p.ProjectId == projectId && p.Currency == currency && p.Reference == reference, ct))
             return Conflict(new { message = "مرجع سداد رسوم المكتب مستخدم بالفعل." });
         var payment = new OfficeFeePayment { ProjectId = projectId, Amount = request.Amount, Currency = currency,

@@ -19,25 +19,48 @@ public sealed partial class AdvancesService
 {
     private static readonly string[] EffectiveStatuses = ["معتمد", "مرحّل"];
 
+    public async Task<ProjectLiquiditySnapshot?> GetProjectLiquidityAsync(int projectId, string currency, int? userId, bool isAdmin, CancellationToken ct)
+    {
+        var normalizedCurrency = string.IsNullOrWhiteSpace(currency) ? "EGP" : currency.Trim().ToUpperInvariant();
+        if (normalizedCurrency is not ("EGP" or "USD")) return null;
+        if (!await db.Projects.AsNoTracking().AnyAsync(p => p.Id == projectId, ct)) return null;
+        if (!isAdmin && (userId is null || !await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == projectId && a.UserId == userId && a.IsActive, ct)))
+            return null;
+        return await PaymentCustodyGuard.GetProjectLiquidityAsync(db, projectId, normalizedCurrency, ct);
+    }
+
+    public async Task<AdvanceSettlementTargetsResponse?> GetProjectSettlementTargetsAsync(int projectId, string currency, int? userId, bool isAdmin, CancellationToken ct)
+    {
+        var liquidity = await GetProjectLiquidityAsync(projectId, currency, userId, isAdmin, ct);
+        if (liquidity is null) return null;
+        var targets = await ReadSettlementTargetsCoreAsync(projectId, liquidity.Currency, ct);
+        var maxDistributable = Math.Max(0m, liquidity.AvailableLiquidity);
+        return new AdvanceSettlementTargetsResponse(
+            0,
+            projectId,
+            liquidity.Currency,
+            liquidity.TotalReceipts,
+            liquidity.NetOfficeSpending,
+            0m,
+            maxDistributable,
+            "office",
+            null,
+            liquidity.AvailableLiquidity,
+            maxDistributable,
+            targets);
+    }
+
     public async Task<AdvanceSettlementTargetsResponse?> GetSettlementTargetsAsync(int advanceId, int? userId, bool isAdmin, CancellationToken ct)
     {
         var advance = await GetAccessibleAdvanceAsync(advanceId, userId, isAdmin, ct);
         if (advance is null) return null;
 
-        var activeAllocations = await db.AdvanceAllocations.AsNoTracking()
-            .Where(a => a.AdvancePaymentId == advanceId && a.Status == "فعّال")
-            .Select(a => new { a.Amount, IsLinked = a.SupplierPaymentId != null || a.ContractorPaymentId != null || a.SiteMovementSettlementId != null })
-            .ToListAsync(ct);
-
-        var linkedTotal = decimal.Round(activeAllocations.Where(a => a.IsLinked).Sum(a => a.Amount), 2);
-        var legacyTotal = decimal.Round(activeAllocations.Where(a => !a.IsLinked).Sum(a => a.Amount), 2);
-        var remainingReceipt = Math.Max(0m, decimal.Round(advance.Amount - linkedTotal - legacyTotal, 2));
-
-        var payingCustody = advance.ReceivingCustody == "engineer" && advance.ReceivingCustodianId.HasValue ? "engineer" : "office";
-        var payingCustodianId = payingCustody == "engineer" ? advance.ReceivingCustodianId : null;
-        var availableCustody = await ReadAvailableCustodyAsync(advance.ProjectId, advance.Currency, payingCustody, payingCustodianId, ct);
+        // Under REF-01 pooled project liquidity, spending is bounded by the canonical
+        // project liquidity for (ProjectId, Currency), not by an individual receipt's
+        // remaining balance or engineer custody.
+        var liquidity = await PaymentCustodyGuard.GetProjectLiquidityAsync(db, advance.ProjectId, advance.Currency, ct);
         var maxDistributable = advance.Status is "معتمد" or "مرحّل"
-            ? Math.Max(0m, Math.Min(remainingReceipt, Math.Max(0m, availableCustody)))
+            ? Math.Max(0m, liquidity.AvailableLiquidity)
             : 0m;
 
         var targets = advance.Status is "معتمد" or "مرحّل"
@@ -48,13 +71,13 @@ public sealed partial class AdvancesService
             advance.Id,
             advance.ProjectId,
             advance.Currency,
-            advance.Amount,
-            linkedTotal,
-            legacyTotal,
-            remainingReceipt,
-            payingCustody,
-            payingCustodianId,
-            availableCustody,
+            liquidity.TotalReceipts,
+            liquidity.NetOfficeSpending,
+            0m,
+            maxDistributable,
+            "office",
+            null,
+            liquidity.AvailableLiquidity,
             maxDistributable,
             targets);
     }
@@ -227,32 +250,15 @@ public sealed partial class AdvancesService
                 throw new ReceiptSettlementException("لا يمكن توزيع تسويات من دفعة غير مرحّلة أو ملغاة.");
 
             await CustodyAssignmentGuard.LockProjectAsync(db, advance.ProjectId, ct);
-            if (db.Database.IsNpgsql())
-                await db.Database.ExecuteSqlInterpolatedAsync(
-                    $"SELECT pg_advisory_xact_lock(hashtext('emg.advance-allocation'), {advance.ProjectId})", ct);
 
-            var payingCustody = advance.ReceivingCustody == "engineer" && advance.ReceivingCustodianId.HasValue ? "engineer" : "office";
-            var payingCustodianId = payingCustody == "engineer" ? advance.ReceivingCustodianId : null;
-            var paymentSource = payingCustody == "engineer" ? "مهندس" : "مكتب";
+            const string paymentSource = "مكتب";
+            int? payingCustodianId = null;
 
-            if (payingCustody == "engineer")
-            {
-                var custodianValid = await db.UserProjectAssignments.AnyAsync(a =>
-                    a.ProjectId == advance.ProjectId && a.UserId == payingCustodianId && a.IsActive && a.IsCustodian && a.User.IsActive, ct);
-                if (!custodianValid)
-                    throw new ReceiptSettlementException("المهندس المستلم للدفعة ليس أمين عهدة نشطًا في المشروع.");
-            }
-
-            var alreadyAllocated = await db.AdvanceAllocations
-                .Where(a => a.AdvancePaymentId == advanceId && a.Status == "فعّال")
-                .SumAsync(a => (decimal?)a.Amount, ct) ?? 0m;
-            var remainingReceiptBefore = decimal.Round(advance.Amount - alreadyAllocated, 2);
-            if (totalRequested > remainingReceiptBefore)
-                throw new ReceiptSettlementException($"إجمالي التسويات ({totalRequested:N2}) يتجاوز الرصيد المتبقي في الدفعة ({remainingReceiptBefore:N2}).");
-
-            var availableCustodyBefore = await ReadAvailableCustodyAsync(advance.ProjectId, advance.Currency, payingCustody, payingCustodianId, ct);
+            var liquidityBefore = await PaymentCustodyGuard.GetProjectLiquidityAsync(db, advance.ProjectId, advance.Currency, ct);
+            var availableCustodyBefore = liquidityBefore.AvailableLiquidity;
+            var remainingReceiptBefore = availableCustodyBefore;
             if (totalRequested > availableCustodyBefore)
-                throw new ReceiptSettlementException($"السيولة الفعلية المتاحة في {(payingCustody == "engineer" ? "عهدة المهندس" : "عهدة المكتب")} ({availableCustodyBefore:N2}) غير كافية لتغطية إجمالي التسويات ({totalRequested:N2}).");
+                throw new ReceiptSettlementException($"المتاح للصرف في المشروع ({availableCustodyBefore:N2} {advance.Currency}) غير كافٍ لتغطية إجمالي التسويات ({totalRequested:N2} {advance.Currency}).");
 
             var targets = await ReadSettlementTargetsCoreAsync(advance.ProjectId, advance.Currency, ct);
             var targetMap = targets.ToDictionary(t => (t.TargetKind, t.SourceEntityType, t.SourceEntityId));
@@ -526,12 +532,8 @@ public sealed partial class AdvancesService
 
     private async Task<decimal> ReadAvailableCustodyAsync(int projectId, string currency, string payingCustody, int? payingCustodianId, CancellationToken ct)
     {
-        if (payingCustody == "engineer" && payingCustodianId.HasValue)
-            return await CustodyTransferReader.PositionAsync(db, projectId, currency, payingCustodianId.Value, ct);
-
-        var cashRows = await CustodyPositionReader.ReadAsync(db, projectId, ct);
-        var cash = cashRows.SingleOrDefault(c => c.Currency == currency);
-        return cash?.ConfirmedOfficePosition ?? 0m;
+        var liquidity = await PaymentCustodyGuard.GetProjectLiquidityAsync(db, projectId, currency, ct);
+        return liquidity.AvailableLiquidity;
     }
 
     private async Task<List<SettlementTargetSummary>> ReadSettlementTargetsCoreAsync(int projectId, string currency, CancellationToken ct)

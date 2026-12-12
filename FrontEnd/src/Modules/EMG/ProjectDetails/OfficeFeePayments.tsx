@@ -46,7 +46,7 @@ export default function OfficeFeePayments({ projectId, arabic, onChange }: { pro
         <TextField required type="number" label={label('المبلغ', 'Amount')} inputProps={{ min: 0.01, step: 0.01 }} value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })}/>
         <TextField select disabled={editing !== null} label={label('العملة', 'Currency')} value={form.currency} onChange={e => setForm({ ...form, currency: e.target.value })}>{['EGP','USD','EUR'].map(c => <MenuItem key={c} value={c}>{c}</MenuItem>)}</TextField>
         <TextField select label={label('مصدر الدفع', 'Payment source')} value={form.fundingSource} onChange={e => setForm({ ...form, fundingSource: e.target.value })}>
-          <MenuItem value="مكتب">{label('عهدة المكتب', 'Office custody')}</MenuItem><MenuItem value="مالك مباشر">{label('مالك مباشر', 'Direct owner')}</MenuItem>
+          <MenuItem value="مكتب">{label('من دفعات المشروع', 'From project funding')}</MenuItem><MenuItem value="مالك مباشر">{label('دفع المالك مباشرة', 'Direct owner payment')}</MenuItem>
         </TextField>
         <TextField required type="date" label={label('تاريخ السداد', 'Payment date')} InputLabelProps={{ shrink: true }} value={form.paymentDate} onChange={e => setForm({ ...form, paymentDate: e.target.value })}/>
         <TextField required label={label('مرجع السداد', 'Payment reference')} value={form.reference} inputProps={{ maxLength: 150 }} onChange={e => setForm({ ...form, reference: e.target.value })}/>

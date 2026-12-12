@@ -499,6 +499,40 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - **Additive Migration #51:** `20261211212034_AddReceiptSettlementLinks` (strictly additive & nullable `AdvancePaymentId` on `supplier_payments`/`contractor_payments`/`site_movement_settlements`, `ContractorPaymentId`/`SiteMovementSettlementId` on `advance_allocations`, `SourceEntityType`/`SourceEntityId` on `site_movement_settlements`; `SupplierMaterialReservations` 100% untouched).
 - **Isolated PG16 Specialized Acceptance Workflow Added:** `.github/workflows/phase03-receipt-settlement-acceptance.yml` + `BackEnd/tests/phase03_receipt_settlement_acceptance.py` (tests 50→51 upgrade on populated synthetic Oraby P84, full 500k EGP HTTP scenario, PG16 concurrency race, currency isolation, cancellation symmetry, 403/404 project scope, and 6 XLSX workbooks cell-by-cell).
 - **Pending Actions Before `DEP-08.3` Migration #51 Production Deployment:**
-  1. Confirm `Phase 03 Receipt Settlement PostgreSQL & XLSX Acceptance` workflow green on GitHub Actions.
-  2. Dispatch `build-images.yml` with `source_ref=d3d2c8cc5bf8232de824b08ff6bdbe5d0cde6bd0` to publish immutable `linux/amd64` GHCR Backend & Frontend digests (blocked locally by sandbox proxy `502` on `api.github.com`).
-  3. Explicit owner authorization for `DEP-08.3` Migration #51 rollout (encrypted pre-backup → one-shot Migration #51 without recreating PostgreSQL → immutable API/Frontend replacement → post-backup → manual owner browser acceptance).
+  > **SUPERSEDED (2026-12-12):** Do NOT execute the old PHASE-03 production release. REF-01 supersedes PHASE-03 receipt-specific allocation and engineer custody. Production deployment is deferred until REF-01 through REF-05 are completed and explicitly authorized by the owner.
+
+## 2026-12-12 — REF-01 FINANCIAL CORE SIMPLIFICATION (AUTHORITATIVE CURRENT CHECKPOINT)
+
+- **Status:** `REF-01 — IMPLEMENTATION COMPLETE / BUILD & RUN PASS / FINAL ACCEPTANCE DEFERRED`
+- **Production Status:** **UNMODIFIED.** Production remains on `2852c88241cace6f3ff06e0663384a56308c15e3` (`50` migrations); zero production data, containers, or migrations were touched.
+- **Permanent Owner-Approved Principles Persisted:** `AGENTS.md` and `.agents/skills/emg-development-standards/SKILL.md` updated with the four mandatory principles (**A. Excel First**, **B. Simplicity First**, **C. UI/UX First**, **D. Accuracy First**) and the authoritative REF-01 pooled project financial model.
+- **Canonical Project Liquidity Calculation (`PaymentCustodyGuard.GetProjectLiquidityAsync` & `CustodyPositionReader`):**
+  - Independent per `(ProjectId, Currency)` with zero cross-project spending and zero automatic currency conversion:
+    - `TotalReceipts` = sum of posted `AdvancePayments` (`Status IN ('معتمد', 'مرحّل')`), strictly excluding direct owner payments.
+    - `ActualOfficeSpending` = sum of posted office-funded payments (`SiteMovementSettlements`, `SupplierPayments` for EGP, `ContractorPayments`, `OfficeFeePayments` where `PaymentSource`/`FundingSource = 'مكتب'`).
+    - `ActualRefunds` = active non-direct-owner cash refunds returned to the project pool (`FinancialResolutions` where `ResolutionType = 'refund'`, `Status = 'فعّال'`, `RecipientType != 'direct-owner'`).
+    - `NetOfficeSpending = ActualOfficeSpending - ActualRefunds`.
+    - `AvailableLiquidity = TotalReceipts - NetOfficeSpending` (`TotalReceipts + ActualRefunds - ActualOfficeSpending`).
+  - Atomically enforced inside `SERIALIZABLE` / project-locked (`CustodyAssignmentGuard.LockProjectAsync`) transactions: office-funded payments exceeding `AvailableLiquidity` are rejected atomically.
+- **Removed / Retired Functionality:**
+  - **Ordinary receipt allocation:** Manual receipt-to-section/party allocation endpoints (`GET/POST/PUT/DELETE /api/advances/{id}/allocations*`, `/allocation-targets`) retired (`410 Gone` / empty list); `FundingAllocationDialog`, `ReceiptSettlementDialog`, allocation buttons, and allocated/unallocated receipt balances removed from active UI (`Advances/index.tsx`, `AdvanceDetails/index.tsx`, `OperationFinancialActions.tsx`).
+  - **Engineer financial custody:** Engineer receipt designation (`GET /api/advances/receiving-custodians`), custody transfers (`CustodyTransfersController`), engineer custody designation endpoints (`UsersController`), `PaymentSource = 'مهندس'`, and `CustodyDesignations` / `CustodyTransfers` UI panels retired (`410 Gone` / rejected with Arabic message). Engineer accounts, project assignments, operational permissions, attendance, execution monitoring, and shared `CustodyAssignmentGuard.LockProjectAsync` locking are preserved.
+  - **Direct owner payment restriction:** Direct owner payments (`مالك مباشر` / `دفع المالك مباشرة`) remain supported on original fully paid work operations (`NewTransactionModalForm`, `UnifiedOperationModal`) and office fee payments (`OfficeFeePayments`), excluded from owner receipts and office liquidity; removed from all subsequent outstanding-liability settlement dialogs (`DirectOperationSettlementDialog`, `SupplierDetails`, `SiteMovementDetails`, `contractorstatements`).
+  - **Obsolete payment-method UI inputs:** Removed from ordinary funding and settlement dialogs (`Advances`, `AdvanceDetails`, `DirectOperationSettlementDialog`, `SupplierDetails`, `SiteMovementDetails`, `contractorstatements`); reservation-specific fields remain untouched.
+- **Updated API Contracts:**
+  - Added `GET /api/advances/projects/{projectId}/liquidity?currency=EGP|USD` returning `ProjectLiquiditySnapshot` (`projectId`, `currency`, `totalReceipts`, `actualOfficeSpending`, `actualRefunds`, `netOfficeSpending`, `availableLiquidity`).
+  - Added `GET /api/advances/projects/{projectId}/settlement-targets?currency=EGP|USD` bounded by pooled `AvailableLiquidity`.
+  - Extended `FinalAccountSummary.Currencies[]` with `actualOwnerReceipts`, `actualOfficeSpending`, `availableProjectLiquidity`, `directOwnerPayments`.
+  - Retired `GET /api/advances/receiving-custodians`, `POST/PUT/DELETE /api/advances/{id}/allocations*`, `GET /api/advances/{id}/allocation-targets`, and `CustodyTransfersController` write endpoints with `410 Gone`.
+- **Database & Migration Impact:**
+  - Zero new migrations added; existing migration history (`#1`..`#51`) preserved unchanged; no existing financial data reset or dropped.
+- **Protected `SupplierMaterialReservations` Assessment:**
+  - Owner-accepted iron/material reservation module preserved intact (`SupplierMaterialReservationsPanel.tsx`, `PayingCustodian.tsx`, and `SupplierMaterialReservationService.cs` using `enforceProjectLiquidity: false` to avoid breaking locked reservation funding semantics).
+- **Superseded Tests Note (Deferred to REF-05):**
+  - `BackEnd/tests/phase03_receipt_settlement_acceptance.py` updated for REF-01 pooled liquidity; legacy unit/integration tests asserting PHASE-03 receipt-specific allocation or engineer custody behaviors are superseded by the owner-approved REF-01 model and will be reconciled in REF-05 (comprehensive integrated acceptance).
+- **Remaining Roadmap:**
+  - **REF-02:** Unified Operations and Quick Action.
+  - **REF-03:** Contractors and Suppliers Unification.
+  - **REF-04:** Final Accounting, Reports, Cancellation, Returns, Project Closure and Cleanup.
+  - **REF-05:** Comprehensive Integrated Acceptance (accounting, concurrency, browser, XLSX, full regression).
+  - **Production Release:** Only after REF-05 passes and explicit owner authorization.

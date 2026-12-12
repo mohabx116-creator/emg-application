@@ -88,41 +88,13 @@ public sealed class UsersController(IUsersService usersService, EmgDbContext db)
 
     [HttpPut("{userId:int}/projects/{projectId:int}/custodian")]
     [PermissionAuthorize("custody.designate")]
-    public async Task<IActionResult> SetCustodian(int userId, int projectId, [FromBody] bool designated, CancellationToken ct)
-    {
-        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)) return Forbid();
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await CustodyAssignmentGuard.LockProjectAsync(db, projectId, ct);
-        if (!await CanDesignateAsync(actor, projectId, ct)) return Forbid();
-        var assignment = await db.UserProjectAssignments.SingleOrDefaultAsync(a => a.ProjectId == projectId &&
-            a.UserId == userId && a.IsActive && a.User.IsActive, ct);
-        if (assignment is null) return NotFound();
-        if (!designated && await CustodyAssignmentGuard.HasOpenPositionAsync(db, projectId, userId, ct))
-            return Conflict(new { message = "توجد عهدة مالية مرتبطة بهذا المستخدم." });
-        if (assignment.IsCustodian != designated)
-        {
-            db.SecurityAuditLogs.Add(new EMG.Domain.Security.SecurityAuditLog
-            {
-                EntityType = "custody-designation", EntityId = projectId, UserId = actor,
-                Action = designated ? "custody.designated" : "custody.revoked", Details = $"UserId={userId}"
-            });
-            assignment.IsCustodian = designated;
-            await db.SaveChangesAsync(ct);
-        }
-        await transaction.CommitAsync(ct);
-        return NoContent();
-    }
+    public IActionResult SetCustodian(int userId, int projectId, [FromBody] bool designated) =>
+        StatusCode(StatusCodes.Status410Gone, new { message = "تم إلغاء تعيين أمناء عهدة المهندسين في النموذج المالي الجديد." });
 
     [HttpGet("projects/{projectId:int}/custodians")]
     [PermissionAuthorize("custody.designate")]
-    public async Task<IActionResult> Custodians(int projectId, CancellationToken ct)
-    {
-        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor) ||
-            !await CanDesignateAsync(actor, projectId, ct)) return Forbid();
-        return Ok(await db.UserProjectAssignments.Where(a => a.ProjectId == projectId && a.IsActive && a.User.IsActive)
-            .OrderBy(a => a.User.DisplayName).ThenBy(a => a.UserId)
-            .Select(a => new { a.UserId, a.User.DisplayName, a.IsCustodian }).ToListAsync(ct));
-    }
+    public IActionResult Custodians(int projectId) =>
+        StatusCode(StatusCodes.Status410Gone, new { message = "تم إلغاء نظام عهدة المهندسين في النموذج المالي الجديد." });
 
     private async Task<bool> CanDesignateAsync(int actor, int projectId, CancellationToken ct) =>
         User.IsInRole("admin") || await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == projectId &&

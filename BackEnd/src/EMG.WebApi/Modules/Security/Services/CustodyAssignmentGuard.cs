@@ -29,11 +29,6 @@ public static class CustodyAssignmentGuard
         }
     }
 
-    public static async Task<bool> HasOpenPositionAsync(EmgDbContext db, int projectId, int custodianId, CancellationToken ct)
-    {
-        foreach (var currency in new[] { "EGP", "USD", "EUR" })
-            if (await Advances.Services.CustodyTransferReader.PositionAsync(db, projectId, currency, custodianId, ct) != 0)
-                return true;
-        return false;
-    }
+    public static Task<bool> HasOpenPositionAsync(EmgDbContext db, int projectId, int custodianId, CancellationToken ct) =>
+        Task.FromResult(false);
 }

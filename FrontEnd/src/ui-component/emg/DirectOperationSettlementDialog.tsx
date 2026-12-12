@@ -7,7 +7,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  MenuItem,
   Stack,
   TextField,
   Typography
@@ -18,7 +17,6 @@ import {
   createEmgSupplierPayment
 } from 'api/emg';
 import { invalidateEmgFinancialCaches } from 'hooks/useEmgData';
-import PayingCustodian from 'Modules/EMG/PayingCustodian';
 import { formatEmgMoney, getLocalIsoDate } from 'utils/emgFormatting';
 
 export type DirectSettlementContext = {
@@ -48,9 +46,6 @@ type Props = {
 export default function DirectOperationSettlementDialog({ open, context, onClose, onSettled }: Props) {
   const [amount, setAmount] = useState('');
   const [paymentDate, setPaymentDate] = useState(getLocalIsoDate());
-  const [paymentSource, setPaymentSource] = useState<'مكتب' | 'مهندس' | 'مالك مباشر'>('مكتب');
-  const [payingCustodianId, setPayingCustodianId] = useState<number | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState('نقدي');
   const [reference, setReference] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -65,9 +60,6 @@ export default function DirectOperationSettlementDialog({ open, context, onClose
     setSaving(false);
     setAmount(suggestedAmount > 0 ? String(Number(suggestedAmount.toFixed(2))) : '');
     setPaymentDate(getLocalIsoDate());
-    setPaymentSource('مكتب');
-    setPayingCustodianId(null);
-    setPaymentMethod('نقدي');
     setReference('');
     setNotes('');
   }, [open, context?.kind, context?.partyId, context?.invoiceId, context?.supplyId, context?.siteMovementId, context?.sourceEntityType, context?.sourceEntityId]);
@@ -81,10 +73,6 @@ export default function DirectOperationSettlementDialog({ open, context, onClose
       setError('يرجى إدخال مبلغ سداد موجب.');
       return;
     }
-    if (paymentSource === 'مهندس' && !payingCustodianId) {
-      setError('يرجى اختيار المهندس صاحب العهدة.');
-      return;
-    }
 
     setSaving(true);
     try {
@@ -94,11 +82,10 @@ export default function DirectOperationSettlementDialog({ open, context, onClose
           projectId: context.projectId,
           amount: Number(numericAmount.toFixed(2)),
           paymentDate,
-          paymentMethod,
-          paymentSource,
+          paymentMethod: 'تحويل',
+          paymentSource: 'مكتب',
           reference: reference.trim() || null,
-          notes: notes.trim() || null,
-          ...(paymentSource === 'مهندس' ? { custody: { payingCustodianId, financedAmount: 0 } } : {})
+          notes: notes.trim() || null
         };
         if (context.invoiceId) {
           payload.invoiceId = context.invoiceId;
@@ -116,11 +103,10 @@ export default function DirectOperationSettlementDialog({ open, context, onClose
           amount: Number(numericAmount.toFixed(2)),
           currency,
           paymentDate,
-          paymentMethod,
-          paymentSource,
+          paymentMethod: 'تحويل',
+          paymentSource: 'مكتب',
           reference: reference.trim() || null,
-          notes: notes.trim() || null,
-          ...(paymentSource === 'مهندس' ? { custody: { payingCustodianId, financedAmount: 0 } } : {})
+          notes: notes.trim() || null
         };
         if (context.contractorStatementId) {
           payload.contractorStatementId = context.contractorStatementId;
@@ -137,11 +123,10 @@ export default function DirectOperationSettlementDialog({ open, context, onClose
         await createEmgSiteMovementSettlement(movementId, {
           amount: Number(numericAmount.toFixed(2)),
           paymentDate,
-          paymentMethod,
-          paymentSource,
+          paymentMethod: 'تحويل',
+          paymentSource: 'مكتب',
           reference: reference.trim() || null,
-          notes: notes.trim() || null,
-          ...(paymentSource === 'مهندس' ? { custody: { payingCustodianId, financedAmount: 0 } } : {})
+          notes: notes.trim() || null
         });
       }
 
@@ -209,44 +194,9 @@ export default function DirectOperationSettlementDialog({ open, context, onClose
             />
           </Stack>
 
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-            <TextField
-              select
-              fullWidth
-              size="small"
-              label="مصدر الدفع *"
-              value={paymentSource}
-              onChange={(e) => {
-                const next = e.target.value as 'مكتب' | 'مهندس' | 'مالك مباشر';
-                setPaymentSource(next);
-                if (next !== 'مهندس') setPayingCustodianId(null);
-              }}
-              disabled={saving}
-            >
-              <MenuItem value="مكتب">مكتب (عهدة المكتب)</MenuItem>
-              <MenuItem value="مهندس">مهندس (عهدة مهندس الموقع)</MenuItem>
-              <MenuItem value="مالك مباشر">مالك مباشر (دفع مباشر من المالك)</MenuItem>
-            </TextField>
-
-            <TextField
-              select
-              fullWidth
-              size="small"
-              label="طريقة الدفع"
-              value={paymentMethod}
-              onChange={(e) => setPaymentMethod(e.target.value)}
-              disabled={saving}
-            >
-              <MenuItem value="نقدي">نقدي</MenuItem>
-              <MenuItem value="تحويل بنكي">تحويل بنكي</MenuItem>
-              <MenuItem value="شيك">شيك</MenuItem>
-              <MenuItem value="إنستاباي">إنستاباي</MenuItem>
-            </TextField>
-          </Stack>
-
-          {paymentSource === 'مهندس' && (
-            <PayingCustodian projectId={context.projectId} value={payingCustodianId} change={setPayingCustodianId} />
-          )}
+          <Alert severity="info">
+            يتم سداد المستحقات المتبقية مباشرة من رصيد دفعات المشروع المتاح للصرف.
+          </Alert>
 
           <TextField
             fullWidth

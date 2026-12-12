@@ -279,14 +279,18 @@ public sealed partial class TransactionCorrectionService(EmgDbContext db) : ITra
             _ => (null, null, "", "")
         };
         var (project, custodian, currency, source) = custodyPayment;
-        if ((source == "مهندس") != custodian.HasValue)
-            throw new TransactionValidationException(["يجب الحفاظ على هوية العهدة الدافعة عند التصحيح."]);
-        if (project is int custodyProject && custodian is int engineer)
+        if (source == "مهندس" || custodian.HasValue)
+            throw new TransactionValidationException(["عهدة المهندس غير مفعّلة في النظام المالي الحالي. استخدم «من دفعات المشروع» أو «دفع المالك مباشرة»."]);
+        if (project is int paymentProject && source == "مكتب")
         {
-            await Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, custodyProject, cancellationToken);
+            await Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, paymentProject, cancellationToken);
             var increase = FinancialAmount(record) - originalAmount;
-            if (increase > 0 && increase > await Advances.Services.CustodyTransferReader.PositionAsync(db, custodyProject, currency, engineer, cancellationToken))
-                throw new TransactionValidationException(["رصيد العهدة لا يغطي زيادة الدفعة."]);
+            if (increase > 0)
+            {
+                var liquidity = await Advances.Services.PaymentCustodyGuard.GetProjectLiquidityAsync(db, paymentProject, currency, cancellationToken);
+                if (increase > liquidity.AvailableLiquidity)
+                    throw new TransactionValidationException([$"المتاح للصرف في المشروع ({liquidity.AvailableLiquidity:N2} {currency}) لا يغطي زيادة الدفعة بمقدار {increase:N2}."]);
+            }
         }
         Recalculate(record, type);
         if (type == "contractor-statement" && record is ContractorStatement correctedStatement)
@@ -607,11 +611,10 @@ public sealed partial class TransactionCorrectionService(EmgDbContext db) : ITra
         if (proposedAmount < 0m || proposedAmount > 9999999999999999.99m || proposedAmount != decimal.Round(proposedAmount, 2))
             throw new TransactionValidationException(["قيمة الإيصال يجب أن تكون ضمن نطاق العمل وبمنزلتين عشريتين."]);
         var reduction = advance.Amount - proposedAmount;
-        if (reduction <= 0m || advance.ReceivingCustody is not ("office" or "engineer")) return;
-        var custodian = advance.ReceivingCustody == "engineer" ? advance.ReceivingCustodianId : null;
-        var available = await Advances.Services.CustodyTransferReader.PositionAsync(db, advance.ProjectId, advance.Currency, custodian, ct);
-        if (available < reduction)
-            throw new TransactionValidationException([$"لا يمكن خفض الإيصال بمقدار {reduction:0.00}؛ الرصيد المتاح {available:0.00} لا يغطي التخفيض بعد الإنفاق."]);
+        if (reduction <= 0m) return;
+        var liquidity = await Advances.Services.PaymentCustodyGuard.GetProjectLiquidityAsync(db, advance.ProjectId, advance.Currency, ct);
+        if (liquidity.AvailableLiquidity < reduction)
+            throw new TransactionValidationException([$"لا يمكن خفض الإيصال بمقدار {reduction:0.00}؛ الرصيد المتاح للصرف في المشروع ({liquidity.AvailableLiquidity:0.00}) لا يغطي التخفيض بعد الإنفاق."]);
     }
 
     private async Task<string?> ValidateFinancialDependenciesAsync(string type, object record, int id, CancellationToken cancellationToken)

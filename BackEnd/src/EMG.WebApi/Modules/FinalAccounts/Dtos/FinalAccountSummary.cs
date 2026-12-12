@@ -75,6 +75,10 @@ public sealed record CurrencyFinancialSummary(string Currency, decimal Works, de
     public decimal OfficeAllocatedFunding { get; init; }
     public decimal OfficeActualPayments { get; init; }
     public decimal OfficeOutstandingAfterActual { get; init; }
+    public decimal ActualOwnerReceipts { get; init; }
+    public decimal ActualOfficeSpending { get; init; }
+    public decimal AvailableProjectLiquidity { get; init; }
+    public decimal DirectOwnerPayments { get; init; }
 }
 
 public sealed record ConfirmedCashMovements(string Currency, decimal OfficeReceipts,

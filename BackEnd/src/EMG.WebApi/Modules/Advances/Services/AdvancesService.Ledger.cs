@@ -114,41 +114,39 @@ public sealed partial class AdvancesService
             warnings.AddRange(account.FinancialWarnings.Select(w => $"{name} — {w}"));
             foreach (var currencyTotal in account.Currencies.Where(item => normalizedCurrency == null || item.Currency == normalizedCurrency))
             {
-                var allocated = currencyTotal.Currency == "EGP" ? account.IncomingByCategory.Values.Sum()
-                    : account.Sections.Where(s => s.Currency == currencyTotal.Currency).Sum(s => s.AllocatedFunding) + currencyTotal.OfficePayments;
                 var cash = account.ConfirmedCashMovements.SingleOrDefault(item => item.Currency == currencyTotal.Currency);
-                var activeAllocated = activeAllocationsByProjectCurrency.GetValueOrDefault((id, currencyTotal.Currency), 0m);
-                var allocatableReceiptFunding = receiptFundingByProjectCurrency.GetValueOrDefault((id, currencyTotal.Currency), 0m);
+                var totalReceipts = cash?.OfficeReceipts ?? 0m;
+                var actualOfficeSpending = cash?.RecordedExternalPayments ?? 0m;
+                var officeRefunds = cash?.ActualRefundsToOffice ?? 0m;
+                var netOfficeSpending = decimal.Round(actualOfficeSpending - officeRefunds, 2);
+                var availableLiquidity = cash?.ConfirmedOfficePosition ?? decimal.Round(totalReceipts - netOfficeSpending, 2);
                 var directOwnerSettlements = directFunding.Where(item => item.ProjectId == id && item.Currency == currencyTotal.Currency && item.Source != "وارد الموقع").Sum(item => item.Amount);
                 var restrictedReservation = currencyTotal.Currency == "EGP"
                     ? restrictedReservationByProjectCurrency.GetValueOrDefault((id, currencyTotal.Currency), 0m)
                     : 0m;
                 var canonical = canonicalCache.GetValueOrDefault((id, currencyTotal.Currency), new CanonicalPartyLiquidity(0m, 0m, 0m, 0m));
                 var effectiveSettlements = canonical.EffectivePaid;
-                var refundsToEngineers = cash?.ActualRefundsToEngineers ?? 0m;
                 var liquidity = new AdvanceLiquidityDetail(
-                    currencyTotal.Payments,
-                    cash?.OfficeReceipts ?? 0m,
-                    cash?.EngineerReceipts ?? 0m,
-                    cash?.UnattributedReceipts ?? 0m,
+                    totalReceipts,
+                    totalReceipts,
+                    0m,
+                    0m,
                     directOwnerSettlements,
-                    activeAllocated,
-                    allocatableReceiptFunding is decimal funding ? funding - activeAllocated : null,
+                    0m,
+                    availableLiquidity,
                     currencyTotal.Works,
                     effectiveSettlements,
-                    cash is null ? 0m : cash.RecordedExternalPayments + cash.EngineerPayments,
-                    cash?.ActualRefundsToOffice ?? 0m,
-                    refundsToEngineers,
-                    (cash?.ActualRefundsToOffice ?? 0m) + refundsToEngineers,
-                    (cash is null ? 0m : cash.RecordedExternalPayments + cash.EngineerPayments) - ((cash?.ActualRefundsToOffice ?? 0m) + refundsToEngineers),
+                    actualOfficeSpending,
+                    officeRefunds,
+                    0m,
+                    officeRefunds,
+                    netOfficeSpending,
                     restrictedReservation,
-                    cash?.ConfirmedOfficePosition ?? 0m,
-                    cash?.ConfirmedEngineerPosition ?? 0m,
-                    cash is null ? 0m : cash.ConfirmedOfficePosition + cash.ConfirmedEngineerPosition,
+                    availableLiquidity,
+                    0m,
+                    availableLiquidity,
                     currencyTotal.CashBalance,
                     currencyTotal.OfficeFee,
-                    // OfficePayments is allocated funding, not an actual fee payment.
-                    // The liquidity ledger must expose cash paid for fees separately.
                     currencyTotal.OfficeActualPayments,
                     canonical.SupplierOutstanding,
                     canonical.ContractorOutstanding,
@@ -156,10 +154,10 @@ public sealed partial class AdvancesService
                     account.HistoricalFundingUnknown,
                     account.FinancialWarnings)
                 {
-                    EngineerCustodyPositions = cash?.EngineerCustodyPositions
+                    EngineerCustodyPositions = new Dictionary<int, decimal>()
                 };
-                totals.Add(new AdvanceCurrencyTotal(currencyTotal.Currency,currencyTotal.Works,currencyTotal.Payments,
-                    currencyTotal.Currency == "EGP" && account.Sections.Any(s => s.FundingUnknown) ? null : allocated,currencyTotal.CashBalance)
+                totals.Add(new AdvanceCurrencyTotal(currencyTotal.Currency, currencyTotal.Works, totalReceipts,
+                    netOfficeSpending, availableLiquidity)
                 {
                     Liquidity = liquidity
                 });
@@ -176,23 +174,9 @@ public sealed partial class AdvancesService
         var fundingEntries = ordinary.Where(r => postedIds.Contains(r.Id))
             .Select(r => new ProjectFundingEntry("advance", r, null, null))
             .Concat(components.Where(r => r.FundsProject).Select(r => new ProjectFundingEntry("historical", null, r, null)))
-            .Concat(directFunding.Select(r => new ProjectFundingEntry("direct", null, null, r)))
-            .OrderByDescending(r => r.Advance?.PaymentDate ?? r.Historical?.Date ?? r.Direct?.Date)
+            .OrderByDescending(r => r.Advance?.PaymentDate ?? r.Historical?.Date)
             .ToList();
-        var allocations = await db.AdvanceAllocations.AsNoTracking()
-            .Where(a => a.Status == "فعّال" && ids.Contains(a.AdvancePayment.ProjectId) && (normalizedCurrency == null || a.AdvancePayment.Currency == normalizedCurrency) &&
-                (a.AdvancePayment.Status == "مرحّل" || a.AdvancePayment.Status == "معتمد"))
-            .OrderBy(a => a.Id)
-            .Select(a => new ProjectAllocationEntry(a.AdvancePayment.ProjectId, a.AdvancePayment.Currency,
-                new AllocationSummary(a.Id, a.AdvancePaymentId, a.SiteMovementId, a.SupplierPaymentId,
-                    a.AccountCategory, a.Amount, a.AllocationDate, a.Notes ?? "")
-                {
-                    SourceEntityType = a.SourceEntityType,
-                    SourceEntityId = a.SourceEntityId
-                }, null))
-            .ToListAsync(ct);
-        allocations.AddRange(components.Where(r => r.IsAllocation).Select(r =>
-            new ProjectAllocationEntry(r.ProjectId, r.Currency, null, r)));
+        var allocations = new List<ProjectAllocationEntry>();
         if (snapshot != null) await snapshot.CommitAsync(ct);
         return new(ordinary, components, directFunding, portfolio, warnings)
         {

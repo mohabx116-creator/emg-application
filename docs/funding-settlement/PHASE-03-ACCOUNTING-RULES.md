@@ -1,8 +1,11 @@
 # PHASE 3 — TARGET ACCOUNTING RULES & CANONICAL FLOW MODEL
 ## Owner Funding Distribution as Actual Settlement (No Party Reservations)
 
-> **Status:** Proposed Accounting Model for Owner Review & Approval (**AUDIT ONLY — NOT YET IMPLEMENTED**).
-> **Strict Exclusion:** Existing `SupplierMaterialReservations` (iron/material reservations) remain 100% untouched and out of scope.
+> **Status (2026-12-12): SUPERSEDED BY REF-01 (Owner-Approved Pooled Project Financial Core).**
+> - **Superseded rules:** Receipt-specific settlement allocation (`AdvancePaymentId`-bounded settlement capacity, manual receipt selection, and `AdvanceAllocations` workflows) and active engineer financial custody (`ReceivingCustody = 'engineer'`, `PaymentSource = 'مهندس'`, custody designations/transfers/balances) are **RETIRED** under REF-01.
+> - **Current authoritative model:** Pooled project funding per `(ProjectId, Currency)` where `AvailableLiquidity = TotalOwnerReceipts + ActualProjectRefunds - ActualOfficeSpending`, only two active payment sources (`مكتب` / `من دفعات المشروع` and `مالك مباشر` / `دفع المالك مباشرة` on original fully paid work operations only), and `SupplierMaterialReservations` remains strictly protected and locked.
+> - **Historical preservation:** The original PHASE-03 specification below is preserved verbatim as historical audit evidence. Do not execute the old PHASE-03 production release; see `docs/EMG-ChatGPT-Handoff.md` (REF-01 checkpoint).
+> - **Strict Exclusion (unchanged):** Existing `SupplierMaterialReservations` (iron/material reservations) remain 100% untouched and out of scope.
 
 ---
 

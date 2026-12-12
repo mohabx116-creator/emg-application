@@ -44,7 +44,7 @@ public sealed class SupplierMaterialReservationService(EmgDbContext db)
         await CustodyAssignmentGuard.LockProjectAsync(db, request.ProjectId, ct);
         if (await db.SupplierMaterialReservations.AnyAsync(r => r.SupplierId == supplierId && r.ProjectId == request.ProjectId && r.ReservationNumber == request.ReservationNumber.Trim(), ct))
             throw new InvalidOperationException("رقم الحجز مستخدم من قبل في هذا المشروع.");
-        await PaymentCustodyGuard.ValidateAsync(db, request.ProjectId, "EGP", request.PaymentSource, request.FundedAmount, request.Custody, ct);
+        await PaymentCustodyGuard.ValidateAsync(db, request.ProjectId, "EGP", request.PaymentSource, request.FundedAmount, request.Custody, ct, enforceProjectLiquidity: false);
         var reservation = new SupplierMaterialReservation
         {
             SupplierId = supplierId, ProjectId = request.ProjectId, Currency = "EGP", Mode = mode,

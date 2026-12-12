@@ -273,7 +273,6 @@ export default function SupplierDetails({
         amount: Number(payment.amount),
         currency: 'EGP',
         paymentSource: payment.paymentSource,
-        ...(payment.paymentSource === 'مهندس' ? { custody: { payingCustodianId: payingId, financedAmount: 0 } } : {}),
         paymentDate: payment.paymentDate,
         paymentMethod: payment.paymentMethod,
         reference: payment.reference,
@@ -398,7 +397,7 @@ export default function SupplierDetails({
   const handleResolutionSuccess = async (result: FinancialResolutionSuccess) => {
     const successText =
       result.resolutionType === 'refund'
-        ? 'تم تسجيل استرداد المبلغ وتحديث حساب المورد والعهدة.'
+        ? 'تم تسجيل استرداد المبلغ وتحديث حساب المورد ورصيد المشروع.'
         : result.resolutionType === 'credit'
           ? 'تم تسجيل المبلغ كرصيد متاح لدى المورد ويمكن تطبيقه على توريدة أخرى.'
           : result.resolutionType === 'reversal'
@@ -958,17 +957,9 @@ export default function SupplierDetails({
                       label="مصدر الدفع"
                       onChange={(e) => setPayment({ ...payment, paymentSource: e.target.value })}
                     >
-                      <MenuItem value="مكتب">دفع من المكتب</MenuItem>
-                      <MenuItem value="مالك مباشر">دفع مباشر من المالك</MenuItem>
-                      <MenuItem value="مهندس">عهدة مهندس</MenuItem>
+                      <MenuItem value="مكتب">من دفعات المشروع</MenuItem>
                     </Select>
                   </FormControl>
-                  {payment.paymentSource === 'مهندس' && <PayingCustodian projectId={Number(payment.projectId)} value={payingId} change={setPayingId} />}
-                  <TextField
-                    label="طريقة الدفع"
-                    value={payment.paymentMethod}
-                    onChange={(e) => setPayment({ ...payment, paymentMethod: e.target.value })}
-                  />
                   <TextField
                     type="date"
                     label="تاريخ الدفع"
@@ -1209,4 +1200,3 @@ export default function SupplierDetails({
     </Box>
   );
 }
-import PayingCustodian from '../PayingCustodian';

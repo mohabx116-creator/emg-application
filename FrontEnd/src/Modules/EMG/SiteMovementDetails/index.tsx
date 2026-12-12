@@ -339,7 +339,6 @@ export default function EmgSiteMovementDetails() {
         paymentDate: settlementForm.paymentDate,
         paymentMethod: settlementForm.paymentMethod || 'نقدي',
         paymentSource: settlementForm.paymentSource,
-        ...(settlementForm.paymentSource === 'مهندس' ? { custody: { payingCustodianId: payingId, financedAmount: 0 } } : {}),
         reference: settlementForm.reference || null,
         notes: settlementForm.notes || null
       };
@@ -689,13 +688,9 @@ export default function EmgSiteMovementDetails() {
             <FormControl fullWidth required>
               <InputLabel id="site-settlement-source-label">مصدر الدفع</InputLabel>
               <Select labelId="site-settlement-source-label" label="مصدر الدفع" value={settlementForm.paymentSource} onChange={(event) => setSettlementForm({ ...settlementForm, paymentSource: event.target.value })}>
-                <MenuItem value="مكتب">مكتب</MenuItem>
-                <MenuItem value="مالك مباشر">مالك مباشر</MenuItem>
-                <MenuItem value="مهندس">عهدة مهندس</MenuItem>
+                <MenuItem value="مكتب">من دفعات المشروع</MenuItem>
               </Select>
             </FormControl>
-            {settlementForm.paymentSource === 'مهندس' && <PayingCustodian projectId={movement.projectId} value={payingId} change={setPayingId} />}
-            <TextField label="طريقة الدفع" value={settlementForm.paymentMethod} onChange={(event) => setSettlementForm({ ...settlementForm, paymentMethod: event.target.value })} />
             <TextField label="المرجع" value={settlementForm.reference} onChange={(event) => setSettlementForm({ ...settlementForm, reference: event.target.value })} />
             <TextField label="ملاحظات" multiline minRows={2} value={settlementForm.notes} onChange={(event) => setSettlementForm({ ...settlementForm, notes: event.target.value })} />
           </Stack>
@@ -768,4 +763,3 @@ export default function EmgSiteMovementDetails() {
     </Box>
   );
 }
-import PayingCustodian from '../PayingCustodian';

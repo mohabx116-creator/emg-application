@@ -3,7 +3,9 @@ import http.cookiejar
 import json
 import os
 import sys
+import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 from decimal import Decimal
 from io import BytesIO
@@ -17,16 +19,46 @@ ADMIN_EMAIL = os.environ.get("EMG_ADMIN_EMAIL", "admin@emg.local")
 ADMIN_PASS = os.environ.get("EMG_ADMIN_PASSWORD", "Phase3CiAdmin!2026")
 ENG_EMAIL = os.environ.get("EMG_ENG_EMAIL", "p3eng@emg.local")
 ENG_PASS = os.environ.get("EMG_ENG_PASSWORD", "Phase3CiEng!2026")
+EVIDENCE_PATH = os.environ.get("EMG_ACCEPTANCE_EVIDENCE_PATH", "/tmp/phase03-acceptance-evidence.txt")
+
+EVIDENCE_LINES = []
+
+
+def log_line(msg):
+    EVIDENCE_LINES.append(msg)
+    print(msg, flush=True)
+
+
+def flush_evidence():
+    if not EVIDENCE_PATH:
+        return
+    try:
+        os.makedirs(os.path.dirname(EVIDENCE_PATH) or ".", exist_ok=True)
+        with open(EVIDENCE_PATH, "w", encoding="utf-8") as f:
+            f.write("\n".join(EVIDENCE_LINES) + "\n")
+    except Exception as exc:
+        print(f"WARN: Failed writing evidence file {EVIDENCE_PATH}: {exc}", flush=True)
 
 
 def make_client(email, password):
+    """Create an isolated authenticated HTTP session honoring EMG's double-submit emg_csrf cookie contract."""
     cj = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(cj)
     )
 
+    def get_csrf_cookie():
+        for cookie in cj:
+            if cookie.name == "emg_csrf" and cookie.value:
+                return urllib.parse.unquote(cookie.value)
+        return ""
+
     def req(method, path, body=None, headers=None, raw=False, allow_err=False):
         hdrs = {"User-Agent": "Mozilla/5.0", "Origin": BASE, "Referer": BASE + "/"}
+        if method.upper() not in ("GET", "HEAD", "OPTIONS"):
+            csrf_token = get_csrf_cookie()
+            if csrf_token:
+                hdrs["X-CSRF-TOKEN"] = csrf_token
         hdrs.update(headers or {})
         data = json.dumps(body).encode("utf-8") if body is not None else None
         if data is not None:
@@ -40,18 +72,20 @@ def make_client(email, password):
             body_txt = e.read().decode("utf-8", errors="replace")
             if allow_err:
                 return e.code, body_txt
-            print(f"HTTP {e.code} on {method} {path}: {body_txt}", flush=True)
+            log_line(f"HTTP {e.code} on {method} {path}: {body_txt}")
             raise
 
-    _, csrf_data = req("GET", "/api/account/csrf")
-    token = csrf_data.get("token") or csrf_data.get("csrfToken") or ""
-    st, _ = req(
-        "POST",
-        "/api/account/login",
-        {"email": email, "password": password},
-        headers={"X-CSRF-TOKEN": token},
-    )
-    assert st == 200, f"Login failed for {email}: {st}"
+    st_csrf1, _ = req("GET", "/api/account/csrf")
+    assert st_csrf1 == 200, f"Initial /api/account/csrf failed: {st_csrf1}"
+    assert get_csrf_cookie(), "Expected emg_csrf cookie after initial GET /api/account/csrf"
+
+    st_login, _ = req("POST", "/api/account/login", {"email": email, "password": password})
+    assert st_login == 200, f"Login failed for {email}: {st_login}"
+
+    st_csrf2, _ = req("GET", "/api/account/csrf")
+    assert st_csrf2 == 200, f"Post-login /api/account/csrf failed: {st_csrf2}"
+    token = get_csrf_cookie()
+    assert token, f"Expected non-empty emg_csrf cookie after post-login GET /api/account/csrf for {email}"
     return req, token
 
 
@@ -59,9 +93,10 @@ def d2(v):
     return Decimal(str(v)).quantize(Decimal("0.01"))
 
 
-req, csrf = make_client(ADMIN_EMAIL, ADMIN_PASS)
-H = {"X-CSRF-TOKEN": csrf}
-print("PASS [1]: Authenticated to Release EMG.WebApi on PG16 (upgraded 50 -> 51)", flush=True)
+def run_acceptance():
+    req, csrf = make_client(ADMIN_EMAIL, ADMIN_PASS)
+    H = {"X-CSRF-TOKEN": csrf}
+    log_line("PASS [1]: Authenticated to Release EMG.WebApi on PG16 (upgraded 50 -> 51) with valid emg_csrf double-submit token")
 
 # ---------------------------------------------------------------------------
 # 2. SYNTHETIC ORABY PROJECT 84 HISTORICAL PRESERVATION + LIQUIDITY FIX

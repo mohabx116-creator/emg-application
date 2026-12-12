@@ -44,10 +44,8 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
             throw new TransactionValidationException(["إعادة التخصيص تتطلب التزامًا مستهدفًا."]);
         if (request.ResolutionType == "reallocation")
             await ReallocateAsync(type, entityId, source.Value, request, ct);
-        if (request.ResolutionType == "refund" && request.DirectOwnerRecipient && request.ReceivingCustodianId is not null)
-            throw new TransactionValidationException(["الدفع المباشر للمالك لا يجمع بين مستلم عهدة ومتلقي مباشر."]);
-        if (request.ReceivingCustodianId is int custodian && !await CustodyTransferReader.EligibleAsync(db, source.Value.ProjectId.Value, custodian, ct))
-            throw new TransactionValidationException(["المستلم ليس أمين عهدة مؤهلًا لهذا المشروع."]);
+        if (request.ReceivingCustodianId is not null)
+            throw new TransactionValidationException(["تم إلغاء عهدة المهندس؛ يُسجل الاسترداد إما إلى رصيد المشروع أو مباشرة إلى المالك."]);
 
         var resolution = new FinancialResolution
         {
@@ -216,8 +214,8 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
             {
                 if (paymentIndex >= payments.Count) throw new TransactionValidationException(["حل الإلغاء يتجاوز الدفعات الفعلية."]);
                 var applied = Math.Min(left, paymentRemaining);
-                if (item.ResolutionType == "refund" && item.ReceivingCustodianId is int custodian && !await CustodyTransferReader.EligibleAsync(db, supply.ProjectId, custodian, ct))
-                    throw new TransactionValidationException(["مستلم refund ليس أمين عهدة مؤهلًا للمشروع."]);
+                if (item.ReceivingCustodianId is not null)
+                    throw new TransactionValidationException(["تم إلغاء عهدة المهندس؛ يُسجل الاسترداد إما إلى رصيد المشروع أو مباشرة إلى المالك."]);
                 var resolution = new FinancialResolution
                 {
                     OriginalPaymentEntityType = "supplier-payment", OriginalPaymentEntityId = payments[paymentIndex].Id, ProjectId = supply.ProjectId,
@@ -279,7 +277,7 @@ public sealed class FinancialResolutionService(EmgDbContext db) : IFinancialReso
             {
                 if (paymentIndex >= payments.Count) throw new TransactionValidationException(["حل الإلغاء يتجاوز الدفعات الفعلية."]);
                 var applied = Math.Min(left, paymentRemaining);
-                if (item.ResolutionType == "refund" && item.ReceivingCustodianId is int custodian && !await CustodyTransferReader.EligibleAsync(db, statement.ProjectId, custodian, ct)) throw new TransactionValidationException(["مستلم refund ليس أمين عهدة مؤهلًا للمشروع."]);
+                if (item.ReceivingCustodianId is not null) throw new TransactionValidationException(["تم إلغاء عهدة المهندس؛ يُسجل الاسترداد إما إلى رصيد المشروع أو مباشرة إلى المالك."]);
                 var resolution = new FinancialResolution { OriginalPaymentEntityType = "contractor-payment", OriginalPaymentEntityId = payments[paymentIndex].Id, ProjectId = statement.ProjectId, PartyType = "contractor", PartyId = statement.ContractorId, Currency = statement.Currency, ResolutionType = item.ResolutionType, Amount = applied, RemainingAmount = item.ResolutionType == "credit" ? applied : 0m, ReceivingCustodianId = item.ReceivingCustodianId, RecipientType = item.DirectOwnerRecipient ? "direct-owner" : item.ReceivingCustodianId is null ? "office" : "engineer", Reference = item.Reference?.Trim(), Reason = item.Reason.Trim(), Evidence = item.Evidence, ResolutionDate = NormalizeResolutionDate(item.ResolutionDate), CreatedByUserId = userId };
                 db.FinancialResolutions.Add(resolution); if (item.ResolutionType == "credit") creditResolution ??= resolution; if (item.ResolutionType == "refund") refundTotal += applied; else creditTotal += applied;
                 left -= applied; paymentRemaining -= applied;

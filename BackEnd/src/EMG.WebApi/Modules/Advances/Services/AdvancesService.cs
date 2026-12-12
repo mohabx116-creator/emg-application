@@ -35,25 +35,22 @@ public sealed partial class AdvancesService(EmgDbContext db, ISuppliersService? 
         var project = await db.Projects.FirstOrDefaultAsync(item => item.Id == request.ProjectId, cancellationToken);
         var currency = (request.Currency ?? "EGP").Trim().ToUpperInvariant();
         var normalizedCustody = string.IsNullOrWhiteSpace(request.ReceivingCustody) ? null : request.ReceivingCustody.Trim();
-        var receivingCustody = normalizedCustody ?? "office";
-        var receivingCustodyBasis = normalizedCustody is null ? "policy_default" : "explicit";
+        if (normalizedCustody is not null and not "office" || request.ReceivingCustodianId.HasValue)
+            return null;
+        var receivingCustody = "office";
+        var receivingCustodyBasis = "policy_default";
         var reference = string.IsNullOrWhiteSpace(request.Reference) ? null : request.Reference.Trim();
         var hasReference = !string.IsNullOrWhiteSpace(reference);
         if (project is null || request.Amount <= 0 || request.Amount > MaxPersistedAmount || currency is not ("EGP" or "USD")) return null;
-        if (receivingCustody is not ("office" or "engineer") ||
-            (receivingCustody == "engineer") != request.ReceivingCustodianId.HasValue ||
-            normalizedCustody != null && !hasReference ||
-            hasReference && reference!.Length > 150 || decimal.Round(request.Amount, 2) != request.Amount) return null;
+        if (hasReference && reference!.Length > 150 || decimal.Round(request.Amount, 2) != request.Amount) return null;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await EMG.Api.Modules.Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, request.ProjectId, cancellationToken);
-        if (request.ReceivingCustodianId is int recipient && !await db.UserProjectAssignments.AnyAsync(a =>
-            a.ProjectId == request.ProjectId && a.UserId == recipient && a.User.IsActive && a.IsActive && a.IsCustodian, cancellationToken)) return null;
         if (hasReference && await db.AdvancePayments.AnyAsync(p => p.ProjectId == request.ProjectId && p.Currency == currency &&
             p.Reference == reference, cancellationToken)) return null;
         var advance = new AdvancePayment
         {
             ProjectId = request.ProjectId, Currency = currency,
-            ReceivingCustody = receivingCustody, ReceivingCustodianId = request.ReceivingCustodianId,
+            ReceivingCustody = receivingCustody, ReceivingCustodianId = null,
             ReceivingCustodyBasis = receivingCustodyBasis,
             ClientName = string.IsNullOrWhiteSpace(request.ClientName) ? project.ClientName ?? string.Empty : request.ClientName.Trim(),
             PayerName = string.IsNullOrWhiteSpace(request.PayerName) ? project.PayerName ?? string.Empty : request.PayerName.Trim(),
@@ -304,16 +301,14 @@ public sealed partial class AdvancesService(EmgDbContext db, ISuppliersService? 
 
     private static Expression<Func<AdvancePayment, AdvanceSummary>> ToSummary() => item => new AdvanceSummary(
         item.Id, item.ProjectId, item.Project.Name, item.ClientName, item.PayerName, item.Amount, item.Currency,
-        item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount), item.Amount - item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount),
-        item.Amount - item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) > 0 ? item.Amount - item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) : 0,
-        item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) - item.Amount > 0 ? item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) - item.Amount : 0,
-        item.Amount - item.Allocations.Where(allocation => allocation.Status == "فعّال").Sum(allocation => allocation.Amount) < 0 ? "تجاوز التخصيص" : "مسجلة",
+        0m, item.Amount, item.Amount, 0m,
+        item.Status,
         item.PaymentDate, item.PaymentMethod, item.Reference ?? string.Empty, item.Status, item.Notes ?? string.Empty)
         {
-            ReceivingCustody = item.ReceivingCustody,
-            ReceivingCustodianId = item.ReceivingCustodianId,
-            ReceivingCustodyBasis = item.ReceivingCustodyBasis,
-            LinkedSettlementAmount = item.Allocations.Where(allocation => allocation.Status == "فعّال" && (allocation.SupplierPaymentId != null || allocation.ContractorPaymentId != null || allocation.SiteMovementSettlementId != null)).Sum(allocation => allocation.Amount),
-            LegacyAllocatedAmount = item.Allocations.Where(allocation => allocation.Status == "فعّال" && allocation.SupplierPaymentId == null && allocation.ContractorPaymentId == null && allocation.SiteMovementSettlementId == null).Sum(allocation => allocation.Amount)
+            ReceivingCustody = "office",
+            ReceivingCustodianId = null,
+            ReceivingCustodyBasis = "policy_default",
+            LinkedSettlementAmount = 0m,
+            LegacyAllocatedAmount = 0m
         };
 }

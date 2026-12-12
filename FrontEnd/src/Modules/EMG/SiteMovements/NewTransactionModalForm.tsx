@@ -1099,9 +1099,8 @@ export default function NewTransactionModalForm({
                     onChange={(e) => updateHeader('paymentSource', e.target.value as InvoiceHeaderForm['paymentSource'])}
                     sx={pillInputSx}
                   >
-                    <MenuItem value="مكتب">مكتب (عهدة المكتب)</MenuItem>
-                    <MenuItem value="مهندس">مهندس (عهدة مهندس الموقع)</MenuItem>
-                    <MenuItem value="مالك مباشر">مالك مباشر (دفع مباشر من المالك)</MenuItem>
+                    <MenuItem value="مكتب">من دفعات المشروع</MenuItem>
+                    <MenuItem value="مالك مباشر">دفع المالك مباشرة</MenuItem>
                   </TextField>
                 )}
 

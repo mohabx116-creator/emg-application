@@ -61,7 +61,6 @@ import { invalidateEmgFinancialCaches } from 'hooks/useEmgData';
 import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
 import { getLocalIsoDate } from 'utils/emgFormatting';
 import { formatFinancialAmount } from '../FinancialSummary';
-import PayingCustodian from '../PayingCustodian';
 import { APPROVED_WORK_CATEGORIES } from '../SiteMovements/NewTransactionModalForm';
 
 export const PREDEFINED_OPERATION_UNITS = [
@@ -159,8 +158,7 @@ export default function UnifiedOperationModal({
   const [recipient, setRecipient] = useState('');
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('credit');
   const [partialPaidAmount, setPartialPaidAmount] = useState('');
-  const [paymentSource, setPaymentSource] = useState<'مكتب' | 'مهندس' | 'مالك مباشر'>('مكتب');
-  const [payingCustodianId, setPayingCustodianId] = useState<number | null>(null);
+  const [paymentSource, setPaymentSource] = useState<'مكتب' | 'مالك مباشر'>('مكتب');
 
   // Optional technical details (collapsed by default)
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -578,9 +576,6 @@ export default function UnifiedOperationModal({
           notes: details.trim() || null,
           movementDescription: description.trim(),
           paymentSource,
-          ...(paymentMode !== 'credit' && paymentSource === 'مهندس'
-            ? { custody: { payingCustodianId, financedAmount: 0 } }
-            : {}),
           expenseCategory: workCategory.trim() || 'خامات',
           details: details.trim() || null
         });
@@ -643,7 +638,6 @@ export default function UnifiedOperationModal({
                 paymentDate: operationDate,
                 paymentMethod: 'نقدي',
                 paymentSource,
-                ...(paymentSource === 'مهندس' ? { custody: { payingCustodianId, financedAmount: 0 } } : {}),
                 reference: reference.trim() || null,
                 notes: details.trim() || null,
                 currency
@@ -1337,24 +1331,18 @@ export default function UnifiedOperationModal({
                       />
                     )}
                     {paymentMode !== 'credit' && (
-                      <>
-                        <TextField
-                          select
-                          fullWidth
-                          size="small"
-                          label="مصدر الدفع"
-                          value={paymentSource}
-                          onChange={(e) => setPaymentSource(e.target.value as 'مكتب' | 'مهندس' | 'مالك مباشر')}
-                          sx={pillInputSx}
-                        >
-                          <MenuItem value="مكتب">مكتب (عهدة المكتب)</MenuItem>
-                          <MenuItem value="مهندس">مهندس (عهدة مهندس الموقع)</MenuItem>
-                          <MenuItem value="مالك مباشر">مالك مباشر (دفع مباشر من المالك)</MenuItem>
-                        </TextField>
-                        {paymentSource === 'مهندس' && (
-                          <PayingCustodian projectId={Number(selectedProjectId)} value={payingCustodianId} change={setPayingCustodianId} />
-                        )}
-                      </>
+                      <TextField
+                        select
+                        fullWidth
+                        size="small"
+                        label="مصدر الدفع"
+                        value={paymentSource}
+                        onChange={(e) => setPaymentSource(e.target.value as 'مكتب' | 'مالك مباشر')}
+                        sx={pillInputSx}
+                      >
+                        <MenuItem value="مكتب">من دفعات المشروع</MenuItem>
+                        <MenuItem value="مالك مباشر">دفع المالك مباشرة</MenuItem>
+                      </TextField>
                     )}
                   </Stack>
                 ) : (

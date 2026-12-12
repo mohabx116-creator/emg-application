@@ -21,11 +21,11 @@ import {
   useMediaQuery,
   useTheme
 } from '@mui/material';
-import { createEmgFinancialResolution, getReceivingCustodians } from 'api/emg';
+import { createEmgFinancialResolution } from 'api/emg';
 import { formatEmgMoney } from 'utils/emgFormatting';
 
 export type FinancialResolutionOption = 'refund' | 'credit' | 'reversal' | 'reallocation';
-export type RefundRecipientKind = 'office' | 'engineer' | 'direct-owner';
+export type RefundRecipientKind = 'office' | 'direct-owner';
 
 export type ReallocationTargetOption = {
   id: number;
@@ -109,10 +109,7 @@ export default function FinancialResolutionDialog({
   const [reason, setReason] = useState('');
   const [reference, setReference] = useState('');
   const [recipientKind, setRecipientKind] = useState<RefundRecipientKind>('office');
-  const [receivingCustodianId, setReceivingCustodianId] = useState<string>('');
   const [targetEntityId, setTargetEntityId] = useState<string>('');
-  const [custodians, setCustodians] = useState<Array<{ id: number; displayName: string }>>([]);
-  const [loadingCustodians, setLoadingCustodians] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -123,32 +120,9 @@ export default function FinancialResolutionDialog({
     setReason('');
     setReference('');
     setRecipientKind('office');
-    setReceivingCustodianId('');
     setTargetEntityId('');
     setError('');
   }, [open, entityId, paymentAmount]);
-
-  useEffect(() => {
-    if (!open || !projectId) {
-      setCustodians([]);
-      return;
-    }
-    let active = true;
-    setLoadingCustodians(true);
-    getReceivingCustodians(projectId)
-      .then((list) => {
-        if (active) setCustodians(Array.isArray(list) ? list : []);
-      })
-      .catch(() => {
-        if (active) setCustodians([]);
-      })
-      .finally(() => {
-        if (active) setLoadingCustodians(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [open, projectId]);
 
   useEffect(() => {
     if (resolutionType === 'reversal') {
@@ -179,9 +153,6 @@ export default function FinancialResolutionDialog({
     if (numericAmount - paymentAmount > 0.001) {
       return `المبلغ يتجاوز قيمة الدفعة الأصلية (${formatEmgMoney(paymentAmount, currency)}).`;
     }
-    if (resolutionType === 'refund' && recipientKind === 'engineer' && !receivingCustodianId) {
-      return 'اختر المهندس المؤهل الذي استلم المبلغ فعليًا.';
-    }
     if (resolutionType === 'reallocation') {
       if (eligibleTargets.length === 0) {
         return `لا يوجد ${targetEntityLabel} مؤهل بنفس الطرف والمشروع والعملة لإعادة التخصيص عليه.`;
@@ -198,8 +169,6 @@ export default function FinancialResolutionDialog({
     resolutionType,
     paymentAmount,
     currency,
-    recipientKind,
-    receivingCustodianId,
     eligibleTargets.length,
     targetEntityLabel,
     selectedTarget
@@ -228,9 +197,6 @@ export default function FinancialResolutionDialog({
         if (recipientKind === 'direct-owner') {
           payload.directOwnerRecipient = true;
           payload.receivingCustodianId = null;
-        } else if (recipientKind === 'engineer') {
-          payload.directOwnerRecipient = false;
-          payload.receivingCustodianId = Number(receivingCustodianId);
         } else {
           payload.directOwnerRecipient = false;
           payload.receivingCustodianId = null;
@@ -332,47 +298,15 @@ export default function FinancialResolutionDialog({
                 </Typography>
                 <RadioGroup
                   value={recipientKind}
-                  onChange={(e) => {
-                    const next = e.target.value as RefundRecipientKind;
-                    setRecipientKind(next);
-                    if (next !== 'engineer') setReceivingCustodianId('');
-                  }}
+                  onChange={(e) => setRecipientKind(e.target.value as RefundRecipientKind)}
                 >
-                  <FormControlLabel value="office" control={<Radio size="small" />} label="المكتب" />
-                  <FormControlLabel
-                    value="engineer"
-                    control={<Radio size="small" />}
-                    label="مهندس مؤهل لاستلام عهدة المشروع"
-                  />
+                  <FormControlLabel value="office" control={<Radio size="small" />} label="رصيد دفعات المشروع (المكتب)" />
                   <FormControlLabel value="direct-owner" control={<Radio size="small" />} label="المالك مباشرة" />
                 </RadioGroup>
 
-                {recipientKind === 'engineer' && (
-                  <FormControl fullWidth size="small" sx={{ mt: 1 }} required>
-                    <InputLabel>المهندس المستلم للعهدة</InputLabel>
-                    <Select
-                      label="المهندس المستلم للعهدة"
-                      value={receivingCustodianId}
-                      onChange={(e) => setReceivingCustodianId(String(e.target.value))}
-                      disabled={loadingCustodians}
-                    >
-                      {custodians.length === 0 && (
-                        <MenuItem value="" disabled>
-                          {loadingCustodians ? 'جاري تحميل أمناء العهدة...' : 'لا يوجد مهندس مؤهل لاستلام العهدة في هذا المشروع'}
-                        </MenuItem>
-                      )}
-                      {custodians.map((c) => (
-                        <MenuItem key={c.id} value={String(c.id)}>
-                          {c.displayName}
-                        </MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                )}
-
                 {recipientKind === 'direct-owner' && (
                   <Alert severity="info" sx={{ mt: 1 }}>
-                    سيتم تسجيل عودة المبلغ مباشرة إلى المالك دون إضافته إلى عهدة المكتب أو المهندس.
+                    سيتم تسجيل عودة المبلغ مباشرة إلى المالك دون إضافته إلى رصيد دفعات المشروع.
                   </Alert>
                 )}
               </Box>

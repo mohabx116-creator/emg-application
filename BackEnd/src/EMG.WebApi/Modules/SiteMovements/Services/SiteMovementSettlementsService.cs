@@ -74,8 +74,8 @@ public sealed class SiteMovementSettlementsService(EmgDbContext db) : ISiteMovem
         var projectId = movements[0].ProjectId;
         var currency = NormalizeCurrency(request.Currency ?? movements[0].Currency);
         if (request.Amount <= 0) throw new SiteMovementSettlementException("قيمة التسوية يجب أن تكون أكبر من صفر.");
-        if (request.PaymentSource is not ("مكتب" or "مالك مباشر" or "مهندس"))
-            throw new SiteMovementSettlementException("مصدر التسوية غير مدعوم.");
+        if (request.PaymentSource is not ("مكتب" or "مالك مباشر"))
+            throw new SiteMovementSettlementException("مصدر التسوية غير مدعوم. اختر «من دفعات المشروع» أو «دفع المالك مباشرة».");
         await Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, projectId, cancellationToken);
         try { await PaymentCustodyGuard.ValidateAsync(db, projectId, currency, request.PaymentSource, request.Amount, request.Custody, cancellationToken); }
         catch (InvalidOperationException ex) { throw new SiteMovementSettlementException(ex.Message); }

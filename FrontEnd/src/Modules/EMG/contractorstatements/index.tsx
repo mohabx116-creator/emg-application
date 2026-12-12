@@ -200,7 +200,7 @@ export default function ContractorStatements({
   const [paymentSourceKey, setPaymentSourceKey] = useState<string>('');
   const [paymentAmount, setPaymentAmount] = useState('');
   const [payingId, setPayingId] = useState<number | null>(null);
-  const [paymentSource, setPaymentSource] = useState<'مكتب' | 'مالك مباشر' | 'مهندس'>('مكتب');
+  const [paymentSource, setPaymentSource] = useState<'مكتب' | 'مالك مباشر'>('مكتب');
   const [paymentDate, setPaymentDate] = useState(getLocalIsoDate());
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('نقدي');
@@ -610,16 +610,13 @@ export default function ContractorStatements({
         paymentMethod,
         reference: paymentReference.trim() || null,
         paymentSource,
-        ...(paymentSource === 'مهندس' ? { custody: { payingCustodianId: payingId, financedAmount: 0 } } : {}),
-        notes: paymentSource === 'مالك مباشر' ? 'تخليص حساب' : paymentSource === 'مهندس' ? 'دفعة عهدة مهندس للمقاول' : 'دفعة مكتب للمقاول'
+        notes: paymentSource === 'مالك مباشر' ? 'تخليص حساب' : 'دفعة من دفعات المشروع للمقاول'
       });
       setPaymentOpen(false);
       setMessage(
         paymentSource === 'مالك مباشر'
           ? 'تم تسجيل دفع مباشر من المالك وربطه بحساب المقاول وتحديث الأرصدة.'
-          : paymentSource === 'مهندس'
-            ? 'تم تسجيل دفعة المقاول من عهدة المهندس وتحديث الأرصدة.'
-            : 'تم تسجيل دفعة المقاول من المكتب وتحديث الأرصدة.'
+          : 'تم تسجيل دفعة المقاول من دفعات المشروع وتحديث الأرصدة.'
       );
       await invalidateEmgFinancialCaches().catch(() => undefined);
       await load(true);
@@ -726,7 +723,7 @@ export default function ContractorStatements({
   const handlePaymentResolutionSuccess = async (result: FinancialResolutionSuccess) => {
     const successText =
       result.resolutionType === 'refund'
-        ? 'تم تسجيل استرداد المبلغ وتحديث حساب المقاول والعهدة.'
+        ? 'تم تسجيل استرداد المبلغ وتحديث حساب المقاول ورصيد المشروع.'
         : result.resolutionType === 'credit'
           ? 'تم تسجيل المبلغ كرصيد متاح لدى المقاول ويمكن تطبيقه على كشف آخر.'
           : result.resolutionType === 'reversal'
@@ -1498,13 +1495,10 @@ export default function ContractorStatements({
             </FormControl>
             <FormControl fullWidth size="small">
               <InputLabel>مصدر الدفع</InputLabel>
-              <Select value={paymentSource} label="مصدر الدفع" onChange={(e) => setPaymentSource(e.target.value as 'مكتب' | 'مالك مباشر' | 'مهندس')}>
-                <MenuItem value="مكتب">المكتب</MenuItem>
-                <MenuItem value="مالك مباشر">المالك مباشرة</MenuItem>
-                <MenuItem value="مهندس">عهدة مهندس</MenuItem>
+              <Select value={paymentSource} label="مصدر الدفع" onChange={(e) => setPaymentSource(e.target.value as 'مكتب' | 'مالك مباشر')}>
+                <MenuItem value="مكتب">من دفعات المشروع</MenuItem>
               </Select>
             </FormControl>
-            {paymentSource === 'مهندس' && <PayingCustodian projectId={Number(paymentProjectId)} value={payingId} change={setPayingId} />}
             <TextField
               fullWidth
               required
@@ -1518,13 +1512,8 @@ export default function ContractorStatements({
             />
             <TextField fullWidth size="small" type="date" label="تاريخ الدفع" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} InputLabelProps={{ shrink: true }} />
             <TextField fullWidth size="small" label="المرجع" value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} />
-            <TextField fullWidth size="small" label="طريقة الدفع" value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} />
             <Alert severity="info">
-              {paymentSource === 'مالك مباشر'
-                ? 'الدفع المباشر من المالك يُحتسب كتمويل مالك ولا يخصم من النقدية المكتبية.'
-                : paymentSource === 'مهندس'
-                  ? 'الدفع من عهدة المهندس يخصم من رصيد عهدة المهندس ولا يزيد تمويل المالك.'
-                  : 'الدفع من المكتب يخصم من النقدية المكتبية ولا يزيد تمويل المالك.'}
+              الدفع من دفعات المشروع يُخصم مباشرة من الرصيد المتاح للصرف بالمشروع.
             </Alert>
           </Stack>
         </DialogContent>
@@ -1930,4 +1919,3 @@ export default function ContractorStatements({
     </Box>
   );
 }
-import PayingCustodian from '../PayingCustodian';

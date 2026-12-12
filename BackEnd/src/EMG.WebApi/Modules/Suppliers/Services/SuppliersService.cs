@@ -529,6 +529,8 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             if (invoice.SiteMovement != null) invoice.SiteMovement.IsPaid = request.Amount == total - paid;
         }
         var normalizedSource = NormalizePaymentSource(request.PaymentSource);
+        if (normalizedSource == "مكتب" && effectiveProjectId is null)
+            throw new InvalidOperationException("يجب تحديد المشروع عند الدفع من دفعات المشروع.");
         if (effectiveProjectId is int paymentProject)
         {
             await Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, paymentProject, cancellationToken);
@@ -581,9 +583,9 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
     private static string NormalizePaymentSource(string? source) => source?.Trim() switch
     {
         "مالك مباشر" => "مالك مباشر",
-        "مهندس" => "مهندس",
         null or "" or "مكتب" => "مكتب",
-        _ => throw new InvalidOperationException("مصدر الدفع غير مدعوم. اختر المكتب أو المالك مباشرة.")
+        "مهندس" => throw new InvalidOperationException("عهدة المهندس غير مفعّلة في النظام المالي الحالي. اختر «من دفعات المشروع» أو «دفع المالك مباشرة»."),
+        _ => throw new InvalidOperationException("مصدر الدفع غير مدعوم. اختر «من دفعات المشروع» أو «دفع المالك مباشرة».")
     };
 
     private static string? NormalizePaymentNotes(string? notes, string? source) =>

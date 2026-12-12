@@ -31,8 +31,11 @@ export type FinancialSummaryValues = {
   cashBalance: number | null | undefined;
   cashBalanceStatus?: string | null;
   unresolved?: boolean;
+  worksLabel?: string;
+  paymentsLabel?: string;
   balanceLabel?: string;
   balanceContext?: string;
+  hideBalanceStatus?: boolean;
   /** 'grid' = 3-column horizontal cards (Dashboard / Project Overview), 'stacked' = vertical wide cards (Section view), 'compact' = inline 3-column strip (Project / Section cards) */
   layout?: 'grid' | 'stacked' | 'compact';
   title?: string;
@@ -48,8 +51,11 @@ export default function FinancialSummary({
   layout = 'grid',
   title,
   subtitle,
+  worksLabel,
+  paymentsLabel,
   balanceLabel,
-  balanceContext
+  balanceContext,
+  hideBalanceStatus
 }: FinancialSummaryValues) {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
@@ -57,7 +63,7 @@ export default function FinancialSummary({
   const hasMissing = cashBalance == null || !Number.isFinite(cashBalance);
   const safeBalance = cashBalance ?? 0;
   const statusLabel = hasMissing ? 'رصيد العميل غير محدد' : resolveCashBalanceStatus(safeBalance, cashBalanceStatus);
-  const balanceSubtitle = balanceContext ? `${balanceContext} · ${statusLabel}` : statusLabel;
+  const balanceSubtitle = hideBalanceStatus ? balanceContext : balanceContext ? `${balanceContext} · ${statusLabel}` : statusLabel;
 
   const balanceColors = hasMissing
     ? {
@@ -166,7 +172,7 @@ export default function FinancialSummary({
   const cards = [
     {
       key: 'works',
-      label: 'إجمالي الأعمال',
+      label: worksLabel || 'إجمالي الأعمال',
       value: formatFinancialAmount(totalWorks),
       showCurrency: totalWorks != null,
       subtitle: undefined as string | undefined,
@@ -177,7 +183,7 @@ export default function FinancialSummary({
     },
     {
       key: 'payments',
-      label: 'إجمالي دفعات تمويل الأعمال',
+      label: paymentsLabel || 'إجمالي دفعات تمويل الأعمال',
       value: formatFinancialAmount(totalPayments),
       showCurrency: totalPayments != null,
       subtitle: undefined as string | undefined,
