@@ -320,6 +320,10 @@ const MainRoutes = {
       path: '/emg/attendance',
       element: emgGuard(['attendance.manage', 'attendance.view'], <EmgAttendance />)
     },
+    {
+      path: '/emg/gps-attendance',
+      element: emgGuard(['attendance.manage', 'attendance.view'], <Pro10Attendance />)
+    },
     { path: '/emg/notifications', element: emgGuard(['notifications.view'], <EmgNotifications />) },
     { path: '/emg/profile', element: <EmgProfile /> },
     { path: '/emg/users', element: emgGuard(['users.view', 'users.manage'], <EmgUsers />) },
