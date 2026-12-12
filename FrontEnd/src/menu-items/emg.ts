@@ -110,6 +110,15 @@ export const emgEmployeesGroup: NavItemType = {
   type: 'group',
   children: [
     {
+      id: 'emg-gps-attendance',
+      title: 'الحضور والانصراف GPS',
+      type: 'item',
+      url: '/emg/gps-attendance',
+      icon: IconMapPin,
+      breadcrumbs: false,
+      requiredPermissions: ['attendance.view', 'attendance.manage']
+    },
+    {
       id: 'emg-attendance',
       title: 'الحضور والانصراف',
       type: 'item',
