@@ -9,7 +9,7 @@ import {
   IconFileDescription,
   IconFileUpload,
   IconSettings,
-  IconTimeline,
+  IconTimeline,\n  IconMapPin,
   IconTruckDelivery,
   IconUserShield,
   IconUsers
