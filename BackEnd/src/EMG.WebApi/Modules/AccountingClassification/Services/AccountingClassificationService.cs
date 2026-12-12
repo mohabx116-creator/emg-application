@@ -25,24 +25,24 @@ public sealed class AccountingClassificationService(EmgDbContext db) : IAccounti
             .Select(item => new RawLine("site-movement", item.Id, item.TotalAmount, item.Status, item.Reference, item.ExpenseCategory, item.Reference, item.MovementDate, item.PaidTo, item.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(siteMovements.Select(item => Resolve(item, AccountingClassificationCode.SiteExpense, "حركة موقع معتمدة كمصروف موقع")));
         var excavations = await db.ExcavationRecords.AsNoTracking().Where(item => item.ProjectId == projectId)
-            .Select(item => new RawLine("excavation", item.Id, item.TotalAmount, item.Status, item.Notes, item.AccountCategory, item.Notes, item.ExcavationDate, item.Supplier == null ? null : item.Supplier.Name)).ToListAsync(cancellationToken);
+            .Select(item => new RawLine("excavation", item.Id, item.TotalAmount, item.Status, item.Notes, item.AccountCategory, item.Notes, item.ExcavationDate, item.Supplier == null ? null : item.Supplier.Name, item.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(excavations.Select(item => Resolve(item, AccountingClassificationCode.Excavation, "سجل حفر")));
 
-        var concrete = await db.ConcreteRecords.AsNoTracking().Where(item => item.ProjectId == projectId).Select(item => new RawLine("concrete", item.Id, item.TotalAmount, item.Status, item.Notes, item.AccountCategory, item.Notes, item.PourDate, item.Supplier == null ? item.AccountCategory : item.Supplier.Name)).ToListAsync(cancellationToken);
+        var concrete = await db.ConcreteRecords.AsNoTracking().Where(item => item.ProjectId == projectId).Select(item => new RawLine("concrete", item.Id, item.TotalAmount, item.Status, item.Notes, item.AccountCategory, item.Notes, item.PourDate, item.Supplier == null ? item.AccountCategory : item.Supplier.Name, item.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(concrete.Select(ClassifyConcrete));
 
         var steel = await db.SteelRecords.AsNoTracking().Where(item => item.ProjectId == projectId)
-            .Select(item => new RawLine("steel", item.Id, item.TotalAmount, item.Status, item.Notes, item.AccountCategory, item.Notes, item.OperationDate, item.Supplier == null ? null : item.Supplier.Name)).ToListAsync(cancellationToken);
+            .Select(item => new RawLine("steel", item.Id, item.TotalAmount, item.Status, item.Notes, item.AccountCategory, item.Notes, item.OperationDate, item.Supplier == null ? null : item.Supplier.Name, item.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(steel.Select(item => Resolve(item, AccountingClassificationCode.Steel, "سجل توريد حديد")));
 
-        var finishing = await db.FinishingRecords.AsNoTracking().Where(item => item.ProjectId == projectId).Select(item => new RawLine("finishing", item.Id, item.TotalAmount, item.Status, item.Notes, item.AccountCategory, item.Notes, item.WorkDate, item.Supplier == null ? null : item.Supplier.Name)).ToListAsync(cancellationToken);
+        var finishing = await db.FinishingRecords.AsNoTracking().Where(item => item.ProjectId == projectId).Select(item => new RawLine("finishing", item.Id, item.TotalAmount, item.Status, item.Notes, item.AccountCategory, item.Notes, item.WorkDate, item.Supplier == null ? null : item.Supplier.Name, item.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(finishing.Select(ClassifyFinishing));
 
         var supplies = await db.SupplierSupplies.AsNoTracking().Where(item => item.ProjectId == projectId)
-            .Select(item => new RawLine(item.InvoiceId == null ? "supplier-supply-operational" : "supplier-supply", item.Id, item.TotalAmount, item.Status, item.Notes, item.SupplyType, item.Notes, item.SupplyDate, item.Supplier.Name)).ToListAsync(cancellationToken);
+            .Select(item => new RawLine(item.InvoiceId == null ? "supplier-supply-operational" : "supplier-supply", item.Id, item.TotalAmount, item.Status, item.Notes, item.SupplyType, item.Notes, item.SupplyDate, item.Supplier.Name, item.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(supplies.Select(item => Resolve(item, AccountingClassificationCode.SupplierSupply, "توريد مورد منفصل عن تكلفة العمل")));
         var supplierPayments = await db.SupplierPayments.AsNoTracking().Where(item => item.ProjectId == projectId)
-            .Select(item => new RawLine("supplier-payment", item.Id, item.Amount, item.Status, item.Notes, null, item.Notes, item.PaymentDate, item.Supplier.Name)).ToListAsync(cancellationToken);
+            .Select(item => new RawLine("supplier-payment", item.Id, item.Amount, item.Status, item.Notes, null, item.Notes, item.PaymentDate, item.Supplier.Name, item.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(supplierPayments.Select(item => Resolve(item, AccountingClassificationCode.SupplierPayment, "دفعة مورد منفصلة عن أصل التوريد")));
 
         var siteSettlements = await db.SiteMovementSettlements.AsNoTracking()
@@ -85,7 +85,7 @@ public sealed class AccountingClassificationService(EmgDbContext db) : IAccounti
         var siteReceipts = await db.SiteMovements.AsNoTracking().Where(item => item.ProjectId == projectId && item.MovementType == "وارد")
             .Select(item => new RawLine("site-receipt",item.Id,item.TotalAmount,item.Status,item.Reference,null,item.Description,item.MovementDate,item.PaidTo,item.Currency)).ToListAsync(cancellationToken);
         var directSupplier = await db.SupplierPayments.Where(p => p.ProjectId == projectId && p.PaymentSource == "مالك مباشر")
-            .Select(p => new RawLine("owner-supplier-payment",p.Id,p.Amount,p.Status,p.Notes,null,p.Notes,p.PaymentDate,p.Supplier.Name)).ToListAsync(cancellationToken);
+            .Select(p => new RawLine("owner-supplier-payment",p.Id,p.Amount,p.Status,p.Notes,null,p.Notes,p.PaymentDate,p.Supplier.Name, p.Currency)).ToListAsync(cancellationToken);
         var directContractor = await db.ContractorPayments.Where(p => p.ProjectId == projectId && p.Status != "ملغى" && p.PaymentSource == "مالك مباشر")
             .Select(p => new RawLine("owner-contractor-payment",p.Id,p.Amount,p.Status,p.Reference,null,p.Reference,p.PaymentDate,p.Contractor.Name,p.Currency)).ToListAsync(cancellationToken);
         lines.AddRange(siteReceipts.Concat(directSupplier).Concat(directContractor)

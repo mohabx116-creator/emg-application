@@ -540,6 +540,7 @@ export type EmgSupplierInvoice = {
   lines: Array<{ id: number; supplyId: number; description: string; unit: string; quantity: number; unitPrice: number; totalAmount: number }>;
 };
 export type EmgExcavation = {
+  currency?: string;
   id: number;
   projectId: number;
   projectName: string;

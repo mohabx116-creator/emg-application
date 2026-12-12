@@ -26,6 +26,7 @@ public sealed class AccountingClassificationTests
         await db.SaveChangesAsync();
         db.UserProjectAssignments.Add(new UserProjectAssignment { ProjectId = project.Id, UserId = user.Id });
         db.SiteMovements.Add(new SiteMovement { Project = project, TotalAmount = 100m, Status = "معتمد", Reference = "استيراد: Sheet1 صف 8" });
+        db.ExcavationRecords.Add(new ExcavationRecord { Project = project, Currency = "USD", TotalAmount = 20m, Status = "مرحّل" });
         db.ConcreteRecords.AddRange(
             new ConcreteRecord { Project = project, TotalAmount = 200m, Status = "معتمد", AccountCategory = "غير محدد", Notes = "استيراد: SheetConcrete صف 21" },
             new ConcreteRecord { Project = project, TotalAmount = 300m, Status = "معتمد", AccountCategory = "المحطة", Notes = "استيراد: SheetConcrete صف 22" });
@@ -41,7 +42,8 @@ public sealed class AccountingClassificationTests
         var preview = await new AccountingClassificationService(db).PreviewAsync(project.Id, user.Id, false, CancellationToken.None);
 
         Assert.NotNull(preview);
-        Assert.Equal(8, preview!.Lines.Count);
+        Assert.Equal(9, preview!.Lines.Count);
+        Assert.Contains(preview.Lines, x => x.EntityType == "excavation" && x.Amount == 20m && x.Currency == "USD");
         Assert.Equal(100m, Total(preview, AccountingClassificationCode.SiteExpense));
         Assert.Equal(300m, Total(preview, AccountingClassificationCode.ConcreteStation));
         Assert.Equal(400m, Total(preview, AccountingClassificationCode.Insulation));

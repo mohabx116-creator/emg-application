@@ -368,8 +368,8 @@ export default function EmgExcavation() {
                   badgeLabel={record.calculationMethod}
                   counterparty={record.supplierName || undefined}
                   quantityText={record.valuationBasis === 'direct_amount' || record.calculatedQuantity == null ? 'مقطوعية' : `${record.calculatedQuantity} ${record.unit}`}
-                  unitPriceText={record.valuationBasis === 'direct_amount' || record.unitPrice == null ? '—' : formatWorkMoney(record.unitPrice)}
-                  totalAmountText={formatWorkMoney(record.totalAmount)}
+                  unitPriceText={record.valuationBasis === 'direct_amount' || record.unitPrice == null ? '—' : formatWorkMoney(record.unitPrice, record.currency)}
+                  totalAmountText={formatWorkMoney(record.totalAmount, record.currency)}
                   status={record.status}
                   onOpenAttachments={() => setAttachmentTarget(record.id)}
                   onDelete={() => void deleteRecord(record)}
@@ -418,13 +418,13 @@ export default function EmgExcavation() {
                         <>
                           <Chip size="small" variant="outlined" label={`${record.calculatedQuantity} ${record.unit}`} sx={{ fontWeight: 600 }} />
                           <Typography variant="caption" color="text.secondary" display="block">
-                            سعر: {record.unitPrice != null ? formatWorkMoney(record.unitPrice) : '—'}
+                            سعر: {record.unitPrice != null ? formatWorkMoney(record.unitPrice, record.currency) : '—'}
                           </Typography>
                         </>
                       )}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                      {formatWorkMoney(record.totalAmount)}
+                      {formatWorkMoney(record.totalAmount, record.currency)}
                     </TableCell>
                     <TableCell align="center"><WorkStatusChip status={record.status} /></TableCell>
                     <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>

@@ -21,4 +21,4 @@ public sealed record ExcavationSummary(
     string Status,
     string Notes,
     int? ContractorId = null,
-    string ContractorName = "");
+    string ContractorName = "", string Currency = "EGP");

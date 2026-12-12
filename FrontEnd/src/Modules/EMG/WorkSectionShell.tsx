@@ -41,7 +41,7 @@ import useAuth from 'hooks/useAuth';
 import { hasPermission } from './roleAccess';
 
 const moneyFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
-export const formatWorkMoney = (value: number) => `${moneyFmt.format(value || 0)} ج.م`;
+export const formatWorkMoney = (value: number, currency = 'EGP') => `${moneyFmt.format(value || 0)} ${currency === 'EGP' ? 'ج.م' : currency}`;
 
 export const WORK_SECTION_TABS = [
   { key: 'movements', label: 'حركة الموقع اليومية', permission: 'site-movements.view' },

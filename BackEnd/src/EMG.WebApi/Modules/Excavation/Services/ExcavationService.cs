@@ -59,5 +59,5 @@ public sealed class ExcavationService(EmgDbContext db) : IExcavationService
         item.Id, item.ProjectId, item.Project.Name, item.SupplierId, item.Supplier == null ? string.Empty : item.Supplier.Name,
         item.AccountCategory, item.CalculationMethod, item.Length, item.Width, item.Depth, item.CalculatedQuantity, item.Unit, item.UnitPrice,
         item.TotalAmount, item.SoilType ?? string.Empty, item.Description, item.ExcavationDate, item.Status, item.Notes ?? string.Empty,
-        item.ContractorId, item.Contractor == null ? string.Empty : item.Contractor.Name);
+        item.ContractorId, item.Contractor == null ? string.Empty : item.Contractor.Name, item.Currency);
 }

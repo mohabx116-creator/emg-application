@@ -52,3 +52,42 @@ Evidence was collected from the existing authenticated production session on the
 ### Current gate status
 
 Excel export and read-only unresolved-record inspection are PASS. The live transaction matrix, after-each-operation API/database reconciliation, and cleanup are PARTIAL pending a safely isolated production project or an equivalent owner-approved isolation capability. Production remains unchanged by this checkpoint.
+
+## Production continuation — administrator, 2026-12-12
+
+The authenticated administrator created the isolated project REF05-PRODUCTION-TEST-20261212, ID 1124, with a 5% office fee and no user assignment. This supersedes the earlier account-specific project creation blocker.
+
+### Classification reconciliation in project 84
+
+The authenticated classification preview returned 124 EGP lines and seven unresolved posted finishing records. Their total of 254,014.58 EGP agrees with the saved export and report preview. A read-only PostgreSQL transaction verified all seven entity IDs, stored categories, descriptions, currencies and amounts. In ID order the source details are:
+
+| Finishing ID | Work recorded | Workbook reference in notes | EGP |
+|---|---|---|---:|
+| 10422 | White gypsum board for office ceilings | Gypsum R10 | 39,140.00 |
+| 10423 | Green gypsum board for bathroom ceilings | Gypsum R11 | 9,000.00 |
+| 10424 | Shadow gap for office ceilings | Gypsum R12 | 12,660.00 |
+| 10448 | 60×60 ceramic floor tiles | Flooring R10 | 45,695.00 |
+| 10449 | 120×60 porcelain floor tiles | Flooring R11 | 119,304.58 |
+| 10450 | Invoice for ceramic and porcelain installation materials | Empty | 27,850.00 |
+| 10451 | Invoice for remaining ceramic installation materials | Empty | 365.00 |
+
+ClassifyFinishing has no explicit mapping for the three stored categories (الجبس، الأرضيات، أعمال السيراميك والأرضيات). For the first five, the rebuild reference exists as free text and the parser returned an empty source sheet and null row. The other two have empty provenance text. All seven carry a diagnostic and are included in current unresolved totals. The review concerns classification. No edits were made to project 84.
+
+### Isolated live test evidence
+
+| Action in 1124 | Expected and observed | Evidence |
+|---|---|---|
+| EGP receipt 11835, REF05-20261212-EGP-1, Dec 12 | EGP available 0 → 1,000, USD 0 | Browser receipt and success message, liquidity API and read-only PostgreSQL |
+| USD receipt 11836, REF05-20261212-USD-1, Dec 12 | USD available 0 → 50, EGP remains 1,000 | First submit displayed Network Error. Database and authenticated USD API showed no posting before retry. Retry created one posted USD row. |
+| Final account after both receipts | EGP/USD receipts and cash 1,000/50, works 0/0, office fee 0/0, party liabilities 0/0 | GET /api/final-accounts/projects/1124 and both currency liquidity responses |
+
+Live operations, party settlements, reservations, cumulative refunds, cancellation dependencies, concurrent submissions, negative-input rejection and project closure require their own evidence. Prior disposable-environment results do not close these live gates.
+
+### Currency defect and reversal checkpoint
+
+- PASS — the application cancelled receipt 11835. EGP available returned from 1,000 to zero and the browser still showed 50 USD. Cancelling receipt 11836 restored both pools to zero. The database retained both rows as cancelled. The EGP reversal initially timed out and then returned a network error. Stored status was checked before retry.
+- PASS — the application rejected a 20 USD excavation funded from zero project liquidity, showing the available and requested amounts. The same form then posted an owner-paid, no-party, direct-amount excavation for 20 USD. Exactly one excavation row persisted (765) with its owner settlement (13).
+- PASS — the final account returned 20 USD works, 20 USD direct owner payments, zero actual owner receipts, zero office spending, zero liquidity, zero party liability and a 1 USD fee at 5%. EGP remained zero.
+- FAIL — the excavation list rendered the 20 USD row as 20 EGP. The classification API returned excavation 765 as 20 EGP and settlement 13 as 20 USD. PostgreSQL stored both in USD. The work classification projection omitted the stored currency, the excavation summary DTO omitted currency, and the work table formatter used a fixed EGP suffix. Report Builder filters on classification line currency. The historical 124-row EGP export remains accepted. A new XLSX containing this USD operation was not verified.
+- PASS — the full-operation cancellation changed both row 765 and its attributable settlement 13 to cancelled. The project final account returned zero works, receipts, liabilities and fees. Both currency liquidity endpoints returned zero. Administrator closure succeeded. A read-only database check confirmed project 1124 closed with zero active receipts, excavations or settlements. No supplier, contractor or reservation was created in this run.
+- OPEN — the isolated production project can be reopened by the administrator. Party credit and partial payments, repeated and excessive settlements, reservation lifecycle, partial returns and cumulative refunds, duplicate requests, negative amounts, invalid currency combinations, scoped-user access, concurrent settlements and the corrected live USD export remain outstanding. No further live release was made.
