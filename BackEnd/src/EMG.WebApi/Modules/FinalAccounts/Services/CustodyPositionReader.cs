@@ -26,7 +26,7 @@ internal static class CustodyPositionReader
             .Select(p => new { p.Currency, p.Amount });
         var suppliers = db.SupplierPayments
             .Where(p => p.ProjectId == projectId && p.PaymentSource == "مكتب" && EffectiveStatuses.Contains(p.Status))
-            .Select(p => new { Currency = "EGP", p.Amount });
+            .Select(p => new { p.Currency, p.Amount });
         var contractors = db.ContractorPayments
             .Where(p => p.ProjectId == projectId && p.PaymentSource == "مكتب" && EffectiveStatuses.Contains(p.Status))
             .Select(p => new { p.Currency, p.Amount });

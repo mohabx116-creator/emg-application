@@ -260,6 +260,13 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<int?>("CreatedByUserId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("EGP");
+
                     b.Property<string>("DeliveryNoteNumber")
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
@@ -796,6 +803,13 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<int?>("CreatedByUserId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("EGP");
+
                     b.Property<decimal?>("Depth")
                         .HasColumnType("numeric");
 
@@ -991,6 +1005,13 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     b.Property<int?>("CreatedByUserId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("EGP");
 
                     b.Property<string>("Description")
                         .IsRequired()
@@ -2344,6 +2365,13 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<int?>("CreatedByUserId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("EGP");
+
                     b.Property<string>("DeliveryNoteNumber")
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
@@ -2750,6 +2778,13 @@ namespace EMG.Infrastructure.Db.Migrations
                     b.Property<int?>("CreatedByUserId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("EGP");
+
                     b.Property<decimal>("FinancedAmount")
                         .HasColumnType("numeric");
 
@@ -2841,6 +2876,13 @@ namespace EMG.Infrastructure.Db.Migrations
 
                     b.Property<int?>("CreatedByUserId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("EGP");
 
                     b.Property<int?>("InvoiceId")
                         .HasColumnType("integer");

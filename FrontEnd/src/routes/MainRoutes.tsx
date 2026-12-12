@@ -22,6 +22,7 @@ const EmgConcrete = Loadable(lazy(() => import('Modules/EMG/Concrete')));
 const EmgSteel = Loadable(lazy(() => import('Modules/EMG/Steel')));
 const EmgFinishing = Loadable(lazy(() => import('Modules/EMG/Finishing')));
 const EmgExecutionMonitoring = Loadable(lazy(() => import('Modules/EMG/ExecutionMonitoring')));
+const EmgPartiesHub = Loadable(lazy(() => import('Modules/EMG/PartyAccounts/PartiesHubPage')));
 const EmgSuppliers = Loadable(lazy(() => import('Modules/EMG/Suppliers')));
 const EmgSupplierAccount = Loadable(lazy(() => import('Modules/EMG/PartyAccounts/SupplierAccountPage')));
 const EmgSupplierProjectAccount = Loadable(lazy(() => import('Modules/EMG/PartyAccounts/SupplierProjectAccountPage')));
@@ -276,6 +277,10 @@ const MainRoutes = {
     {
       path: '/emg/execution-monitoring',
       element: emgGuard(['execution-monitoring.view'], <ActiveProjectRedirect section="execution" />)
+    },
+    {
+      path: '/emg/parties',
+      element: emgGuard(['suppliers.manage', 'suppliers.view'], <EmgPartiesHub />)
     },
     {
       path: '/emg/suppliers',

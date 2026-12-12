@@ -8,6 +8,10 @@ import {
   Card,
   CardContent,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   FormControl,
   InputLabel,
   Link,
@@ -29,10 +33,10 @@ import {
   useMediaQuery,
   useTheme
 } from '@mui/material';
-import { IconArrowRight, IconDownload, IconRefresh, IconTrash } from '@tabler/icons-react';
+import { IconArrowRight, IconCash, IconDownload, IconRefresh, IconTrash } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
 import ConfirmDialog from 'ui-component/emg/ConfirmDialog';
-import OperationFinancialActions from 'ui-component/emg/OperationFinancialActions';
+import AttachmentGallery from 'ui-component/emg/AttachmentGallery';
 import useAuth from 'hooks/useAuth';
 import { hasPermission } from '../roleAccess';
 import { invalidateEmgFinancialCaches } from 'hooks/useEmgData';
@@ -41,9 +45,11 @@ import {
   downloadEmgProjectPartyAccountXlsx,
   getEmgProjectPartyAccount,
   type EmgPartyKind,
+  type EmgPartyTransactionRow,
   type EmgProjectPartyAccount
 } from 'api/emg';
 import PartyAccountSummaries from './PartyAccountSummaries';
+import UnifiedPartySettlementDialog from './UnifiedPartySettlementDialog';
 import {
   CURRENCY_LABELS,
   CURRENCY_OPTIONS,
@@ -116,6 +122,9 @@ export default function ProjectPartyAccountView({
   const navigate = useNavigate();
   const { user } = useAuth();
   const canCancel = hasPermission(user, 'transactions.cancel');
+  const canPay = hasPermission(user, 'suppliers.payments-create');
+  const [settleOpen, setSettleOpen] = useState(false);
+  const [selectedRow, setSelectedRow] = useState<EmgPartyTransactionRow | null>(null);
   const [pendingCancelRow, setPendingCancelRow] = useState<{ entityType: string; entityId: number } | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -130,8 +139,8 @@ export default function ProjectPartyAccountView({
   const [focusOnly, setFocusOnly] = useState(false);
   const highlightedRowRef = useRef<HTMLDivElement | HTMLTableRowElement | null>(null);
   const isSupplier = kind === 'supplier';
-  const listPath = isSupplier ? '/emg/suppliers' : '/emg/contractor-statements';
-  const listLabel = isSupplier ? 'الموردون' : 'حسابات المقاولين';
+  const listPath = isSupplier ? '/emg/parties?tab=suppliers' : '/emg/parties?tab=contractors';
+  const listLabel = isSupplier ? 'الموردون' : 'المقاولون';
   const partyPath = isSupplier ? `/emg/suppliers/${partyId}` : `/emg/contractors/${partyId}`;
   const partyLabel = isSupplier ? 'المورد' : 'المقاول';
   const categoryOptions = isSupplier ? SUPPLIER_CATEGORY_OPTIONS : CONTRACTOR_CATEGORY_OPTIONS;
@@ -333,6 +342,18 @@ export default function ProjectPartyAccountView({
           >
             {exporting ? 'جاري التصدير...' : 'تصدير Excel'}
           </Button>
+          {canPay && validAccount && validAccount.current.some((c) => c.outstandingLiability > 0) && (
+            <Button
+              variant="contained"
+              color="success"
+              size="small"
+              startIcon={<IconCash size={17} />}
+              onClick={() => setSettleOpen(true)}
+              sx={{ borderRadius: 2, fontWeight: 800 }}
+            >
+              دفع المستحقات
+            </Button>
+          )}
         </Stack>
       </Stack>
 
@@ -359,6 +380,35 @@ export default function ProjectPartyAccountView({
             completeness={validAccount.completeness}
             showRestricted={isSupplier}
           />
+          {validAccount.availableProjectLiquidity && validAccount.availableProjectLiquidity.length > 0 && (
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1.25 }}>
+              {validAccount.availableProjectLiquidity.map((liq) => (
+                <Chip
+                  key={liq.currency}
+                  size="small"
+                  color={liq.availableLiquidity > 0 ? 'success' : 'error'}
+                  variant="outlined"
+                  label={`المتاح للصرف بالمشروع (${liq.currency}): ${formatPartyMoney(liq.availableLiquidity, liq.currency)}`}
+                  sx={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}
+                />
+              ))}
+            </Stack>
+          )}
+          {validAccount.sectionBreakdown && validAccount.sectionBreakdown.length > 0 && (
+            <MainCard title="توزيع الأعمال حسب القسم" sx={{ borderRadius: 3, mt: 2 }}>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                {validAccount.sectionBreakdown.map((sec) => (
+                  <Chip
+                    key={`${sec.section}-${sec.currency}`}
+                    variant="outlined"
+                    color="primary"
+                    label={`${sec.section}: ${formatPartyMoney(sec.totalWorks, sec.currency)} (${sec.count})`}
+                    sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+                  />
+                ))}
+              </Stack>
+            </MainCard>
+          )}
         </Box>
       )}
 
@@ -383,6 +433,26 @@ export default function ProjectPartyAccountView({
           ) : (
             <Box>
               <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider', bgcolor: 'action.hover' }}>
+                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+                  {[
+                    { value: '', label: 'الكل' },
+                    { value: 'obligations', label: 'الأعمال' },
+                    { value: 'payments', label: 'المدفوعات' }
+                  ].map((pill) => (
+                    <Chip
+                      key={pill.value || 'all'}
+                      label={pill.label}
+                      clickable
+                      color={category === pill.value ? 'primary' : 'default'}
+                      variant={category === pill.value ? 'filled' : 'outlined'}
+                      onClick={() => {
+                        setCategory(pill.value);
+                        setPage(0);
+                      }}
+                      sx={{ fontWeight: 800 }}
+                    />
+                  ))}
+                </Stack>
                 <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.25} alignItems={{ xs: 'stretch', md: 'center' }} flexWrap="wrap" useFlexGap>
                   <TextField
                     size="small"
@@ -587,37 +657,23 @@ export default function ProjectPartyAccountView({
                               </Box>
                             </Stack>
                             {row.status !== 'ملغى' &&
+                              canCancel &&
                               ['supplier-invoice', 'supplier-supply', 'contractor-statement', 'site-movement', 'finishing', 'excavation', 'concrete', 'steel', 'supplier-reservation-delivery'].includes(
                                 row.sourceType
                               ) && (
                                 <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ pt: 0.75 }}>
-                                  {row.sourceType !== 'supplier-reservation-delivery' && row.obligationEffect > 0 && (
-                                    <OperationFinancialActions
-                                      projectId={projectId}
-                                      entityType={row.sourceType as any}
-                                      entityId={row.sourceId}
-                                      description={`${PARTY_SOURCE_TYPE_LABELS[row.sourceType] || row.sourceType} #${row.sourceId}`}
-                                      totalAmount={row.amount}
-                                      currency={row.currency}
-                                      status={row.status}
-                                      supplierId={isSupplier ? partyId : null}
-                                      contractorId={!isSupplier ? partyId : null}
-                                      partyName={validAccount?.partyName}
-                                      hideAccountLink
-                                      onMutated={() => void load()}
-                                    />
-                                  )}
-                                  {canCancel && (
-                                    <Button
-                                      size="small"
-                                      color="error"
-                                      variant="outlined"
-                                      startIcon={<IconTrash size={14} />}
-                                      onClick={() => setPendingCancelRow({ entityType: row.sourceType, entityId: row.sourceId })}
-                                    >
-                                      إلغاء
-                                    </Button>
-                                  )}
+                                  <Button
+                                    size="small"
+                                    color="error"
+                                    variant="outlined"
+                                    startIcon={<IconTrash size={14} />}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setPendingCancelRow({ entityType: row.sourceType, entityId: row.sourceId });
+                                    }}
+                                  >
+                                    إلغاء
+                                  </Button>
                                 </Stack>
                               )}
                           </Stack>
@@ -632,8 +688,8 @@ export default function ProjectPartyAccountView({
                     <TableHead>
                       <TableRow>
                         <TableCell sx={{ fontWeight: 800 }}>التاريخ</TableCell>
-                        <TableCell sx={{ fontWeight: 800 }}>الفئة</TableCell>
-                        <TableCell sx={{ fontWeight: 800 }}>المصدر والمرجع</TableCell>
+                        <TableCell sx={{ fontWeight: 800 }}>القسم / الفئة</TableCell>
+                        <TableCell sx={{ fontWeight: 800 }}>الوصف والمرجع</TableCell>
                         <TableCell sx={{ fontWeight: 800 }}>الحالة</TableCell>
                         <TableCell align="right" sx={{ fontWeight: 800 }}>
                           المبلغ
@@ -662,7 +718,11 @@ export default function ProjectPartyAccountView({
                             ref={focused ? (el) => { highlightedRowRef.current = el; } : undefined}
                             hover
                             selected={focused}
-                            sx={focused ? { outline: '2px solid', outlineColor: 'primary.main', bgcolor: 'action.selected' } : undefined}
+                            onClick={() => setSelectedRow(row)}
+                            sx={{
+                              cursor: 'pointer',
+                              ...(focused ? { outline: '2px solid', outlineColor: 'primary.main', bgcolor: 'action.selected' } : {})
+                            }}
                           >
                             <TableCell sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                               {row.effectiveDate || '—'}
@@ -672,13 +732,13 @@ export default function ProjectPartyAccountView({
                             </TableCell>
                             <TableCell>
                               <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
-                                <Chip size="small" variant="outlined" label={PARTY_CATEGORY_LABELS[row.category] || row.category} />
+                                <Chip size="small" variant="outlined" color={row.obligationEffect > 0 ? 'primary' : 'default'} label={row.section || PARTY_CATEGORY_LABELS[row.category] || row.category} />
                                 {displayOnly && <Chip size="small" label="للعرض فقط" color="default" sx={{ height: 20, fontSize: '0.68rem' }} />}
                               </Stack>
                             </TableCell>
                             <TableCell>
                               <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                                {PARTY_SOURCE_TYPE_LABELS[row.sourceType] || row.sourceType} #{row.sourceId}
+                                {row.description || PARTY_SOURCE_TYPE_LABELS[row.sourceType] || row.sourceType}
                               </Typography>
                               {row.reference && (
                                 <Typography variant="caption" color="text.secondary" display="block">
@@ -708,37 +768,21 @@ export default function ProjectPartyAccountView({
                             </TableCell>
                             <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
                               {row.status !== 'ملغى' &&
+                              canCancel &&
                               ['supplier-invoice', 'supplier-supply', 'contractor-statement', 'site-movement', 'finishing', 'excavation', 'concrete', 'steel', 'supplier-reservation-delivery'].includes(
                                 row.sourceType
                               ) ? (
-                                <Stack direction="row" spacing={0.5} justifyContent="center" flexWrap="wrap" useFlexGap>
-                                  {row.sourceType !== 'supplier-reservation-delivery' && row.obligationEffect > 0 && (
-                                    <OperationFinancialActions
-                                      projectId={projectId}
-                                      entityType={row.sourceType as any}
-                                      entityId={row.sourceId}
-                                      description={`${PARTY_SOURCE_TYPE_LABELS[row.sourceType] || row.sourceType} #${row.sourceId}`}
-                                      totalAmount={row.amount}
-                                      currency={row.currency}
-                                      status={row.status}
-                                      supplierId={isSupplier ? partyId : null}
-                                      contractorId={!isSupplier ? partyId : null}
-                                      partyName={validAccount?.partyName}
-                                      hideAccountLink
-                                      onMutated={() => void load()}
-                                    />
-                                  )}
-                                  {canCancel && (
-                                    <Button
-                                      size="small"
-                                      color="error"
-                                      startIcon={<IconTrash size={14} />}
-                                      onClick={() => setPendingCancelRow({ entityType: row.sourceType, entityId: row.sourceId })}
-                                    >
-                                      إلغاء
-                                    </Button>
-                                  )}
-                                </Stack>
+                                <Button
+                                  size="small"
+                                  color="error"
+                                  startIcon={<IconTrash size={14} />}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPendingCancelRow({ entityType: row.sourceType, entityId: row.sourceId });
+                                  }}
+                                >
+                                  إلغاء
+                                </Button>
                               ) : (
                                 '—'
                               )}
@@ -771,6 +815,61 @@ export default function ProjectPartyAccountView({
           )}
         </MainCard>
       )}
+
+      {validAccount && (
+        <UnifiedPartySettlementDialog
+          open={settleOpen}
+          kind={kind}
+          partyId={partyId}
+          partyName={validAccount.partyName}
+          projectId={projectId}
+          projectName={validAccount.projectName}
+          balances={validAccount.current}
+          projectLiquidity={validAccount.availableProjectLiquidity ?? []}
+          onClose={() => setSettleOpen(false)}
+          onSettled={() => void load()}
+        />
+      )}
+
+      <Dialog open={Boolean(selectedRow)} onClose={() => setSelectedRow(null)} fullWidth maxWidth="sm">
+        {selectedRow && (
+          <>
+            <DialogTitle sx={{ fontWeight: 850 }}>
+              {selectedRow.description || PARTY_SOURCE_TYPE_LABELS[selectedRow.sourceType] || selectedRow.sourceType}
+            </DialogTitle>
+            <DialogContent dividers>
+              <Stack spacing={1.5}>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                  <Chip size="small" color="primary" label={selectedRow.section || PARTY_CATEGORY_LABELS[selectedRow.category] || selectedRow.category} />
+                  <Chip size="small" variant="outlined" label={selectedRow.status} />
+                  {selectedRow.effectiveDate && <Chip size="small" variant="outlined" label={selectedRow.effectiveDate} />}
+                </Stack>
+                <Typography variant="h4" sx={{ fontWeight: 850, fontVariantNumeric: 'tabular-nums' }}>
+                  {formatPartyMoney(selectedRow.amount, selectedRow.currency)}
+                </Typography>
+                {selectedRow.reference && (
+                  <Typography variant="body2" color="text.secondary">
+                    المرجع: {selectedRow.reference}
+                  </Typography>
+                )}
+                {['site-movement', 'excavation', 'concrete', 'steel', 'finishing', 'supplier-supply', 'supplier-payment', 'contractor-payment', 'supplier-invoice'].includes(selectedRow.sourceType) && (
+                  <Box sx={{ mt: 1 }}>
+                    <AttachmentGallery entityType={selectedRow.sourceType} entityId={selectedRow.sourceId} />
+                  </Box>
+                )}
+              </Stack>
+            </DialogContent>
+            <DialogActions>
+              {selectedRow.sourceType === 'site-movement' && (
+                <Button component={RouterLink} to={`/emg/site-movements/${selectedRow.sourceId}`} variant="outlined">
+                  فتح الحركة الأصلية
+                </Button>
+              )}
+              <Button onClick={() => setSelectedRow(null)}>إغلاق</Button>
+            </DialogActions>
+          </>
+        )}
+      </Dialog>
 
       <ConfirmDialog
         open={Boolean(pendingCancelRow)}

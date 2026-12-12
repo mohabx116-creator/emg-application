@@ -17,6 +17,7 @@ public sealed class SupplierSupply
     public decimal Quantity { get; set; }
     public decimal UnitPrice { get; set; }
     public decimal TotalAmount { get; set; }
+    public string Currency { get; set; } = "EGP";
     public DateTime SupplyDate { get; set; } = DateTime.UtcNow.Date;
     public string? InvoiceNumber { get; set; }
     public string? Notes { get; set; }

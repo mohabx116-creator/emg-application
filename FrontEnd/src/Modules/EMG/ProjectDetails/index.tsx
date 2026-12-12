@@ -66,6 +66,7 @@ import { useActiveProject } from 'contexts/ActiveProjectContext';
 import { formatEmgMoney } from 'utils/emgFormatting';
 import { hasPermission } from '../roleAccess';
 import OfficeFeePayments from './OfficeFeePayments';
+import ProjectOutstandingLiabilitiesCard from './ProjectOutstandingLiabilitiesCard';
 import FinancialSummary from '../FinancialSummary';
 import FundingLiquidityOverview from '../Advances/FundingLiquidityOverview';
 import { extractSectionFinancialSummary, WorkSectionKey } from '../sectionFinancials';
@@ -383,6 +384,7 @@ function ProjectDetails({ id }: { id: number }) {
 
       </MainCard>
 
+      {hasPermission(user, 'suppliers.view') && <ProjectOutstandingLiabilitiesCard key={`liab-${financialRevision}`} projectId={id} />}
       {hasPermission(user, 'final-accounts.view') && <OfficeFeePayments projectId={id} arabic={isArabic} onChange={() => refreshFinancials(v => v + 1)} />}
       <FinancialPanels key={financialRevision} project={project} canViewReports={canViewReports} canViewAdvances={hasPermission(user, 'advances.view')} isArabic={isArabic} allowedSections={allowedSections} />
       <Dialog open={editOpen} onClose={() => !editSaving && setEditOpen(false)} fullWidth maxWidth="sm" dir="rtl">

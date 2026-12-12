@@ -270,6 +270,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(item => item.Quantity).HasPrecision(18, 3);
             entity.Property(item => item.UnitPrice).HasPrecision(18, 2);
             entity.Property(item => item.TotalAmount).HasPrecision(18, 2);
+            entity.Property(item => item.Currency).HasMaxLength(10).IsRequired().HasDefaultValue("EGP");
             entity.Property(item => item.InvoiceNumber).HasMaxLength(120);
             entity.Property(item => item.Notes).HasMaxLength(2000);
             entity.Property(item => item.Status).HasMaxLength(80).IsRequired().HasDefaultValue("مسودة");
@@ -313,6 +314,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.ToTable("supplier_payments");
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Amount).HasPrecision(18, 2);
+            entity.Property(item => item.Currency).HasMaxLength(10).IsRequired().HasDefaultValue("EGP");
             entity.Property(item => item.PaymentMethod).HasMaxLength(100).IsRequired();
             entity.Property(item => item.Reference).HasMaxLength(150);
             entity.Property(item => item.Notes).HasMaxLength(2000);
@@ -580,6 +582,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(item => item.Unit).HasMaxLength(80).IsRequired();
             entity.Property(item => item.UnitPrice).HasPrecision(18, 2);
             entity.Property(item => item.TotalAmount).HasPrecision(18, 2);
+            entity.Property(item => item.Currency).HasMaxLength(10).IsRequired().HasDefaultValue("EGP");
             entity.Property(item => item.SoilType).HasMaxLength(150);
             entity.Property(item => item.Description).HasMaxLength(500).IsRequired();
             entity.Property(item => item.Status).HasMaxLength(80).IsRequired();
@@ -604,6 +607,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(item => item.Unit).HasMaxLength(80).IsRequired();
             entity.Property(item => item.UnitPrice).HasPrecision(18, 2);
             entity.Property(item => item.TotalAmount).HasPrecision(18, 2);
+            entity.Property(item => item.Currency).HasMaxLength(10).IsRequired().HasDefaultValue("EGP");
             entity.Property(item => item.DeliveryNoteNumber).HasMaxLength(150);
             entity.Property(item => item.Description).HasMaxLength(500).IsRequired();
             entity.Property(item => item.Status).HasMaxLength(80).IsRequired();
@@ -629,6 +633,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(item => item.Unit).HasMaxLength(80).IsRequired();
             entity.Property(item => item.UnitPrice).HasPrecision(18, 2);
             entity.Property(item => item.TotalAmount).HasPrecision(18, 2);
+            entity.Property(item => item.Currency).HasMaxLength(10).IsRequired().HasDefaultValue("EGP");
             entity.Property(item => item.DeliveryNoteNumber).HasMaxLength(150);
             entity.Property(item => item.Description).HasMaxLength(500).IsRequired();
             entity.Property(item => item.Status).HasMaxLength(80).IsRequired();
@@ -652,6 +657,7 @@ public sealed class EmgDbContext(DbContextOptions<EmgDbContext> options) : DbCon
             entity.Property(item => item.Unit).HasMaxLength(80).IsRequired();
             entity.Property(item => item.UnitPrice).HasPrecision(18, 2);
             entity.Property(item => item.TotalAmount).HasPrecision(18, 2);
+            entity.Property(item => item.Currency).HasMaxLength(10).IsRequired().HasDefaultValue("EGP");
             entity.Property(item => item.Description).HasMaxLength(500).IsRequired();
             entity.Property(item => item.Status).HasMaxLength(80).IsRequired();
             entity.Property(item => item.Notes).HasMaxLength(2000);

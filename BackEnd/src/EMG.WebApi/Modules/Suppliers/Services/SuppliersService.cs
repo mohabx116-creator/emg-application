@@ -265,42 +265,42 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
 
         var excavations = await db.ExcavationRecords.AsNoTracking()
             .Where(x => x.SupplierId == supplierId && effective.Contains(x.Status) && (globalAccess || assigned.Contains(x.ProjectId)))
-            .Select(x => new { x.Id, x.ProjectId, ProjectName = x.Project.Name, x.Description, x.ValuationBasis, Quantity = x.CalculatedQuantity, x.UnitPrice, x.Unit, x.TotalAmount, x.ExcavationDate, x.Status })
+            .Select(x => new { x.Id, x.ProjectId, ProjectName = x.Project.Name, x.Description, x.Currency, x.ValuationBasis, Quantity = x.CalculatedQuantity, x.UnitPrice, x.Unit, x.TotalAmount, x.ExcavationDate, x.Status })
             .ToListAsync(cancellationToken);
         foreach (var x in excavations)
         {
             var paid = paidBySource.GetValueOrDefault(("excavation", x.Id));
-            rows.Add(new SupplierObligationSummary("excavation", x.Id, x.ProjectId, x.ProjectName, "الحفر", x.Description, "EGP", x.ValuationBasis ?? "quantity", x.Quantity, x.UnitPrice, x.Unit ?? "مقطوعية", x.TotalAmount, paid, Math.Max(0m, decimal.Round(x.TotalAmount - paid, 2)), x.ExcavationDate, x.Status));
+            rows.Add(new SupplierObligationSummary("excavation", x.Id, x.ProjectId, x.ProjectName, "الحفر", x.Description, x.Currency, x.ValuationBasis ?? "quantity", x.Quantity, x.UnitPrice, x.Unit ?? "مقطوعية", x.TotalAmount, paid, Math.Max(0m, decimal.Round(x.TotalAmount - paid, 2)), x.ExcavationDate, x.Status));
         }
 
         var concretes = await db.ConcreteRecords.AsNoTracking()
             .Where(x => x.SupplierId == supplierId && effective.Contains(x.Status) && (globalAccess || assigned.Contains(x.ProjectId)))
-            .Select(x => new { x.Id, x.ProjectId, ProjectName = x.Project.Name, x.Description, x.ValuationBasis, x.Quantity, x.UnitPrice, x.Unit, x.TotalAmount, x.PourDate, x.Status })
+            .Select(x => new { x.Id, x.ProjectId, ProjectName = x.Project.Name, x.Description, x.Currency, x.ValuationBasis, x.Quantity, x.UnitPrice, x.Unit, x.TotalAmount, x.PourDate, x.Status })
             .ToListAsync(cancellationToken);
         foreach (var x in concretes)
         {
             var paid = paidBySource.GetValueOrDefault(("concrete", x.Id));
-            rows.Add(new SupplierObligationSummary("concrete", x.Id, x.ProjectId, x.ProjectName, "الخرسانة", x.Description, "EGP", x.ValuationBasis ?? "quantity", x.Quantity, x.UnitPrice, x.Unit ?? "مقطوعية", x.TotalAmount, paid, Math.Max(0m, decimal.Round(x.TotalAmount - paid, 2)), x.PourDate, x.Status));
+            rows.Add(new SupplierObligationSummary("concrete", x.Id, x.ProjectId, x.ProjectName, "الخرسانة", x.Description, x.Currency, x.ValuationBasis ?? "quantity", x.Quantity, x.UnitPrice, x.Unit ?? "مقطوعية", x.TotalAmount, paid, Math.Max(0m, decimal.Round(x.TotalAmount - paid, 2)), x.PourDate, x.Status));
         }
 
         var steels = await db.SteelRecords.AsNoTracking()
             .Where(x => x.SupplierId == supplierId && effective.Contains(x.Status) && (globalAccess || assigned.Contains(x.ProjectId)))
-            .Select(x => new { x.Id, x.ProjectId, ProjectName = x.Project.Name, x.Description, x.ValuationBasis, x.Quantity, x.UnitPrice, x.Unit, x.TotalAmount, x.OperationDate, x.Status })
+            .Select(x => new { x.Id, x.ProjectId, ProjectName = x.Project.Name, x.Description, x.Currency, x.ValuationBasis, x.Quantity, x.UnitPrice, x.Unit, x.TotalAmount, x.OperationDate, x.Status })
             .ToListAsync(cancellationToken);
         foreach (var x in steels)
         {
             var paid = paidBySource.GetValueOrDefault(("steel", x.Id));
-            rows.Add(new SupplierObligationSummary("steel", x.Id, x.ProjectId, x.ProjectName, "الحديد", x.Description, "EGP", x.ValuationBasis ?? "quantity", x.Quantity, x.UnitPrice, x.Unit ?? "مقطوعية", x.TotalAmount, paid, Math.Max(0m, decimal.Round(x.TotalAmount - paid, 2)), x.OperationDate, x.Status));
+            rows.Add(new SupplierObligationSummary("steel", x.Id, x.ProjectId, x.ProjectName, "الحديد", x.Description, x.Currency, x.ValuationBasis ?? "quantity", x.Quantity, x.UnitPrice, x.Unit ?? "مقطوعية", x.TotalAmount, paid, Math.Max(0m, decimal.Round(x.TotalAmount - paid, 2)), x.OperationDate, x.Status));
         }
 
         var finishings = await db.FinishingRecords.AsNoTracking()
             .Where(x => x.SupplierId == supplierId && effective.Contains(x.Status) && (globalAccess || assigned.Contains(x.ProjectId)))
-            .Select(x => new { x.Id, x.ProjectId, ProjectName = x.Project.Name, x.WorkType, x.Description, x.ValuationBasis, x.Quantity, x.UnitPrice, x.Unit, x.TotalAmount, x.WorkDate, x.Status })
+            .Select(x => new { x.Id, x.ProjectId, ProjectName = x.Project.Name, x.WorkType, x.Description, x.Currency, x.ValuationBasis, x.Quantity, x.UnitPrice, x.Unit, x.TotalAmount, x.WorkDate, x.Status })
             .ToListAsync(cancellationToken);
         foreach (var x in finishings)
         {
             var paid = paidBySource.GetValueOrDefault(("finishing", x.Id));
-            rows.Add(new SupplierObligationSummary("finishing", x.Id, x.ProjectId, x.ProjectName, string.IsNullOrWhiteSpace(x.WorkType) ? "التشطيبات" : x.WorkType, x.Description, "EGP", x.ValuationBasis ?? "quantity", x.Quantity, x.UnitPrice, x.Unit ?? "مقطوعية", x.TotalAmount, paid, Math.Max(0m, decimal.Round(x.TotalAmount - paid, 2)), x.WorkDate, x.Status));
+            rows.Add(new SupplierObligationSummary("finishing", x.Id, x.ProjectId, x.ProjectName, string.IsNullOrWhiteSpace(x.WorkType) ? "التشطيبات" : x.WorkType, x.Description, x.Currency, x.ValuationBasis ?? "quantity", x.Quantity, x.UnitPrice, x.Unit ?? "مقطوعية", x.TotalAmount, paid, Math.Max(0m, decimal.Round(x.TotalAmount - paid, 2)), x.WorkDate, x.Status));
         }
 
         var creditBySupply = await db.FinancialResolutions.AsNoTracking()
@@ -312,7 +312,7 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         var supplies = await db.SupplierSupplies.AsNoTracking()
             .Where(item => item.SupplierId == supplierId && effective.Contains(item.Status) && (globalAccess || assigned.Contains(item.ProjectId)))
             .OrderBy(item => item.Id)
-            .Select(item => new { item.Id, item.InvoiceId, item.ProjectId, ProjectName = item.Project.Name, item.SupplyType, item.ItemName, item.Unit, item.Quantity, item.UnitPrice, item.TotalAmount, item.SupplyDate, item.Status })
+            .Select(item => new { item.Id, item.InvoiceId, item.ProjectId, ProjectName = item.Project.Name, item.SupplyType, item.ItemName, item.Unit, item.Quantity, item.UnitPrice, item.TotalAmount, item.Currency, item.SupplyDate, item.Status })
             .ToListAsync(cancellationToken);
         var supplyIds = supplies.Select(item => item.Id).ToArray();
         var invoiceIds = supplies.Where(item => item.InvoiceId.HasValue).Select(item => item.InvoiceId!.Value).Distinct().ToArray();
@@ -388,7 +388,7 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
         foreach (var item in supplies)
         {
             var paid = paidBySupplyId[item.Id];
-            rows.Add(new SupplierObligationSummary("supplier-supply", item.Id, item.ProjectId, item.ProjectName, item.SupplyType, item.ItemName, "EGP", "quantity", item.Quantity, item.UnitPrice, item.Unit, item.TotalAmount, paid, Math.Max(0m, decimal.Round(item.TotalAmount - paid, 2)), item.SupplyDate, item.Status));
+            rows.Add(new SupplierObligationSummary("supplier-supply", item.Id, item.ProjectId, item.ProjectName, item.SupplyType, item.ItemName, item.Currency, "quantity", item.Quantity, item.UnitPrice, item.Unit, item.TotalAmount, paid, Math.Max(0m, decimal.Round(item.TotalAmount - paid, 2)), item.SupplyDate, item.Status));
         }
 
         return rows.OrderByDescending(r => r.ObligationDate).ThenByDescending(r => r.SourceEntityId).ToList();
@@ -461,7 +461,8 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
 
     public async Task<PaymentSummary?> AddPaymentAsync(int supplierId, CreateSupplierPaymentRequest request, int? userId, bool globalAccess, CancellationToken cancellationToken)
     {
-        if (request.Currency is not null && !string.Equals(request.Currency.Trim(), "EGP", StringComparison.OrdinalIgnoreCase)) return null;
+        var normalizedCurrency = string.IsNullOrWhiteSpace(request.Currency) ? "EGP" : request.Currency.Trim().ToUpperInvariant();
+        if (normalizedCurrency is not ("EGP" or "USD")) return null;
         if (request.Amount <= 0 || request.Amount != decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero) || !await db.Suppliers.AnyAsync(item => item.Id == supplierId && item.IsActive, cancellationToken)) return null;
         if (request.ProjectId is not null && (!await db.Projects.AnyAsync(item => item.Id == request.ProjectId, cancellationToken) ||
             !globalAccess && (!userId.HasValue || !await db.UserProjectAssignments.AnyAsync(a => a.ProjectId == request.ProjectId && a.UserId == userId && a.IsActive, cancellationToken)))) return null;
@@ -529,16 +530,18 @@ public sealed class SuppliersService(EmgDbContext db) : ISuppliersService
             if (invoice.SiteMovement != null) invoice.SiteMovement.IsPaid = request.Amount == total - paid;
         }
         var normalizedSource = NormalizePaymentSource(request.PaymentSource);
-        if (normalizedSource == "مكتب" && effectiveProjectId is null)
-            throw new InvalidOperationException("يجب تحديد المشروع عند الدفع من دفعات المشروع.");
+        if (normalizedSource == "مالك مباشر")
+            throw new InvalidOperationException("سداد المستحقات القائمة يتم حصريًا من دفعات المشروع وليس كدفع مباشر من المالك.");
+        if (effectiveProjectId is null)
+            throw new InvalidOperationException("يجب تحديد المشروع عند سداد مستحقات المورد.");
         if (effectiveProjectId is int paymentProject)
         {
             await Security.Services.CustodyAssignmentGuard.LockProjectAsync(db, paymentProject, cancellationToken);
-            await PaymentCustodyGuard.ValidateAsync(db, paymentProject, request.Currency ?? "EGP", normalizedSource, request.Amount, request.Custody, cancellationToken);
+            await PaymentCustodyGuard.ValidateAsync(db, paymentProject, normalizedCurrency, normalizedSource, request.Amount, request.Custody, cancellationToken);
         }
         var payment = new SupplierPayment
         {
-            SupplierId = supplierId, ProjectId = effectiveProjectId, SupplyId = request.SupplyId, InvoiceId = invoiceId, Amount = request.Amount,
+            SupplierId = supplierId, ProjectId = effectiveProjectId, SupplyId = request.SupplyId, InvoiceId = invoiceId, Amount = request.Amount, Currency = normalizedCurrency,
             SourceEntityType = sourceType, SourceEntityId = request.SourceEntityId,
             PaymentDate = request.PaymentDate is null ? DateTime.UtcNow.Date : DateTime.SpecifyKind(request.PaymentDate.Value.Date, DateTimeKind.Utc),
             PaymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod) ? "نقدي" : request.PaymentMethod.Trim(),

@@ -19,6 +19,7 @@ public sealed class ExcavationRecord
     public string Unit { get; set; } = "م3";
     public decimal? UnitPrice { get; set; }
     public decimal TotalAmount { get; set; }
+    public string Currency { get; set; } = "EGP";
     public string? SoilType { get; set; }
     public string Description { get; set; } = string.Empty;
     public DateTime ExcavationDate { get; set; } = DateTime.UtcNow.Date;

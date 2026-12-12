@@ -18,6 +18,7 @@ public sealed class ConcreteRecord
     public string Unit { get; set; } = "م3";
     public decimal? UnitPrice { get; set; }
     public decimal TotalAmount { get; set; }
+    public string Currency { get; set; } = "EGP";
     public DateTime PourDate { get; set; } = DateTime.UtcNow.Date;
     public string? DeliveryNoteNumber { get; set; }
     public string Description { get; set; } = string.Empty;

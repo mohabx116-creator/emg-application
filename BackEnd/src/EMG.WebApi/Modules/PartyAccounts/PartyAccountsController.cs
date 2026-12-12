@@ -1,8 +1,12 @@
 using System.ComponentModel.DataAnnotations;
+using System.Data;
 using System.Security.Claims;
+using EMG.Api.Modules.Advances.Services;
 using EMG.Api.Modules.Security.Authorization;
+using EMG.Api.Modules.Security.Services;
 using EMG.Api.Modules.Suppliers.Services;
 using EMG.Api.Modules.Contractors.Services;
+using EMG.Domain.Entities;
 using EMG.Infrastructure.Db;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -24,6 +28,9 @@ public sealed class PartyAccountQuery
 public sealed record PartyProjectRow(int ProjectId, string Name, IReadOnlyList<PartyCurrencySummary> Balances);
 public sealed record PartyProjectPage(int PartyId, string Name, IReadOnlyList<PartyProjectRow> Items,
     int Page, int PageSize, int TotalItems, IReadOnlyList<PartyCurrencySummary> Summary);
+public sealed record ProjectOutstandingLiabilityRow(int PartyId, string PartyName, string PartyType, string Currency, decimal OutstandingAmount);
+public sealed record UnifiedPartySettleRequest(decimal Amount, string Currency, DateTime? PaymentDate = null, string? Notes = null, string? Reference = null);
+public sealed record UnifiedPartySettleResult(int PaymentId, string EntityType, int PartyId, int ProjectId, string Currency, decimal Amount, decimal RemainingOutstanding, decimal RemainingProjectLiquidity);
 
 [ApiController, Authorize, PermissionAuthorize("suppliers.view")]
 public sealed partial class PartyAccountsController(EmgDbContext db, ISuppliersService suppliers,
@@ -37,6 +44,148 @@ public sealed partial class PartyAccountsController(EmgDbContext db, ISuppliersS
     public Task<ActionResult<PartyProjectPage>> Supplier(int id, [FromQuery] PartyAccountQuery query, CancellationToken ct) => Detail(false, id, query, ct);
     [HttpGet("api/contractors/{id:int}/account")]
     public Task<ActionResult<PartyProjectPage>> Contractor(int id, [FromQuery] PartyAccountQuery query, CancellationToken ct) => Detail(true, id, query, ct);
+
+    [HttpGet("api/projects/{projectId:int}/outstanding-liabilities")]
+    public async Task<ActionResult<IReadOnlyList<ProjectOutstandingLiabilityRow>>> ProjectOutstandingLiabilities(int projectId, CancellationToken ct)
+    {
+        int? actor = int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId) ? userId : null;
+        if (!await db.AccessibleProjectIds(actor, "suppliers.view").ContainsAsync(projectId, ct))
+            return NotFound();
+
+        var supplierRows = (await Read(false, null, ct))
+            .Where(p => p.ProjectId == projectId && p.OutstandingLiability > 0m)
+            .Select(p => new ProjectOutstandingLiabilityRow(p.PartyId, p.PartyName, "supplier", p.Currency, p.OutstandingLiability));
+        var contractorRows = (await Read(true, null, ct))
+            .Where(p => p.ProjectId == projectId && p.OutstandingLiability > 0m)
+            .Select(p => new ProjectOutstandingLiabilityRow(p.PartyId, p.PartyName, "contractor", p.Currency, p.OutstandingLiability));
+
+        var combined = supplierRows.Concat(contractorRows)
+            .OrderByDescending(r => r.OutstandingAmount)
+            .ThenBy(r => r.PartyName, StringComparer.Ordinal)
+            .ToArray();
+        return Ok(combined);
+    }
+
+    [HttpPost("api/suppliers/{id:int}/projects/{projectId:int}/settle")]
+    [PermissionAuthorize("suppliers.payments-create")]
+    public Task<ActionResult<UnifiedPartySettleResult>> SettleSupplier(int id, int projectId, UnifiedPartySettleRequest request, CancellationToken ct) =>
+        SettlePartyProjectAsync(false, id, projectId, request, ct);
+
+    [HttpPost("api/contractors/{id:int}/projects/{projectId:int}/settle")]
+    [PermissionAuthorize("suppliers.payments-create")]
+    public Task<ActionResult<UnifiedPartySettleResult>> SettleContractor(int id, int projectId, UnifiedPartySettleRequest request, CancellationToken ct) =>
+        SettlePartyProjectAsync(true, id, projectId, request, ct);
+
+    private async Task<ActionResult<UnifiedPartySettleResult>> SettlePartyProjectAsync(bool contractor, int partyId, int projectId, UnifiedPartySettleRequest request, CancellationToken ct)
+    {
+        if (request is null || request.Amount <= 0m || request.Amount != decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero))
+            return BadRequest(new { message = "يجب إدخال مبلغ سداد موجب صحيح." });
+        var currency = string.IsNullOrWhiteSpace(request.Currency) ? "EGP" : request.Currency.Trim().ToUpperInvariant();
+        if (currency is not ("EGP" or "USD"))
+            return BadRequest(new { message = "العملة المدعومة هي الجنيه المصري (EGP) أو الدولار الأمريكي (USD) فقط." });
+
+        int? actor = int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId) ? userId : null;
+        if (!await db.AccessibleProjectIds(actor, "suppliers.view").ContainsAsync(projectId, ct))
+            return NotFound(new { message = "المشروع غير موجود أو لا تملك صلاحية الوصول إليه." });
+        if (!User.IsInRole("admin") && !await db.GrantedAsync(actor, "suppliers.payments-create", projectId, ct, request.Amount))
+            return Forbid();
+
+        var partyExists = contractor
+            ? await db.Contractors.AsNoTracking().AnyAsync(c => c.Id == partyId && c.IsActive, ct)
+            : await db.Suppliers.AsNoTracking().AnyAsync(s => s.Id == partyId && s.IsActive, ct);
+        if (!partyExists)
+            return NotFound(new { message = contractor ? "المقاول غير موجود أو غير نشط." : "المورد غير موجود أو غير نشط." });
+
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        await CustodyAssignmentGuard.LockProjectAsync(db, projectId, ct);
+
+        var positions = (await Read(contractor, partyId, ct))
+            .Where(p => p.ProjectId == projectId && p.Currency == currency)
+            .ToArray();
+        var outstanding = decimal.Round(positions.Sum(p => p.OutstandingLiability), 2);
+        if (outstanding <= 0m)
+            return BadRequest(new { message = "لا توجد مستحقات قائمة لهذا الطرف بهذه العملة في هذا المشروع." });
+        if (request.Amount > outstanding)
+            return BadRequest(new { message = $"مبلغ السداد ({request.Amount:N2} {currency}) يتجاوز الرصيد المستحق ({outstanding:N2} {currency})." });
+
+        var liquidity = await PaymentCustodyGuard.GetProjectLiquidityAsync(db, projectId, currency, ct);
+        if (request.Amount > liquidity.AvailableLiquidity)
+            return BadRequest(new { message = $"المتاح للصرف في المشروع ({liquidity.AvailableLiquidity:N2} {currency}) غير كافٍ لتغطية مبلغ السداد ({request.Amount:N2} {currency})." });
+
+        var paymentDate = request.PaymentDate.HasValue
+            ? DateTime.SpecifyKind(request.PaymentDate.Value.Date, DateTimeKind.Utc)
+            : DateTime.UtcNow.Date;
+        var reference = string.IsNullOrWhiteSpace(request.Reference) ? null : request.Reference.Trim();
+        var notes = string.IsNullOrWhiteSpace(request.Notes) ? "دفع مستحقات من دفعات المشروع" : request.Notes.Trim();
+
+        int paymentId;
+        string entityType;
+        if (contractor)
+        {
+            var payment = new ContractorPayment
+            {
+                ContractorId = partyId,
+                ProjectId = projectId,
+                Amount = request.Amount,
+                Currency = currency,
+                PaymentDate = paymentDate,
+                PaymentMethod = "مباشر",
+                PaymentSource = "مكتب",
+                Reference = reference,
+                Notes = notes,
+                Status = "مرحّل",
+                CreatedByUserId = actor
+            };
+            db.ContractorPayments.Add(payment);
+            await db.SaveChangesAsync(ct);
+            paymentId = payment.Id;
+            entityType = "contractor-payment";
+        }
+        else
+        {
+            var payment = new SupplierPayment
+            {
+                SupplierId = partyId,
+                ProjectId = projectId,
+                Amount = request.Amount,
+                Currency = currency,
+                PaymentDate = paymentDate,
+                PaymentMethod = "مباشر",
+                PaymentSource = "مكتب",
+                Reference = reference,
+                Notes = notes,
+                Status = "مرحّل",
+                CreatedByUserId = actor
+            };
+            db.SupplierPayments.Add(payment);
+            await db.SaveChangesAsync(ct);
+            paymentId = payment.Id;
+            entityType = "supplier-payment";
+        }
+
+        db.WorkflowActions.Add(new WorkflowAction
+        {
+            EntityType = entityType,
+            EntityId = paymentId,
+            Action = "سداد مستحقات موحد",
+            FromStatus = "",
+            ToStatus = "مرحّل",
+            UserId = actor,
+            Notes = notes
+        });
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        return Ok(new UnifiedPartySettleResult(
+            paymentId,
+            entityType,
+            partyId,
+            projectId,
+            currency,
+            request.Amount,
+            decimal.Round(outstanding - request.Amount, 2),
+            decimal.Round(liquidity.AvailableLiquidity - request.Amount, 2)));
+    }
 
     private async Task<ActionResult<PartyAccountPage>> List(bool contractor, PartyAccountQuery query, CancellationToken ct)
     {
@@ -138,7 +287,7 @@ public sealed partial class PartyAccountsController(EmgDbContext db, ISuppliersS
                 var payments = await db.SupplierPayments.AsNoTracking()
                     .Where(p => p.SupplierId == party.Id && p.SourceEntityType != "supplier-reservation" && (p.Status == "مرحّل" || p.Status == "معتمد") &&
                         ((p.ProjectId != null && scope.Contains(p.ProjectId.Value)) || (p.ProjectId == null && p.Supply != null && scope.Contains(p.Supply.ProjectId))))
-                    .Select(p => new { ProjectId = p.ProjectId ?? p.Supply!.ProjectId, p.Amount })
+                    .Select(p => new { ProjectId = p.ProjectId ?? p.Supply!.ProjectId, p.Currency, p.Amount })
                     .ToListAsync(ct);
                 var reservations = await db.SupplierMaterialReservations.AsNoTracking().Where(r => r.SupplierId == party.Id && scope.Contains(r.ProjectId) && r.Status == "فعّال").ToListAsync(ct);
                 var reservationDeliveries = await db.SupplierMaterialReservationDeliveries.AsNoTracking().Include(d => d.Reservation).Where(d => d.Reservation.SupplierId == party.Id && scope.Contains(d.Reservation.ProjectId) && (d.Status == "مرحّل" || d.Status == "معتمد")).ToListAsync(ct);
@@ -147,7 +296,7 @@ public sealed partial class PartyAccountsController(EmgDbContext db, ISuppliersS
                 var history = historyRows.Where(h => !h.OperationalId.HasValue || !IsKnownOperationalTable(h.OperationalTable)).ToList();
                 var settlements = await db.HistoricalSettlements.AsNoTracking().Where(h => h.SupplierId == party.Id && scope.Contains(h.Batch.ProjectId)).Select(h => new { ProjectId = h.Batch.ProjectId, h.Currency, h.Amount }).ToListAsync(ct);
                 var keys = obligations.Select(o => (o.ProjectId, o.Currency)).Concat(site.Select(m => (m.ProjectId, m.Currency))).Concat(history.Select(h => (h.ProjectId, h.Currency)))
-                    .Concat(settlements.Select(h => (h.ProjectId, h.Currency))).Concat(payments.Select(p => (p.ProjectId, "EGP")))
+                    .Concat(settlements.Select(h => (h.ProjectId, h.Currency))).Concat(payments.Select(p => (p.ProjectId, p.Currency)))
                     .Concat(resolutions.Where(r => r.PartyId == party.Id).Select(r => (r.ProjectId, r.Currency)))
                     .Concat(reservations.Select(r => (r.ProjectId, r.Currency)))
                     .Concat(reservationDeliveries.Select(d => (d.Reservation.ProjectId, d.Reservation.Currency))).Distinct();
@@ -156,7 +305,7 @@ public sealed partial class PartyAccountsController(EmgDbContext db, ISuppliersS
                     var rs = resolutions.Where(r => r.PartyId == party.Id && r.ProjectId == key.Item1 && r.Currency == key.Item2).ToArray();
                     var obligation = obligations.Where(o => o.ProjectId == key.Item1 && o.Currency == key.Item2).Sum(o => o.TotalAmount) + history.Where(h => h.ProjectId == key.Item1 && h.Currency == key.Item2).Sum(h => h.Amount)
                         + site.Where(m => m.ProjectId == key.Item1 && m.Currency == key.Item2).Sum(m => m.TotalAmount);
-                    var paid = payments.Where(p => p.ProjectId == key.Item1 && key.Item2 == "EGP").Sum(p => p.Amount) + reservationDeliveries.Where(d => d.Reservation.ProjectId == key.Item1 && d.Reservation.Currency == key.Item2).Sum(d => d.Amount) + settlements.Where(h => h.ProjectId == key.Item1 && h.Currency == key.Item2).Sum(h => h.Amount)
+                    var paid = payments.Where(p => p.ProjectId == key.Item1 && p.Currency == key.Item2).Sum(p => p.Amount) + reservationDeliveries.Where(d => d.Reservation.ProjectId == key.Item1 && d.Reservation.Currency == key.Item2).Sum(d => d.Amount) + settlements.Where(h => h.ProjectId == key.Item1 && h.Currency == key.Item2).Sum(h => h.Amount)
                         - rs.Where(r => r.ResolutionType is "refund" or "credit" && r.OriginalPaymentEntityType != "supplier-reservation").Sum(r => r.Amount) + rs.Where(r => r.ResolutionType == "credit-consumption").Sum(r => r.Amount);
                     var activeReservations = reservations.Where(r => r.ProjectId == key.Item1 && r.Currency == key.Item2).ToArray();
                     result.Add(new(party.Id, party.Name, key.Item1, projects[key.Item1], key.Item2, obligation, paid, Math.Max(0, obligation - paid),

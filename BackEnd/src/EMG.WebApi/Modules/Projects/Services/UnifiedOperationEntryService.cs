@@ -76,15 +76,13 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
 
         var operationType = target.OperationType;
         var currency = NormalizeCurrency(request.Currency);
+        if (currency is not ("EGP" or "USD"))
+            throw Invalid("currency_unsupported", "العملة المدعومة هي الجنيه المصري (EGP) أو الدولار الأمريكي (USD) فقط.");
         ValidateOperationFields(request, operationType);
         if (operationType == "movements" && request.MovementType is not (null or "مصروفات" or "وارد"))
             throw Invalid("movement_type_unsupported", "نوع حركة الموقع يجب أن يكون مصروفات أو وارد.");
         if (operationType == "movements" && request.IsPaid is true)
             throw Invalid("settlement_unsupported", "حالة السداد لا تُفرض مباشرة؛ اختر حالة الدفع الموحدة.");
-        if (operationType != "movements" && currency != "EGP")
-            throw Invalid("currency_unsupported", "السجلات المتخصصة مدعومة بالجنيه المصري فقط.");
-        if (request.SupplierId is not null && currency != "EGP")
-            throw Invalid("currency_unsupported", "حسابات الموردين مدعومة حاليًا بالجنيه المصري (EGP) فقط.");
 
         var valuation = operationType == "excavation" ? ResolveExcavationValuation(request) : ResolveValuation(request, operationType);
         var isIncomingMovement = operationType == "movements" && request.MovementType == "وارد";
@@ -112,10 +110,10 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
         var result = operationType switch
         {
             "movements" => await CreateSiteMovementAsync(project, target, request, valuation, currency, unit, operationDate, paymentPlan, userId, ct),
-            "excavation" => await CreateExcavationAsync(project, target, request, valuation, unit, operationDate, paymentPlan, userId, ct),
-            "concrete" => await CreateConcreteAsync(project, target, request, valuation, unit, operationDate, paymentPlan, userId, ct),
-            "steel" => await CreateSteelAsync(project, target, request, valuation, unit, operationDate, paymentPlan, userId, ct),
-            "finishing" => await CreateFinishingAsync(project, target, request, valuation, unit, operationDate, paymentPlan, userId, ct),
+            "excavation" => await CreateExcavationAsync(project, target, request, valuation, currency, unit, operationDate, paymentPlan, userId, ct),
+            "concrete" => await CreateConcreteAsync(project, target, request, valuation, currency, unit, operationDate, paymentPlan, userId, ct),
+            "steel" => await CreateSteelAsync(project, target, request, valuation, currency, unit, operationDate, paymentPlan, userId, ct),
+            "finishing" => await CreateFinishingAsync(project, target, request, valuation, currency, unit, operationDate, paymentPlan, userId, ct),
             _ => throw Invalid("operation_unsupported", "نوع العملية غير مدعوم.")
         };
         await transaction.CommitAsync(ct);
@@ -146,7 +144,7 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
     }
 
     private async Task<UnifiedOperationResult> CreateExcavationAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
-        Valuation valuation, string? unit, DateTime date, PaymentPlan paymentPlan, int? userId, CancellationToken ct)
+        Valuation valuation, string currency, string? unit, DateTime date, PaymentPlan paymentPlan, int? userId, CancellationToken ct)
     {
         if (valuation.Basis == "direct_amount")
         {
@@ -155,15 +153,15 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
                 ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
                 AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } directCategory ? directCategory : "العرب",
                 ValuationBasis = valuation.Basis, CalculationMethod = "مبلغ مباشر", Unit = unit!,
-                CalculatedQuantity = null, UnitPrice = null, TotalAmount = valuation.Amount,
+                CalculatedQuantity = null, UnitPrice = null, TotalAmount = valuation.Amount, Currency = currency,
                 SoilType = request.SoilType?.Trim(), Description = request.Description.Trim(), ExcavationDate = date,
                 Status = "مرحّل", Notes = request.Notes?.Trim(), CreatedByUserId = userId
             };
             db.ExcavationRecords.Add(directRecord);
             await db.SaveChangesAsync(ct);
             await AddWorkflowAsync("excavation", directRecord.Id, userId, ct);
-            await ApplyInitialPaymentAsync(project.Id, "excavation", directRecord.Id, null, request, "EGP", date, paymentPlan, userId, ct);
-            return Result("excavation", directRecord.Id, project.Id, target, request, valuation, "EGP", unit, date, directRecord.Status, paymentPlan);
+            await ApplyInitialPaymentAsync(project.Id, "excavation", directRecord.Id, null, request, currency, date, paymentPlan, userId, ct);
+            return Result("excavation", directRecord.Id, project.Id, target, request, valuation, currency, unit, date, directRecord.Status, paymentPlan);
         }
         var method = string.IsNullOrWhiteSpace(request.CalculationMethod) ? "كمية مباشرة" : request.CalculationMethod.Trim();
         var quantity = method switch
@@ -181,18 +179,18 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
             AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } category ? category : "العرب",
             CalculationMethod = method, Length = request.Length, Width = request.Width, Depth = request.Depth,
             ValuationBasis = valuation.Basis, CalculatedQuantity = decimal.Round(quantity, 3), Unit = unit!, UnitPrice = valuation.UnitPrice!.Value,
-            TotalAmount = valuation.Amount, SoilType = request.SoilType?.Trim(), Description = request.Description.Trim(),
+            TotalAmount = valuation.Amount, Currency = currency, SoilType = request.SoilType?.Trim(), Description = request.Description.Trim(),
             ExcavationDate = date, Status = "مرحّل", Notes = request.Notes?.Trim(), CreatedByUserId = userId
         };
         db.ExcavationRecords.Add(record);
         await db.SaveChangesAsync(ct);
         await AddWorkflowAsync("excavation", record.Id, userId, ct);
-        await ApplyInitialPaymentAsync(project.Id, "excavation", record.Id, null, request, "EGP", date, paymentPlan, userId, ct);
-        return Result("excavation", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status, paymentPlan);
+        await ApplyInitialPaymentAsync(project.Id, "excavation", record.Id, null, request, currency, date, paymentPlan, userId, ct);
+        return Result("excavation", record.Id, project.Id, target, request, valuation, currency, unit, date, record.Status, paymentPlan);
     }
 
     private async Task<UnifiedOperationResult> CreateConcreteAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
-        Valuation valuation, string? unit, DateTime date, PaymentPlan paymentPlan, int? userId, CancellationToken ct)
+        Valuation valuation, string currency, string? unit, DateTime date, PaymentPlan paymentPlan, int? userId, CancellationToken ct)
     {
         var record = new ConcreteRecord
         {
@@ -200,19 +198,19 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
             AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } category ? category : "المقاول",
             ConcreteType = string.IsNullOrWhiteSpace(request.ConcreteType) ? "خرسانة مسلحة" : request.ConcreteType.Trim(),
             ElementType = request.ElementType?.Trim(), MixGrade = request.MixGrade?.Trim(), ValuationBasis = valuation.Basis,
-            Quantity = valuation.Quantity, Unit = unit!, UnitPrice = valuation.UnitPrice, TotalAmount = valuation.Amount, PourDate = date,
+            Quantity = valuation.Quantity, Unit = unit!, UnitPrice = valuation.UnitPrice, TotalAmount = valuation.Amount, Currency = currency, PourDate = date,
             DeliveryNoteNumber = request.DeliveryNoteNumber?.Trim(), Description = request.Description.Trim(), Status = "مرحّل",
             Notes = request.Notes?.Trim(), CreatedByUserId = userId
         };
         db.ConcreteRecords.Add(record);
         await db.SaveChangesAsync(ct);
         await AddWorkflowAsync("concrete", record.Id, userId, ct);
-        await ApplyInitialPaymentAsync(project.Id, "concrete", record.Id, null, request, "EGP", date, paymentPlan, userId, ct);
-        return Result("concrete", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status, paymentPlan);
+        await ApplyInitialPaymentAsync(project.Id, "concrete", record.Id, null, request, currency, date, paymentPlan, userId, ct);
+        return Result("concrete", record.Id, project.Id, target, request, valuation, currency, unit, date, record.Status, paymentPlan);
     }
 
     private async Task<UnifiedOperationResult> CreateSteelAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
-        Valuation valuation, string? unit, DateTime date, PaymentPlan paymentPlan, int? userId, CancellationToken ct)
+        Valuation valuation, string currency, string? unit, DateTime date, PaymentPlan paymentPlan, int? userId, CancellationToken ct)
     {
         var record = new SteelRecord
         {
@@ -220,33 +218,33 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
             AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } category ? category : "الحديد",
             OperationType = string.IsNullOrWhiteSpace(request.OperationType) ? "توريد حديد" : request.OperationType.Trim(),
             SteelType = request.SteelType?.Trim(), BarDiameter = request.BarDiameter?.Trim(), Grade = request.Grade?.Trim(),
-            ValuationBasis = valuation.Basis, Quantity = valuation.Quantity, Unit = unit!, UnitPrice = valuation.UnitPrice, TotalAmount = valuation.Amount,
+            ValuationBasis = valuation.Basis, Quantity = valuation.Quantity, Unit = unit!, UnitPrice = valuation.UnitPrice, TotalAmount = valuation.Amount, Currency = currency,
             OperationDate = date, DeliveryNoteNumber = request.DeliveryNoteNumber?.Trim(), Description = request.Description.Trim(),
             Status = "مرحّل", Notes = request.Notes?.Trim(), CreatedByUserId = userId
         };
         db.SteelRecords.Add(record);
         await db.SaveChangesAsync(ct);
         await AddWorkflowAsync("steel", record.Id, userId, ct);
-        await ApplyInitialPaymentAsync(project.Id, "steel", record.Id, null, request, "EGP", date, paymentPlan, userId, ct);
-        return Result("steel", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status, paymentPlan);
+        await ApplyInitialPaymentAsync(project.Id, "steel", record.Id, null, request, currency, date, paymentPlan, userId, ct);
+        return Result("steel", record.Id, project.Id, target, request, valuation, currency, unit, date, record.Status, paymentPlan);
     }
 
     private async Task<UnifiedOperationResult> CreateFinishingAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
-        Valuation valuation, string? unit, DateTime date, PaymentPlan paymentPlan, int? userId, CancellationToken ct)
+        Valuation valuation, string currency, string? unit, DateTime date, PaymentPlan paymentPlan, int? userId, CancellationToken ct)
     {
         var record = new FinishingRecord
         {
             ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
             AccountCategory = request.AccountCategory?.Trim() is { Length: > 0 } category ? category : target.Name,
             WorkType = target.Name, AreaName = request.AreaName?.Trim(), ValuationBasis = valuation.Basis,
-            Quantity = valuation.Quantity, Unit = unit!, UnitPrice = valuation.UnitPrice, TotalAmount = valuation.Amount, WorkDate = date,
+            Quantity = valuation.Quantity, Unit = unit!, UnitPrice = valuation.UnitPrice, TotalAmount = valuation.Amount, Currency = currency, WorkDate = date,
             Description = request.Description.Trim(), Status = "مرحّل", Notes = request.Notes?.Trim(), CreatedByUserId = userId
         };
         db.FinishingRecords.Add(record);
         await db.SaveChangesAsync(ct);
         await AddWorkflowAsync("finishing", record.Id, userId, ct);
-        await ApplyInitialPaymentAsync(project.Id, "finishing", record.Id, null, request, "EGP", date, paymentPlan, userId, ct);
-        return Result("finishing", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status, paymentPlan);
+        await ApplyInitialPaymentAsync(project.Id, "finishing", record.Id, null, request, currency, date, paymentPlan, userId, ct);
+        return Result("finishing", record.Id, project.Id, target, request, valuation, currency, unit, date, record.Status, paymentPlan);
     }
 
     private async Task ApplyInitialPaymentAsync(
@@ -276,6 +274,7 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
                 SourceEntityType = entityType,
                 SourceEntityId = entityId,
                 Amount = paymentPlan.PaidAmount,
+                Currency = currency,
                 PaymentDate = date,
                 PaymentMethod = "مباشر",
                 PaymentSource = paymentSource,

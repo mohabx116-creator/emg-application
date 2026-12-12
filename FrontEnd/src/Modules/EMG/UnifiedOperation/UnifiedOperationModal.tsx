@@ -413,18 +413,15 @@ export default function UnifiedOperationModal({
     setOptionsError('');
   };
 
-  // Enforce server-confirmed supported currencies & valuation rules when section changes
+  // Enforce server-confirmed valuation rules when section changes (EGP & USD supported across all sections)
   useEffect(() => {
     if (!selectedSection) return;
-    if (!isMovementSection && currency !== 'EGP') {
-      setCurrency('EGP');
-    }
     if (valuationBasis === 'direct_amount' && !selectedSection.supportsDirectAmount) {
       setValuationBasis('quantity');
     } else if (valuationBasis === 'quantity' && !selectedSection.supportsQuantity && selectedSection.supportsDirectAmount) {
       setValuationBasis('direct_amount');
     }
-  }, [selectedSection, isMovementSection, currency, valuationBasis]);
+  }, [selectedSection, valuationBasis]);
 
   // Auto-compute measured quantity for excavation area/volume when dimensions are entered
   useEffect(() => {
@@ -576,7 +573,7 @@ export default function UnifiedOperationModal({
     if (!draft.beginSubmit()) return;
     setSaving(true);
     try {
-      const effectiveCurrency = isMovementSection ? currency : 'EGP';
+      const effectiveCurrency = currency;
       const payload: EmgUnifiedOperationRequest = {
         projectId: Number(selectedProjectId),
         targetSection: selectedSection.name,
@@ -962,13 +959,12 @@ export default function UnifiedOperationModal({
                       fullWidth
                       size="small"
                       label="العملة"
-                      value={isMovementSection ? currency : 'EGP'}
-                      disabled={!isMovementSection}
+                      value={currency}
                       onChange={(e) => setCurrency(e.target.value as 'EGP' | 'USD')}
                       sx={pillInputSx}
                     >
                       <MenuItem value="EGP">جنيه مصري (EGP)</MenuItem>
-                      {isMovementSection && <MenuItem value="USD">دولار (USD)</MenuItem>}
+                      <MenuItem value="USD">دولار (USD)</MenuItem>
                     </TextField>
                   </Grid>
                 </Grid>
@@ -993,7 +989,7 @@ export default function UnifiedOperationModal({
                     </Typography>
                     {computedTotal > 0 && (
                       <Typography variant="subtitle2" color="primary.main" sx={{ fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
-                        الإجمالي: {formatFinancialAmount(computedTotal)} {isMovementSection ? currency : 'EGP'}
+                        الإجمالي: {formatFinancialAmount(computedTotal)} {currency}
                       </Typography>
                     )}
                   </Stack>
@@ -1054,7 +1050,7 @@ export default function UnifiedOperationModal({
                         required
                         size="small"
                         type="number"
-                        label={`المبلغ المباشر (${isMovementSection ? currency : 'EGP'}) *`}
+                        label={`المبلغ المباشر (${currency}) *`}
                         placeholder="0"
                         inputProps={{ inputMode: 'decimal', min: 0, step: 'any' }}
                         value={directAmount}
@@ -1347,10 +1343,10 @@ export default function UnifiedOperationModal({
                         required
                         size="small"
                         type="number"
-                        label={`المبلغ المدفوع من دفعات المشروع (${isMovementSection ? currency : 'EGP'}) *`}
+                        label={`المبلغ المدفوع من دفعات المشروع (${currency}) *`}
                         helperText={
                           computedTotal > 0
-                            ? `يجب أن يكون أكبر من صفر وأقل من ${formatFinancialAmount(computedTotal)} ${isMovementSection ? currency : 'EGP'}`
+                            ? `يجب أن يكون أكبر من صفر وأقل من ${formatFinancialAmount(computedTotal)} ${currency}`
                             : undefined
                         }
                         inputProps={{ inputMode: 'decimal', min: 0, step: 'any' }}

@@ -559,4 +559,26 @@ Completed the remaining backend and frontend direct-posting integration on top o
   - Extended `UnifiedOperationRequest` with `paymentState` and `paidAmount`; extended `UnifiedOperationResult` with `paymentState`, `paidAmount`, `remainingAmount`; enabled `supportsSettlement = true` across all sections in `GET /api/projects/{id}/operation-entry`.
 - **Excel Evidence Reviewed:** `docs/EMG_Excel_Template_Layout_Mapping.md` (preserving distinct operational layouts/fields for Excavation `D2:K29`, Steel `A2:H55`, Concrete `A2:W36`, Site Works `A1:K51`, and Finishing sheets `A1:K45`).
 - **Protected Reservations:** `SupplierMaterialReservations` business logic, pricing, delivery, refunds, closing, cancellation, and UI remain untouched and locked.
-- **Remaining Roadmap:** **REF-03** (Contractors & Suppliers Unification), **REF-04** (Final Accounting, Reports, Cancellation, Returns, Project Closure & Cleanup), **REF-05** (Comprehensive Integrated Acceptance), then owner-authorized Production Release.
+- **Remaining Roadmap:** **REF-03** (Contractors & Suppliers Unification — *completed below*), **REF-04** (Final Accounting, Reports, Cancellation, Returns, Project Closure & Cleanup), **REF-05** (Comprehensive Integrated Acceptance), then owner-authorized Production Release.
+
+## 2026-12-12 — REF-03 UNIFIED CONTRACTORS & SUPPLIERS MANAGEMENT + ORDINARY MULTI-CURRENCY (AUTHORITATIVE CURRENT CHECKPOINT)
+
+- **Status:** `REF-03 — IMPLEMENTATION COMPLETE / BUILD & RUN PASS / FINAL ACCEPTANCE DEFERRED`
+- **Production Status:** **UNMODIFIED.** Production remains on `2852c88241cace6f3ff06e0663384a56308c15e3` (`50` migrations); zero production data, containers, or migrations were touched.
+- **Original Excel Workbook Inspected (Read-Only):**
+  - `docs\اعمال المواقع\للصناعات ق315 منطقه الصناعيه ال710 اسلام عدوي.xlsx` (9 sheets: `اعمال الحفر`, `اعمال الخرسانات`, `اعمال توريد الحديد`, `خاص باعمال الموقع`, `دفعات تحت الحساب`, `كشف حساب نهائي`, `حساب المباني`, `المحاره`, `مرفقات`).
+  - Confirmed party statement formula structure in `حساب المباني` (`كشف حساب مقاول المباني :عمر البنا`) & `المحاره`: `اجمالي الدفعات` (`=SUM(Table134[[الدفعات ]])` / `=SUM(K10:K45)`), `اجمالي اعمال` (`=SUM(Table134[اجمالي تكلفة العمل الاعمال])` / `=SUM(J10:J45)`), and `المستحق صرفه` (`=K7-K6`).
+- **Additive Multi-Currency Migration (#52 — `AddOrdinaryMultiCurrencySupport`):**
+  - Added `Currency` (`varchar(10)`, `NOT NULL`, default `'EGP'`) to `supplier_payments`, `supplier_supplies`, `excavation_records`, `concrete_records`, `steel_records`, and `finishing_records` without rewriting any previous migrations or fabricating historical currency data.
+  - Removed hardcoded `"EGP"` assumptions across `PaymentCustodyGuard`, `CustodyPositionReader`, `UnifiedOperationEntryService`, `SuppliersService`, `ContractorStatementService`, `PartyAccountsController`, `PartyAccountsController.Project`, and `UnifiedOperationModal` (EGP and USD now operate independently across all ordinary operations and party accounts with zero automatic conversion).
+- **Unified Party Navigation & Three-Level Account UI:**
+  - Unified main navigation entry `المقاولون والموردون` (`/emg/parties`, `PartiesHubPage.tsx`) with two simple tabs (`المقاولون`, `الموردون`) reusing `PartiesAccountTable` (Level 1), `PartyProjectsTable` (Level 2 — informational consolidated account, searchable for 40+ projects, no payments allowed), and `ProjectPartyAccountView` (Level 3 — operational account with `دفع المستحقات`, available project funding chips, `توزيع الأعمال حسب القسم` section breakdown, quick filters `الكل` / `الأعمال` / `المدفوعات`, human-readable original descriptions & sections, and clickable rows opening a detail dialog with `AttachmentGallery`).
+- **Unified Project-Level Settlement (`POST /api/{suppliers|contractors}/{id}/projects/{projectId}/settle`) & Safeguards:**
+  - `UnifiedPartySettlementDialog.tsx` displays current outstanding, available project funding, payment amount (max = `min(outstanding, availableProjectLiquidity)`), `دفع الكل` (enabled only when project liquidity covers full outstanding), date, optional notes, and optional receipt attachment. No payment-source, payment-method, invoice-allocation, receipt-allocation, or engineer-custody controls.
+  - Enforced server-side inside `SERIALIZABLE` + `CustodyAssignmentGuard.LockProjectAsync` transactions; old direct settlement endpoints (`SuppliersService.AddPaymentAsync`, `ContractorStatementService.CreatePaymentAsync`) also reject `مالك مباشر` and `مهندس` so legacy endpoints cannot bypass REF-03 rules.
+- **Project Outstanding Liabilities View (`GET /api/projects/{projectId}/outstanding-liabilities`):**
+  - `ProjectOutstandingLiabilitiesCard.tsx` mounted on `ProjectDetails/index.tsx` showing suppliers & contractors with unpaid balances (Party name, Type, Outstanding amount, Currency); clicking any row opens that party's Level 3 project account directly.
+- **Obsolete Features Removed & Protected Reservations:**
+  - Removed ordinary per-row invoice settlement actions in `ProjectPartyAccountView` and removed the `تصحيح الخصم` button in `contractorstatements/index.tsx`.
+  - `SupplierMaterialReservations` remains locked and untouched (funding, restricted balances, pricing, delivery, refunds, closing, cancellation, and UI preserved).
+- **Remaining Roadmap:** **REF-04** (Final Accounting, Reports, Cancellation, Returns, Project Closure & Cleanup), **REF-05** (Comprehensive Integrated Acceptance), then owner-authorized Production Release.

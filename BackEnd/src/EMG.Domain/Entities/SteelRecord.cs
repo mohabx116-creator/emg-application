@@ -19,6 +19,7 @@ public sealed class SteelRecord
     public string Unit { get; set; } = "طن";
     public decimal? UnitPrice { get; set; }
     public decimal TotalAmount { get; set; }
+    public string Currency { get; set; } = "EGP";
     public DateTime OperationDate { get; set; } = DateTime.UtcNow.Date;
     public string? DeliveryNoteNumber { get; set; }
     public string Description { get; set; } = string.Empty;

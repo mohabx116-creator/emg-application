@@ -1877,6 +1877,8 @@ export type EmgPartyTransactionRow = {
   relatedSourceId?: number | null;
   reference?: string | null;
   actions?: EmgPartyActionContext | null;
+  description?: string | null;
+  section?: string | null;
 };
 
 export type EmgPartyCashPosition = {
@@ -1896,6 +1898,18 @@ export type EmgPartyPeriodBalance = {
   completeness: 'complete' | 'incomplete_history' | string;
 };
 
+export type EmgPartySectionBreakdown = {
+  section: string;
+  currency: string;
+  totalWorks: number;
+  count: number;
+};
+
+export type EmgPartyProjectLiquidity = {
+  currency: string;
+  availableLiquidity: number;
+};
+
 export type EmgProjectPartyAccount = {
   partyId: number;
   partyName: string;
@@ -1910,6 +1924,27 @@ export type EmgProjectPartyAccount = {
   totalItems: number;
   cash: EmgPartyCashPosition[];
   historyLimitations: string[];
+  sectionBreakdown?: EmgPartySectionBreakdown[];
+  availableProjectLiquidity?: EmgPartyProjectLiquidity[];
+};
+
+export type EmgProjectOutstandingLiability = {
+  partyId: number;
+  partyName: string;
+  partyType: 'supplier' | 'contractor';
+  currency: string;
+  outstandingAmount: number;
+};
+
+export type EmgUnifiedPartySettleResult = {
+  paymentId: number;
+  entityType: string;
+  partyId: number;
+  projectId: number;
+  currency: string;
+  amount: number;
+  remainingOutstanding: number;
+  remainingProjectLiquidity: number;
 };
 
 export type EmgPartyAccountQuery = {
@@ -1951,6 +1986,20 @@ export async function getEmgProjectPartyAccount(
 ): Promise<EmgProjectPartyAccount> {
   const segment = kind === 'contractor' ? 'contractors' : 'suppliers';
   return (await axios.get<EmgProjectPartyAccount>(`/api/${segment}/${partyId}/projects/${projectId}/account`, { params: query })).data;
+}
+
+export async function settleEmgPartyProject(
+  kind: EmgPartyKind,
+  partyId: number,
+  projectId: number,
+  payload: { amount: number; currency: string; paymentDate?: string; notes?: string | null; reference?: string | null }
+): Promise<EmgUnifiedPartySettleResult> {
+  const segment = kind === 'contractor' ? 'contractors' : 'suppliers';
+  return (await axios.post<EmgUnifiedPartySettleResult>(`/api/${segment}/${partyId}/projects/${projectId}/settle`, payload)).data;
+}
+
+export async function getEmgProjectOutstandingLiabilities(projectId: number): Promise<EmgProjectOutstandingLiability[]> {
+  return (await axios.get<EmgProjectOutstandingLiability[]>(`/api/projects/${projectId}/outstanding-liabilities`)).data;
 }
 
 export async function downloadEmgProjectPartyAccountXlsx(

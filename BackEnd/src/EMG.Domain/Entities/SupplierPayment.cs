@@ -16,6 +16,7 @@ public sealed class SupplierPayment
     public string? SourceEntityType { get; set; }
     public int? SourceEntityId { get; set; }
     public decimal Amount { get; set; }
+    public string Currency { get; set; } = "EGP";
     public DateTime PaymentDate { get; set; } = DateTime.UtcNow.Date;
     public string PaymentMethod { get; set; } = "نقدي";
     public string? Reference { get; set; }

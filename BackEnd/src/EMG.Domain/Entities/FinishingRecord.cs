@@ -17,6 +17,7 @@ public sealed class FinishingRecord
     public string Unit { get; set; } = "م2";
     public decimal? UnitPrice { get; set; }
     public decimal TotalAmount { get; set; }
+    public string Currency { get; set; } = "EGP";
     public DateTime WorkDate { get; set; } = DateTime.UtcNow.Date;
     public string Description { get; set; } = string.Empty;
     public string Status { get; set; } = "مسودة";

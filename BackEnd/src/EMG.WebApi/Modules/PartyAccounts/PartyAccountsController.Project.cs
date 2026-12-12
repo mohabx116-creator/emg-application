@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using ClosedXML.Excel;
+using EMG.Api.Modules.Advances.Services;
 using EMG.Api.Modules.Security.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -23,14 +24,19 @@ public sealed record PartyTransactionRow(string SourceType, long SourceId, int P
     string Currency, DateOnly? EffectiveDate, string Status, string Category, decimal Amount,
     decimal ObligationEffect, decimal SettlementEffect, decimal CashEffect,
     string? RelatedSourceType = null, long? RelatedSourceId = null, string? Reference = null,
-    PartyActionContext? Actions = null);
+    PartyActionContext? Actions = null,
+    string? Description = null, string? Section = null);
 public sealed record PartyActionContext(bool CorrectionGrant, bool CancellationGrant,
     string PreviewUrl, bool RequiresCurrentValidation = true);
 public sealed record PartyCashPosition(string Currency, decimal ActualPaid, decimal ActualRefunded, decimal NetCashPaid);
+public sealed record PartySectionBreakdown(string Section, string Currency, decimal TotalWorks, int Count);
+public sealed record PartyProjectLiquidity(string Currency, decimal AvailableLiquidity);
 public sealed record ProjectPartyAccount(int PartyId, string PartyName, int ProjectId, string ProjectName,
     IReadOnlyList<PartyCurrencySummary> Current, IReadOnlyList<PartyPeriodBalance> Period,
     string Completeness, IReadOnlyList<PartyTransactionRow> Items, int Page, int PageSize, int TotalItems,
-    IReadOnlyList<PartyCashPosition> Cash, IReadOnlyList<string> HistoryLimitations);
+    IReadOnlyList<PartyCashPosition> Cash, IReadOnlyList<string> HistoryLimitations,
+    IReadOnlyList<PartySectionBreakdown>? SectionBreakdown = null,
+    IReadOnlyList<PartyProjectLiquidity>? AvailableProjectLiquidity = null);
 
 public sealed partial class PartyAccountsController
 {
@@ -140,38 +146,38 @@ public sealed partial class PartyAccountsController
         var current = (await Read(contractor,id,ct)).Where(p => p.ProjectId == projectId).ToArray();
         if (current.Length == 0) return NotFound();
         var rows = new List<PartyTransactionRow>();
-        void Add(string type,long source,string currency,DateTime? date,string status,string category,decimal amount,decimal obligation=0,decimal settled=0,decimal cash=0) =>
-            rows.Add(new(type,source,id,projectId,currency,date.HasValue ? DateOnly.FromDateTime(date.Value) : null,status,category,amount,obligation,settled,cash));
+        void Add(string type,long source,string currency,DateTime? date,string status,string category,decimal amount,decimal obligation=0,decimal settled=0,decimal cash=0,string? description=null,string? section=null) =>
+            rows.Add(new(type,source,id,projectId,currency,date.HasValue ? DateOnly.FromDateTime(date.Value) : null,status,category,amount,obligation,settled,cash,null,null,null,null,description,section));
         if (!contractor)
         {
             foreach (var obligation in (await suppliers.GetObligationsAsync(id,actor,await db.HasGlobalProjectAccessAsync(actor,"suppliers.view",ct),ct)).Where(o => o.ProjectId == projectId && o.SourceEntityType != "supplier-supply"))
-                Add(obligation.SourceEntityType,obligation.SourceEntityId,obligation.Currency,obligation.ObligationDate,obligation.Status,"obligations",obligation.TotalAmount,obligation.TotalAmount);
+                Add(obligation.SourceEntityType,obligation.SourceEntityId,obligation.Currency,obligation.ObligationDate,obligation.Status,"obligations",obligation.TotalAmount,obligation.TotalAmount,0,0,obligation.Description,obligation.SectionName);
             var supplies = await db.SupplierSupplies.AsNoTracking().Where(s => s.SupplierId == id && s.ProjectId == projectId).ToListAsync(ct);
             var supplyIds = supplies.Select(s => s.Id).ToHashSet();
             foreach (var supply in supplies)
-                Add("supplier-supply",supply.Id,"EGP",supply.SupplyDate,supply.Status,"obligations",supply.TotalAmount,supply.Status is "مرحّل" or "معتمد" ? supply.TotalAmount : 0);
+                Add("supplier-supply",supply.Id,supply.Currency,supply.SupplyDate,supply.Status,"obligations",supply.TotalAmount,supply.Status is "مرحّل" or "معتمد" ? supply.TotalAmount : 0,0,0,supply.ItemName,supply.SupplyType);
             foreach (var reservationPayment in await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == id && p.ProjectId == projectId && p.SourceEntityType == "supplier-reservation").ToListAsync(ct))
-                Add("supplier-reservation-funding", reservationPayment.Id, "EGP", reservationPayment.PaymentDate, reservationPayment.Status, "reservation-funding", reservationPayment.Amount, 0, 0, reservationPayment.Status is "مرحّل" or "معتمد" ? reservationPayment.Amount : 0);
+                Add("supplier-reservation-funding", reservationPayment.Id, reservationPayment.Currency, reservationPayment.PaymentDate, reservationPayment.Status, "reservation-funding", reservationPayment.Amount, 0, 0, reservationPayment.Status is "مرحّل" or "معتمد" ? reservationPayment.Amount : 0, reservationPayment.Notes ?? "تمويل حجز خامات", "حجوزات المواد");
             foreach (var reservation in await db.SupplierMaterialReservations.AsNoTracking().Include(r => r.Deliveries).Where(r => r.SupplierId == id && r.ProjectId == projectId).ToListAsync(ct))
             {
-                rows.Add(new("supplier-reservation", reservation.Id, id, projectId, reservation.Currency, DateOnly.FromDateTime(reservation.BusinessDate), reservation.Status, "reservations", reservation.OriginalFundedAmount, 0, 0, 0, "supplier-reservation", reservation.Id, reservation.ReservationNumber));
+                rows.Add(new("supplier-reservation", reservation.Id, id, projectId, reservation.Currency, DateOnly.FromDateTime(reservation.BusinessDate), reservation.Status, "reservations", reservation.OriginalFundedAmount, 0, 0, 0, "supplier-reservation", reservation.Id, reservation.ReservationNumber, null, reservation.MaterialName ?? $"حجز {reservation.ReservationNumber}", "حجوزات المواد"));
                 foreach (var delivery in reservation.Deliveries.Where(d => d.Status is "للمراجعة" or "مرحّل" or "معتمد"))
                 {
                     var posted = delivery.Status is "مرحّل" or "معتمد";
                     var hasLinkedSupply = supplyIds.Contains(delivery.SupplierSupplyId);
-                    rows.Add(new("supplier-reservation-delivery", delivery.Id, id, projectId, reservation.Currency, DateOnly.FromDateTime(reservation.BusinessDate), delivery.Status, "reservation-deliveries", delivery.Amount, posted && !hasLinkedSupply ? delivery.Amount : 0, posted ? delivery.Amount : 0, 0, "supplier-supply", delivery.SupplierSupplyId, reservation.ReservationNumber));
+                    rows.Add(new("supplier-reservation-delivery", delivery.Id, id, projectId, reservation.Currency, DateOnly.FromDateTime(reservation.BusinessDate), delivery.Status, "reservation-deliveries", delivery.Amount, posted && !hasLinkedSupply ? delivery.Amount : 0, posted ? delivery.Amount : 0, 0, "supplier-supply", delivery.SupplierSupplyId, reservation.ReservationNumber, null, $"تسليم من حجز {reservation.ReservationNumber}", "حجوزات المواد"));
                 }
             }
             foreach (var payment in await db.SupplierPayments.AsNoTracking().Where(p => p.SupplierId == id && p.ProjectId == projectId && p.SourceEntityType != "supplier-reservation").ToListAsync(ct))
             {
                 var effective = payment.Status is "مرحّل" or "معتمد" ? payment.Amount : 0;
-                Add("supplier-payment",payment.Id,"EGP",payment.PaymentDate,payment.Status,"payments",payment.Amount,0,effective,effective);
+                Add("supplier-payment",payment.Id,payment.Currency,payment.PaymentDate,payment.Status,"payments",payment.Amount,0,effective,effective,payment.Notes ?? (payment.PaymentSource == "مالك مباشر" ? "مدفوع من المالك" : "دفعة سداد للمورد"),"المدفوعات");
             }
             foreach (var invoice in await db.SupplierInvoices.AsNoTracking().Include(i => i.Lines).ThenInclude(l => l.SupplierSupply).Where(i => i.SupplierId == id && i.ProjectId == projectId).ToListAsync(ct))
             {
-                Add("supplier-invoice",invoice.Id,invoice.Currency,invoice.InvoiceDate,invoice.Status,"invoices",invoice.Lines.Sum(l => l.SupplierSupply.TotalAmount));
+                Add("supplier-invoice",invoice.Id,invoice.Currency,invoice.InvoiceDate,invoice.Status,"invoices",invoice.Lines.Sum(l => l.SupplierSupply.TotalAmount),0,0,0,$"فاتورة مورد {invoice.InvoiceNumber}","فواتير المورد");
                 foreach (var line in invoice.Lines)
-                    rows.Add(new("supplier-invoice-line",line.Id,id,projectId,invoice.Currency,DateOnly.FromDateTime(invoice.InvoiceDate),invoice.Status,"invoice-components",line.SupplierSupply.TotalAmount,0,0,0,"supplier-supply",line.SupplierSupplyId,invoice.InvoiceNumber));
+                    rows.Add(new("supplier-invoice-line",line.Id,id,projectId,invoice.Currency,DateOnly.FromDateTime(invoice.InvoiceDate),invoice.Status,"invoice-components",line.SupplierSupply.TotalAmount,0,0,0,"supplier-supply",line.SupplierSupplyId,invoice.InvoiceNumber,null,line.SupplierSupply.ItemName,line.SupplierSupply.SupplyType));
             }
         }
         else
@@ -179,37 +185,37 @@ public sealed partial class PartyAccountsController
             foreach (var payment in await db.ContractorPayments.AsNoTracking().Where(p => p.ContractorId == id && p.ProjectId == projectId).ToListAsync(ct))
             {
                 var effective = payment.Status != "ملغى" ? payment.Amount : 0;
-                Add("contractor-payment",payment.Id,payment.Currency,payment.PaymentDate,payment.Status,"payments",payment.Amount,0,effective,effective);
+                Add("contractor-payment",payment.Id,payment.Currency,payment.PaymentDate,payment.Status,"payments",payment.Amount,0,effective,effective,payment.Notes ?? (payment.PaymentSource == "مالك مباشر" ? "مدفوع من المالك" : "دفعة سداد للمقاول"),"المدفوعات");
             }
             foreach (var statement in await db.ContractorStatements.AsNoTracking().Where(s => s.ContractorId == id && s.ProjectId == projectId).ToListAsync(ct))
             {
-                Add("contractor-statement",statement.Id,statement.Currency,statement.PeriodTo,statement.Status,"statements",statement.GrossAmount);
-                Add("contractor-deduction",statement.Id,statement.Currency,statement.PeriodTo,statement.Status,"deductions",statement.DeductionsAmount,statement.Status is "مرحّل" or "معتمد" ? -statement.DeductionsAmount : 0);
+                Add("contractor-statement",statement.Id,statement.Currency,statement.PeriodTo,statement.Status,"statements",statement.GrossAmount,0,0,0,statement.SourceReference ?? $"كشف مقاول #{statement.Id}","كشوف المقاول");
+                Add("contractor-deduction",statement.Id,statement.Currency,statement.PeriodTo,statement.Status,"deductions",statement.DeductionsAmount,statement.Status is "مرحّل" or "معتمد" ? -statement.DeductionsAmount : 0,0,0,$"استقطاعات كشف #{statement.Id}","استقطاعات");
             }
             foreach (var contract in await db.ContractorContracts.AsNoTracking().Include(c => c.Items).Where(c => c.ContractorId == id && c.ProjectId == projectId).ToListAsync(ct))
             {
-                Add("contractor-contract",contract.Id,contract.Currency,contract.StartsOn,contract.Status,"contracts",0);
+                Add("contractor-contract",contract.Id,contract.Currency,contract.StartsOn,contract.Status,"contracts",0,0,0,0,contract.ContractNumber,"عقود المقاول");
                 foreach (var item in contract.Items)
-                    rows.Add(new("contractor-contract-item",item.Id,id,projectId,contract.Currency,contract.StartsOn.HasValue ? DateOnly.FromDateTime(contract.StartsOn.Value) : null,item.IsActive ? "فعّال" : "غير فعّال","contract-items",item.ApprovedQuantity*item.UnitRate,0,0,0,"contractor-contract",contract.Id,item.SourceReference));
+                    rows.Add(new("contractor-contract-item",item.Id,id,projectId,contract.Currency,contract.StartsOn.HasValue ? DateOnly.FromDateTime(contract.StartsOn.Value) : null,item.IsActive ? "فعّال" : "غير فعّال","contract-items",item.ApprovedQuantity*item.UnitRate,0,0,0,"contractor-contract",contract.Id,item.SourceReference,null,item.Description,"بنود العقد"));
             }
             foreach (var line in await db.ContractorStatementLines.AsNoTracking().Include(l => l.Statement).Where(l => l.Statement.ContractorId == id && l.Statement.ProjectId == projectId).ToListAsync(ct))
-                rows.Add(new("contractor-statement-line",line.Id,id,projectId,line.Statement.Currency,DateOnly.FromDateTime(line.Statement.PeriodTo),line.Statement.Status,"statement-lines",line.GrossAmount,0,0,0,line.SourceEntityType,line.SourceEntityId,line.SourceReference));
+                rows.Add(new("contractor-statement-line",line.Id,id,projectId,line.Statement.Currency,DateOnly.FromDateTime(line.Statement.PeriodTo),line.Statement.Status,"statement-lines",line.GrossAmount,0,0,0,line.SourceEntityType,line.SourceEntityId,line.SourceReference,null,line.SourceReference,"كشوف المقاول"));
         }
         foreach (var work in await db.SiteMovements.AsNoTracking().Where(m => m.ProjectId == projectId && (contractor ? m.ContractorId == id : m.SupplierId == id) && m.MovementType != "وارد" && !db.SupplierInvoices.Any(i => i.SiteMovementId == m.Id)).ToListAsync(ct))
-            Add("site-movement",work.Id,work.Currency,work.MovementDate,work.Status,"obligations",work.TotalAmount,work.Status is "مرحّل" or "معتمد" ? work.TotalAmount : 0);
-        void Specialized(string type,int source,DateTime date,string status,decimal amount)
+            Add("site-movement",work.Id,work.Currency,work.MovementDate,work.Status,"obligations",work.TotalAmount,work.Status is "مرحّل" or "معتمد" ? work.TotalAmount : 0,0,0,work.Description,string.IsNullOrWhiteSpace(work.WorkCategory) ? "أعمال الموقع" : work.WorkCategory);
+        void Specialized(string type,int source,string currency,DateTime date,string status,decimal amount,string description,string section)
         {
             if (!rows.Any(r => r.SourceType == type && r.SourceId == source))
-                Add(type,source,"EGP",date,status,"obligations",amount,0);
+                Add(type,source,currency,date,status,"obligations",amount,0,0,0,description,section);
         }
         foreach (var work in await db.ExcavationRecords.AsNoTracking().Where(m => m.ProjectId == projectId && (contractor ? m.ContractorId == id : m.SupplierId == id)).ToListAsync(ct))
-            Specialized("excavation",work.Id,work.ExcavationDate,work.Status,work.TotalAmount);
+            Specialized("excavation",work.Id,work.Currency,work.ExcavationDate,work.Status,work.TotalAmount,work.Description,"الحفر");
         foreach (var work in await db.ConcreteRecords.AsNoTracking().Where(m => m.ProjectId == projectId && (contractor ? m.ContractorId == id : m.SupplierId == id)).ToListAsync(ct))
-            Specialized("concrete",work.Id,work.PourDate,work.Status,work.TotalAmount);
+            Specialized("concrete",work.Id,work.Currency,work.PourDate,work.Status,work.TotalAmount,work.Description,"الخرسانة");
         foreach (var work in await db.SteelRecords.AsNoTracking().Where(m => m.ProjectId == projectId && (contractor ? m.ContractorId == id : m.SupplierId == id)).ToListAsync(ct))
-            Specialized("steel",work.Id,work.OperationDate,work.Status,work.TotalAmount);
+            Specialized("steel",work.Id,work.Currency,work.OperationDate,work.Status,work.TotalAmount,work.Description,"الحديد");
         foreach (var work in await db.FinishingRecords.AsNoTracking().Where(m => m.ProjectId == projectId && (contractor ? m.ContractorId == id : m.SupplierId == id)).ToListAsync(ct))
-            Specialized("finishing",work.Id,work.WorkDate,work.Status,work.TotalAmount);
+            Specialized("finishing",work.Id,work.Currency,work.WorkDate,work.Status,work.TotalAmount,work.Description,string.IsNullOrWhiteSpace(work.WorkType) ? "التشطيبات" : work.WorkType);
         foreach (var resolution in await db.FinancialResolutions.AsNoTracking().Where(r => r.ProjectId == projectId && r.PartyId == id && r.PartyType == (contractor ? "contractor" : "supplier") && (!contractor || r.OriginalPaymentEntityType != "supplier-reservation")).ToListAsync(ct))
         {
             var active = resolution.Status == "فعّال";
@@ -288,8 +294,30 @@ public sealed partial class PartyAccountsController
                 await db.GrantedAsync(actor,"transactions.cancel",projectId,ct,Math.Abs(row.Amount)),
                 $"/api/transactions/{row.SourceType}/{row.SourceId}/impact-preview") };
         }
+        var sectionBreakdown = currencyRows
+            .Where(r => r.ObligationEffect > 0m && !string.IsNullOrWhiteSpace(r.Section))
+            .GroupBy(r => new { Section = r.Section!, r.Currency })
+            .Select(g => new PartySectionBreakdown(g.Key.Section, g.Key.Currency, decimal.Round(g.Sum(x => x.ObligationEffect), 2), g.Count()))
+            .OrderByDescending(x => x.TotalWorks)
+            .ThenBy(x => x.Section, StringComparer.Ordinal)
+            .ToArray();
+
+        var activeCurrencies = current
+            .Where(p => string.IsNullOrEmpty(code) || p.Currency == code)
+            .Select(p => p.Currency)
+            .Distinct()
+            .Order()
+            .ToArray();
+        var projectLiquidityList = new List<PartyProjectLiquidity>(activeCurrencies.Length);
+        foreach (var cur in activeCurrencies)
+        {
+            var liq = await PaymentCustodyGuard.GetProjectLiquidityAsync(db, projectId, cur, ct);
+            projectLiquidityList.Add(new PartyProjectLiquidity(cur, liq.AvailableLiquidity));
+        }
+
         return Ok(new ProjectPartyAccount(id,current[0].PartyName,projectId,current[0].ProjectName,
             PartyAccountProjection.Summarize(current.Where(p => string.IsNullOrEmpty(code) || p.Currency == code)),periods,limitations.Count == 0 ? "complete" : "incomplete_history",
-            page,query.Page,query.PageSize,all.Length,cash,limitations.Order().ToArray()));
+            page,query.Page,query.PageSize,all.Length,cash,limitations.Order().ToArray(),
+            sectionBreakdown, projectLiquidityList));
     }
 }

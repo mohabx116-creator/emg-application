@@ -41,11 +41,9 @@ public static class PaymentCustodyGuard
             .Where(s => s.ProjectId == projectId && s.Currency == normalizedCurrency && s.PaymentSource == "مكتب" && EffectiveStatuses.Contains(s.Status))
             .SumAsync(s => (decimal?)s.Amount, ct) ?? 0m;
 
-        var supplierSpending = normalizedCurrency == "EGP"
-            ? await db.SupplierPayments.AsNoTracking()
-                .Where(p => p.ProjectId == projectId && p.PaymentSource == "مكتب" && EffectiveStatuses.Contains(p.Status))
-                .SumAsync(p => (decimal?)p.Amount, ct) ?? 0m
-            : 0m;
+        var supplierSpending = await db.SupplierPayments.AsNoTracking()
+            .Where(p => p.ProjectId == projectId && p.Currency == normalizedCurrency && p.PaymentSource == "مكتب" && EffectiveStatuses.Contains(p.Status))
+            .SumAsync(p => (decimal?)p.Amount, ct) ?? 0m;
 
         var contractorSpending = await db.ContractorPayments.AsNoTracking()
             .Where(p => p.ProjectId == projectId && p.Currency == normalizedCurrency && p.PaymentSource == "مكتب" && EffectiveStatuses.Contains(p.Status))

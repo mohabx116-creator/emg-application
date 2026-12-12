@@ -75,22 +75,13 @@ export const emgAccountsGroup: NavItemType = {
       requiredPermissions: ['advances.view', 'advances.manage']
     },
     {
-      id: 'emg-suppliers',
-      title: 'الموردون',
+      id: 'emg-parties',
+      title: 'المقاولون والموردون',
       type: 'item',
-      url: '/emg/suppliers',
+      url: '/emg/parties',
       icon: IconTruckDelivery,
       breadcrumbs: false,
       requiredPermissions: ['suppliers.view', 'suppliers.manage']
-    },
-    {
-      id: 'emg-contractor-statements',
-      title: 'كشوف المقاولين',
-      type: 'item',
-      url: '/emg/contractor-statements',
-      icon: IconFileDescription,
-      breadcrumbs: false,
-      requiredPermission: 'suppliers.view'
     },
     {
       id: 'emg-reports',
