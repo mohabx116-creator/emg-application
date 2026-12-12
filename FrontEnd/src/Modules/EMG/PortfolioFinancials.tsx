@@ -23,10 +23,9 @@ export function portfolioClientBalance(projects: EmgProject[]) {
   const unknownProjects = projects
     .filter((project) => !verified.includes(project))
     .map((project) => ({
+      id: project.id,
       name: project.name,
-      reason: project.historicalFundingBasis?.trim() === 'conflicting_ownership'
-        ? 'تعارض في إسناد التمويل التاريخي'
-        : project.historicalFundingBasis?.trim() || (project.historicalFundingUnknown ? 'بيانات التمويل التاريخية غير مكتملة' : 'رصيد العميل غير متاح')
+      hasFundingConflict: project.historicalFundingBasis?.trim() === 'conflicting_ownership'
     }));
   const total = verified.reduce((sum, project) => sum + (project.clientBalance ?? project.cashBalance ?? 0), 0);
   const totalProjects = projects.length;

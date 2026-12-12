@@ -395,6 +395,7 @@ export default function EmgDashboard() {
   const { data: attendance = null } = useTodayAttendanceCache(canReadAttendance);
 
   const [notifications, setNotifications] = useState<EmgNotification[]>([]);
+  const [showAllFundingReviewProjects, setShowAllFundingReviewProjects] = useState(false);
 
   useEffect(() => {
     if (!canReadNotifications || engineerView) return;
@@ -427,6 +428,7 @@ export default function EmgDashboard() {
     }),
     [suppliers, projects]
   );
+  const fundingReviewProjects = showAllFundingReviewProjects ? clientBalance.unknownProjects : clientBalance.unknownProjects.slice(0, 6);
 
   const quickTiles = useMemo<QuickTile[]>(() => {
     const tiles: QuickTile[] = [];
@@ -611,9 +613,73 @@ export default function EmgDashboard() {
             cashBalanceStatus={clientBalance.amount == null ? undefined : clientBalance.amount > 0 ? 'العميل له فلوس' : clientBalance.amount < 0 ? 'لنا مستحقات لدى العميل' : 'الحساب متوازن'}
           />
           {clientBalance.unknownProjects.length > 0 && (
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, fontWeight: 600 }}>
-              مشاريع التمويل غير المكتمل: {clientBalance.unknownProjects.map((project) => `${project.name} (${project.reason})`).join('، ')}
-            </Typography>
+            <Card variant="outlined" sx={{ mt: 1.5, borderRadius: 2.5, borderColor: 'warning.light', bgcolor: 'warning.lighter' }}>
+              <CardContent sx={{ p: { xs: 1.5, sm: 2 }, '&:last-child': { pb: { xs: 1.5, sm: 2 } } }}>
+                <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1} sx={{ mb: 1.25 }}>
+                  <Box>
+                    <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+                      بيانات التمويل تحتاج مراجعة
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {clientBalance.unknownProjects.length} مشروعاً — افتح المشروع لمراجعة تفاصيله.
+                    </Typography>
+                  </Box>
+                  {clientBalance.unknownProjects.length > 6 && (
+                    <Button component={Link} to="/emg/projects" size="small" variant="outlined" sx={{ flexShrink: 0, fontWeight: 700 }}>
+                      عرض كل المشاريع
+                    </Button>
+                  )}
+                </Stack>
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' },
+                    gap: 1
+                  }}
+                >
+                  {fundingReviewProjects.map((project) => (
+                    <Button
+                      key={project.id}
+                      component={Link}
+                      to={`/emg/projects/${project.id}`}
+                      variant="text"
+                      sx={{
+                        minWidth: 0,
+                        minHeight: 42,
+                        px: 1.25,
+                        py: 0.75,
+                        justifyContent: 'flex-start',
+                        textAlign: 'start',
+                        flexDirection: 'column',
+                        alignItems: 'flex-start',
+                        color: 'text.primary',
+                        bgcolor: 'background.paper',
+                        border: 1,
+                        borderColor: 'divider',
+                        borderRadius: 1.5,
+                        whiteSpace: 'normal',
+                        overflowWrap: 'anywhere',
+                        lineHeight: 1.45,
+                        '&:hover': { borderColor: 'primary.main', bgcolor: 'action.hover' }
+                      }}
+                    >
+                      {project.name}
+                      {project.hasFundingConflict && <Typography component="span" variant="caption">تعارض في إسناد التمويل التاريخي</Typography>}
+                    </Button>
+                  ))}
+                </Box>
+                {clientBalance.unknownProjects.length > 6 && !showAllFundingReviewProjects && (
+                  <Button size="small" onClick={() => setShowAllFundingReviewProjects(true)} sx={{ mt: 1, fontWeight: 700 }}>
+                    عرض باقي المشاريع ({clientBalance.unknownProjects.length - 6})
+                  </Button>
+                )}
+                {showAllFundingReviewProjects && clientBalance.unknownProjects.length > 6 && (
+                  <Button size="small" onClick={() => setShowAllFundingReviewProjects(false)} sx={{ mt: 1, fontWeight: 700 }}>
+                    عرض عدد أقل
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
           )}
         </Box>
       )}
