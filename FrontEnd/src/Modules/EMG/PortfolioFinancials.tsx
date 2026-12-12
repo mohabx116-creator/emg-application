@@ -1,6 +1,7 @@
 import { Typography } from '@mui/material';
 import type { EmgFinalAccount, EmgProject } from 'api/emg';
 import FinancialSummary from './FinancialSummary';
+import type { ProjectPortfolioItem } from './ProjectPortfolioList';
 
 export function portfolioFunding(projects: EmgProject[]) {
   const complete = projects.filter(project => !project.historicalFundingUnknown && project.totalPayments != null).length;
@@ -22,7 +23,7 @@ export function portfolioClientBalance(projects: EmgProject[]) {
   });
   const unknownProjects = projects
     .filter((project) => !verified.includes(project))
-    .map((project) => ({
+    .map((project): ProjectPortfolioItem => ({
       id: project.id,
       name: project.name,
       hasFundingConflict: project.historicalFundingBasis?.trim() === 'conflicting_ownership'
