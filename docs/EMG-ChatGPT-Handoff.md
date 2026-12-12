@@ -604,3 +604,7 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - **Database & Migration Impact:** Zero new migrations beyond #52 (`20261212005618_AddOrdinaryMultiCurrencySupport`).
 - **Protected Reservations:** `SupplierMaterialReservations` business logic, funding, restricted balances, pricing, delivery, refunds, closing, cancellation, and UI remain locked and untouched (covered by project-level read-only closure guard when closed; liquidity integration risk remains tracked for REF-05).
 - **Next Step:** **REF-05** (Comprehensive Integrated Acceptance across REF-01..REF-04: accounting reconciliation, concurrency, browser UX, XLSX exports, and reservation-liquidity evaluation), followed by owner-authorized Production Release.
+
+
+## 2026-12-12 — Permanent Testing First standard (documentation-only)
+Owner requested direct GitHub adoption of [EMG Testing Standards](EMG-Testing-Standards.md). Testing First joins Excel First, Simplicity First, UI/UX First and Accuracy First. AGENTS.md and the development skill require it. All future agents must read it and preserve reusable acceptance tests and defect regressions. REF-05 is ongoing locally; this docs-only update is not an application candidate, acceptance result or production deployment. The REF-04 application checkpoint above remains the last committed application baseline at the time of this documentation update. Synchronize normally, preserving all local REF-05 changes and merging overlapping documentation without discarding either side. Never force-push.
