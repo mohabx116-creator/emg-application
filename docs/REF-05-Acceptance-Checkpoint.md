@@ -36,3 +36,19 @@ Pending gates include authenticated browser reproduction and workflow verificati
 - Recovered all 40 indexed source workbooks and both classification CSVs from the authorized pre-consolidation backup. Copied exactly the indexed filenames to a disposable read-only-input corpus. UniversalImportPreviewTests and UniversalImportCoverageCrosswalkTests passed 35/35. The crosswalk asserts 680 blocks and 11,931 classified rows.
 - ProjectOutstandingLiabilityTests passed against PostgreSQL on a disposable database, 100 projects, 500 parties and 10,000 movements. For 20 warm controller calls: p50 34.5 ms, p95 43.9 ms, maximum 44.7 ms, 17 SQL commands per call. This measurement excludes HTTP transport.
 - Started the unfiltered backend suite. Its launch predates REF05-16. UnifiedOperationEntryPostgresTests exposed pre-REF-02 test inputs and missing CI legacy seed in this local fixture. Final integrated acceptance and release remain open.
+
+## Production browser checkpoint — 2026-12-12
+
+Evidence was collected from the existing authenticated production session on the deployed candidate. Previously completed browser gates were not repeated. The report-builder Excel export completed successfully and Chrome showed `emg-financial-report.xlsx` as Done (18.3 KB). The downloaded workbook was inspected read-only at `C:\Users\pc\Downloads\emg-financial-report.xlsx`:
+
+- PASS — workbook opened successfully with three sheets: `إجماليات المعاينة`, `الحركات`, and `ملاحظات التصدير`.
+- PASS — the `الحركات` sheet contains 124 rows of movements (plus the header), matching the report preview count of 124.
+- PASS — the unresolved total is 254,014.58 EGP, matching the report preview's 7 review records and 254,014.58 EGP.
+- PASS — summary values reconcile with the browser preview: Electrical 71,416.50; FundingAllocation 527,652.50; OwnerFunding 593,118.00; Plaster 22,370.00; Plumbing 150,986.00; SiteExpense 77,120.00; SiteSettlement 600.00; SupplierPayment 414,867.08; SupplierSupply 100,000.00 EGP.
+- PASS — read-only browser filtering returned exactly 7 unresolved rows. All have category `غير محسوم` and source `غير متاح`: 39,140.00 EGP on 2026-11-08 with no party; 9,000.00 EGP on 2026-11-09 with no party; 12,660.00 EGP on 2026-11-10 with no party; 45,695.00 and 119,304.58 EGP on 2026-11-11 for `السلاب`; 27,850.00 EGP on 2026-12-04 and 365.00 EGP on 2026-12-09 for `شركة عناية للتوريدات`.
+- PARTIAL — the unresolved records remain intentionally unapproved and unmodified. Their exact reason for review is incomplete classification/source provenance; no currency or amount parsing defect was observed.
+- PARTIAL — controlled live financial transaction scenarios were not started. The authenticated account exposes only one real project (`تشطيب فيلا عرابي`, code `oraby`) with existing business data, and the production project page exposes no create-project action or isolated-project permission. Introducing REF-05 postings into that project would mix test data with real records and cancellation would leave an audit trail. No financial write, test party, test project, settlement, cancellation, refund or deletion was performed.
+
+### Current gate status
+
+Excel export and read-only unresolved-record inspection are PASS. The live transaction matrix, after-each-operation API/database reconciliation, and cleanup are PARTIAL pending a safely isolated production project or an equivalent owner-approved isolation capability. Production remains unchanged by this checkpoint.
