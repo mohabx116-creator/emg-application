@@ -10,6 +10,7 @@ import {
   IconFileUpload,
   IconSettings,
   IconTimeline,
+  IconMapPin,
   IconTruckDelivery,
   IconUserShield,
   IconUsers
@@ -109,6 +110,15 @@ export const emgEmployeesGroup: NavItemType = {
   title: 'الموظفون',
   type: 'group',
   children: [
+    {
+      id: 'emg-gps-attendance',
+      title: 'الحضور والانصراف GPS',
+      type: 'item',
+      url: '/emg/gps-attendance',
+      icon: IconMapPin,
+      breadcrumbs: false,
+      requiredPermissions: ['attendance.view', 'attendance.manage']
+    },
     {
       id: 'emg-attendance',
       title: 'الحضور والانصراف',
