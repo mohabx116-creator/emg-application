@@ -31,7 +31,8 @@ const EmgContractorProjectAccount = Loadable(lazy(() => import('Modules/EMG/Part
 const ActiveProjectRedirect = Loadable(lazy(() => import('Modules/EMG/ActiveProjectRedirect')));
 const EmgAdvances = Loadable(lazy(() => import('Modules/EMG/Advances')));
 const EmgAdvanceDetails = Loadable(lazy(() => import('Modules/EMG/AdvanceDetails')));
-const EmgAttendance = Loadable(lazy(() => import('Modules/EMG/Attendance')));\nconst Pro10Attendance = Loadable(lazy(() => import('Modules/EMG/Pro10Attendance')));
+const EmgAttendance = Loadable(lazy(() => import('Modules/EMG/Attendance')));
+const Pro10Attendance = Loadable(lazy(() => import('Modules/EMG/Pro10Attendance')));\nconst Pro10Attendance = Loadable(lazy(() => import('Modules/EMG/Pro10Attendance')));
 const EmgNotifications = Loadable(lazy(() => import('Modules/EMG/Notifications')));
 const EmgProfile = Loadable(lazy(() => import('Modules/EMG/Profile')));
 const EmgUsers = Loadable(lazy(() => import('Modules/EMG/Users')));
