@@ -1035,101 +1035,60 @@ export default function NewTransactionModalForm({
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 700, mb: 0.75 }}>
                     حالة الدفع
                   </Typography>
-                  <Box
-                    role="radiogroup"
-                    aria-label="حالة الدفع"
-                    sx={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(3, 1fr)',
-                      gap: 0.65,
-                      p: 0.5,
-                      borderRadius: 99,
-                      bgcolor: cardBg,
-                      border: '1px solid',
-                      borderColor: fieldBorder
-                    }}
-                  >
+                  <Grid container spacing={0.85} role="radiogroup" aria-label="حالة الدفع">
                     {(
                       [
-                        { value: 'cash', label: 'نقدي' },
-                        { value: 'credit', label: 'آجل' },
-                        { value: 'partial', label: 'جزئي' }
-                      ] as const
+                        { key: 'paid_from_project', label: 'مدفوع من دفعات المشروع', mode: 'cash' as const, source: 'مكتب' as const },
+                        { key: 'paid_by_owner', label: 'مدفوع من المالك', mode: 'cash' as const, source: 'مالك مباشر' as const },
+                        ...(header.counterpartyType !== 'بدون طرف'
+                          ? [
+                              { key: 'credit', label: 'آجل', mode: 'credit' as const, source: 'مكتب' as const },
+                              { key: 'partial', label: 'مدفوع جزئيًا', mode: 'partial' as const, source: 'مكتب' as const }
+                            ]
+                          : [])
+                      ]
                     ).map((opt) => {
-                      const active = header.paymentMode === opt.value;
-                      const disabledForContractor = header.counterpartyType === 'مقاول' && opt.value !== 'credit';
+                      const active =
+                        opt.key === 'paid_from_project'
+                          ? header.paymentMode === 'cash' && (header.paymentSource || 'مكتب') === 'مكتب'
+                          : opt.key === 'paid_by_owner'
+                            ? header.paymentMode === 'cash' && header.paymentSource === 'مالك مباشر'
+                            : header.paymentMode === opt.mode;
                       return (
-                        <Button
-                          key={opt.value}
-                          type="button"
-                          size="small"
-                          disabled={disabledForContractor}
-                          onClick={() => updateHeader('paymentMode', opt.value)}
-                          sx={{
-                            borderRadius: 99,
-                            minHeight: 34,
-                            fontWeight: 800,
-                            bgcolor: active ? (isDark ? '#25324a' : '#1e293b') : 'transparent',
-                            color: active ? '#ffffff' : 'text.secondary',
-                            '&:hover': {
-                              bgcolor: active ? (isDark ? '#25324a' : '#1e293b') : 'action.hover'
-                            }
-                          }}
-                        >
-                          {opt.label}
-                        </Button>
+                        <Grid key={opt.key} size={{ xs: 6 }}>
+                          <Button
+                            type="button"
+                            fullWidth
+                            size="small"
+                            onClick={() => {
+                              updateHeader('paymentMode', opt.mode);
+                              updateHeader('paymentSource', opt.source);
+                              if (opt.mode !== 'partial') updateHeader('partialPaidAmount', '');
+                            }}
+                            sx={{
+                              borderRadius: 2,
+                              minHeight: 36,
+                              fontWeight: 800,
+                              border: '1.5px solid',
+                              borderColor: active ? '#3b82f6' : fieldBorder,
+                              bgcolor: active ? (isDark ? 'rgba(37, 99, 235, 0.16)' : 'rgba(37, 99, 235, 0.08)') : cardBg,
+                              color: active ? '#2563eb' : 'text.primary'
+                            }}
+                          >
+                            {opt.label}
+                          </Button>
+                        </Grid>
                       );
                     })}
-                  </Box>
+                  </Grid>
                 </Box>
 
-                {header.counterpartyType === 'مقاول' && (
-                  <Alert severity="info" sx={{ py: 0.5, fontSize: '0.78rem' }}>
-                    أعمال المقاول تُسجل كآجل هنا، ثم تُسدَّد مباشرة أو عبر كشوف المقاول من «كشوف وحسابات المقاولين».
-                  </Alert>
-                )}
-
-                {header.paymentMode !== 'credit' && header.movementType !== 'وارد' && (
-                  <TextField
-                    select
-                    fullWidth
-                    size="small"
-                    label="مصدر الدفع"
-                    value={header.paymentSource || 'مكتب'}
-                    onChange={(e) => updateHeader('paymentSource', e.target.value as InvoiceHeaderForm['paymentSource'])}
-                    sx={pillInputSx}
-                  >
-                    <MenuItem value="مكتب">من دفعات المشروع</MenuItem>
-                    <MenuItem value="مالك مباشر">دفع المالك مباشرة</MenuItem>
-                  </TextField>
-                )}
-
-                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    color={header.movementType === 'وارد' ? 'success' : 'primary'}
-                    label={header.movementType === 'وارد' ? 'الاتجاه: وارد / تمويل' : 'الاتجاه: مصروفات / صادر'}
-                    sx={{ fontWeight: 700 }}
-                  />
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label={
-                      header.paymentMode === 'credit'
-                        ? 'السداد: آجل'
-                        : `مصدر الدفع: ${header.paymentSource || 'مكتب'}`
-                    }
-                    sx={{ fontWeight: 700 }}
-                  />
-                </Stack>
-
-                {header.paymentMode === 'partial' && (
+                {header.paymentMode === 'partial' && header.counterpartyType !== 'بدون طرف' && (
                   <TextField
                     fullWidth
                     size="small"
                     type="number"
-                    label={`المبلغ المدفوع الآن (${header.currency})`}
+                    label={`المبلغ المدفوع من دفعات المشروع (${header.currency})`}
                     inputProps={{ inputMode: 'decimal', min: 0, step: 'any' }}
                     value={header.partialPaidAmount}
                     onChange={(e) => updateHeader('partialPaidAmount', e.target.value)}

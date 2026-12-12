@@ -1,7 +1,9 @@
 using System.Data;
 using System.Text.RegularExpressions;
+using EMG.Api.Modules.Advances.Services;
 using EMG.Api.Modules.Projects.Dtos;
 using EMG.Api.Modules.Security.Authorization;
+using EMG.Api.Modules.Security.Services;
 using EMG.Api.Modules.SiteMovements.Dtos;
 using EMG.Api.Modules.SiteMovements.Services;
 using EMG.Domain.Entities;
@@ -31,7 +33,7 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
                 isAdmin || await db.GrantedAsync(userId, permission, projectId, ct),
                 true,
                 true,
-                section.OperationType == "movements",
+                true,
                 RequiredFieldsFor(section.OperationType)));
         }
 
@@ -78,13 +80,15 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
         if (operationType == "movements" && request.MovementType is not (null or "مصروفات" or "وارد"))
             throw Invalid("movement_type_unsupported", "نوع حركة الموقع يجب أن يكون مصروفات أو وارد.");
         if (operationType == "movements" && request.IsPaid is true)
-            throw Invalid("settlement_unsupported", "حالة السداد لا تُفرض على حركة جديدة؛ استخدم التسوية المدعومة.");
-        if (request.InitialSettlement is not null && request.SupplierId is not null)
-            throw Invalid("settlement_unsupported", "تسوية المورد يجب أن تمر عبر فاتورة ودفعة المورد، لا عبر التسوية العامة.");
+            throw Invalid("settlement_unsupported", "حالة السداد لا تُفرض مباشرة؛ اختر حالة الدفع الموحدة.");
         if (operationType != "movements" && currency != "EGP")
             throw Invalid("currency_unsupported", "السجلات المتخصصة مدعومة بالجنيه المصري فقط.");
+        if (request.SupplierId is not null && currency != "EGP")
+            throw Invalid("currency_unsupported", "حسابات الموردين مدعومة حاليًا بالجنيه المصري (EGP) فقط.");
 
         var valuation = operationType == "excavation" ? ResolveExcavationValuation(request) : ResolveValuation(request, operationType);
+        var isIncomingMovement = operationType == "movements" && request.MovementType == "وارد";
+        var paymentPlan = ResolvePaymentPlan(request, counterparty, valuation.Amount, isIncomingMovement);
         if (!isAdmin && !await db.GrantedAsync(userId, permission, project.Id, ct, valuation.Amount))
             throw new UnifiedOperationAccessException("لا تملك صلاحية تسجيل هذا النوع من الأعمال أو تتجاوز السقف المالي.");
         var operationDate = NormalizeBusinessDate(request.OperationDate);
@@ -92,13 +96,26 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
             valuation.Basis == "direct_amount" && string.IsNullOrWhiteSpace(request.Unit) ? "مقطوعية" : DefaultUnit(operationType), ct);
 
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        if (paymentPlan.PaidAmount > 0m)
+        {
+            await CustodyAssignmentGuard.LockProjectAsync(db, project.Id, ct);
+            try
+            {
+                await PaymentCustodyGuard.ValidateAsync(db, project.Id, currency, paymentPlan.PaymentSource!, paymentPlan.PaidAmount, null, ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw Invalid("insufficient_liquidity", ex.Message);
+            }
+        }
+
         var result = operationType switch
         {
-            "movements" => await CreateSiteMovementAsync(project, target, request, valuation, currency, unit, operationDate, userId, ct),
-            "excavation" => await CreateExcavationAsync(project, target, request, valuation, unit, operationDate, userId, ct),
-            "concrete" => await CreateConcreteAsync(project, target, request, valuation, unit, operationDate, userId, ct),
-            "steel" => await CreateSteelAsync(project, target, request, valuation, unit, operationDate, userId, ct),
-            "finishing" => await CreateFinishingAsync(project, target, request, valuation, unit, operationDate, userId, ct),
+            "movements" => await CreateSiteMovementAsync(project, target, request, valuation, currency, unit, operationDate, paymentPlan, userId, ct),
+            "excavation" => await CreateExcavationAsync(project, target, request, valuation, unit, operationDate, paymentPlan, userId, ct),
+            "concrete" => await CreateConcreteAsync(project, target, request, valuation, unit, operationDate, paymentPlan, userId, ct),
+            "steel" => await CreateSteelAsync(project, target, request, valuation, unit, operationDate, paymentPlan, userId, ct),
+            "finishing" => await CreateFinishingAsync(project, target, request, valuation, unit, operationDate, paymentPlan, userId, ct),
             _ => throw Invalid("operation_unsupported", "نوع العملية غير مدعوم.")
         };
         await transaction.CommitAsync(ct);
@@ -106,32 +123,31 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
     }
 
     private async Task<UnifiedOperationResult> CreateSiteMovementAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
-        Valuation valuation, string currency, string? unit, DateTime date, int? userId, CancellationToken ct)
+        Valuation valuation, string currency, string? unit, DateTime date, PaymentPlan paymentPlan, int? userId, CancellationToken ct)
     {
         var movement = new SiteMovement
         {
             ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
             CounterpartyType = NormalizeCounterparty(request), Currency = currency,
             MovementType = string.IsNullOrWhiteSpace(request.MovementType) ? "مصروفات" : request.MovementType.Trim(),
-            FundingSource = request.FundingSource?.Trim(), Recipient = request.Recipient?.Trim(), PaidTo = request.PaidTo?.Trim(), PaymentMethod = request.PaymentMethod?.Trim(),
+            FundingSource = paymentPlan.PaymentSource == "مالك مباشر" ? "المالك" : request.FundingSource?.Trim(),
+            Recipient = request.Recipient?.Trim(), PaidTo = request.PaidTo?.Trim(), PaymentMethod = request.PaymentMethod?.Trim(),
             Description = request.Description.Trim(), Unit = unit, Quantity = valuation.Quantity, UnitPrice = valuation.UnitPrice,
             TotalAmount = valuation.Amount, MovementDate = date, Status = "مرحّل", Reference = request.Reference?.Trim(),
             Details = (request.Details ?? request.Notes)?.Trim(), WorkCategory = string.IsNullOrWhiteSpace(request.WorkCategory) ? target.Name : request.WorkCategory.Trim(),
-            ExpenseCategory = request.ExpenseCategory?.Trim(), IsPaid = false, CreatedByUserId = userId
+            ExpenseCategory = request.ExpenseCategory?.Trim(), IsPaid = paymentPlan.RemainingAmount == 0m && paymentPlan.PaidAmount > 0m, CreatedByUserId = userId
         };
         db.SiteMovements.Add(movement);
         await db.SaveChangesAsync(ct);
         db.WorkflowActions.Add(new WorkflowAction { EntityType = "site-movement", EntityId = movement.Id, Action = "ترحيل موحد", FromStatus = "", ToStatus = "مرحّل", UserId = userId, Notes = "إدخال موحد حسب القسم المفعّل" });
         await db.SaveChangesAsync(ct);
-        if (request.InitialSettlement is not null)
-            await settlements.CreateForMovementsAsync([movement], request.InitialSettlement, userId, ct);
-        return Result("site-movement", movement.Id, project.Id, target, request, valuation, currency, unit, date, movement.Status);
+        await ApplyInitialPaymentAsync(project.Id, "site-movement", movement.Id, movement, request, currency, date, paymentPlan, userId, ct);
+        return Result("site-movement", movement.Id, project.Id, target, request, valuation, currency, unit, date, movement.Status, paymentPlan);
     }
 
     private async Task<UnifiedOperationResult> CreateExcavationAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
-        Valuation valuation, string? unit, DateTime date, int? userId, CancellationToken ct)
+        Valuation valuation, string? unit, DateTime date, PaymentPlan paymentPlan, int? userId, CancellationToken ct)
     {
-        if (request.InitialSettlement is not null) throw Invalid("settlement_unsupported", "التسوية الأولية مدعومة لمسار حركة الموقع فقط.");
         if (valuation.Basis == "direct_amount")
         {
             var directRecord = new ExcavationRecord
@@ -146,7 +162,8 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
             db.ExcavationRecords.Add(directRecord);
             await db.SaveChangesAsync(ct);
             await AddWorkflowAsync("excavation", directRecord.Id, userId, ct);
-            return Result("excavation", directRecord.Id, project.Id, target, request, valuation, "EGP", unit, date, directRecord.Status);
+            await ApplyInitialPaymentAsync(project.Id, "excavation", directRecord.Id, null, request, "EGP", date, paymentPlan, userId, ct);
+            return Result("excavation", directRecord.Id, project.Id, target, request, valuation, "EGP", unit, date, directRecord.Status, paymentPlan);
         }
         var method = string.IsNullOrWhiteSpace(request.CalculationMethod) ? "كمية مباشرة" : request.CalculationMethod.Trim();
         var quantity = method switch
@@ -170,13 +187,13 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
         db.ExcavationRecords.Add(record);
         await db.SaveChangesAsync(ct);
         await AddWorkflowAsync("excavation", record.Id, userId, ct);
-        return Result("excavation", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status);
+        await ApplyInitialPaymentAsync(project.Id, "excavation", record.Id, null, request, "EGP", date, paymentPlan, userId, ct);
+        return Result("excavation", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status, paymentPlan);
     }
 
     private async Task<UnifiedOperationResult> CreateConcreteAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
-        Valuation valuation, string? unit, DateTime date, int? userId, CancellationToken ct)
+        Valuation valuation, string? unit, DateTime date, PaymentPlan paymentPlan, int? userId, CancellationToken ct)
     {
-        if (request.InitialSettlement is not null) throw Invalid("settlement_unsupported", "التسوية الأولية مدعومة لمسار حركة الموقع فقط.");
         var record = new ConcreteRecord
         {
             ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
@@ -190,13 +207,13 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
         db.ConcreteRecords.Add(record);
         await db.SaveChangesAsync(ct);
         await AddWorkflowAsync("concrete", record.Id, userId, ct);
-        return Result("concrete", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status);
+        await ApplyInitialPaymentAsync(project.Id, "concrete", record.Id, null, request, "EGP", date, paymentPlan, userId, ct);
+        return Result("concrete", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status, paymentPlan);
     }
 
     private async Task<UnifiedOperationResult> CreateSteelAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
-        Valuation valuation, string? unit, DateTime date, int? userId, CancellationToken ct)
+        Valuation valuation, string? unit, DateTime date, PaymentPlan paymentPlan, int? userId, CancellationToken ct)
     {
-        if (request.InitialSettlement is not null) throw Invalid("settlement_unsupported", "التسوية الأولية مدعومة لمسار حركة الموقع فقط.");
         var record = new SteelRecord
         {
             ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
@@ -210,13 +227,13 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
         db.SteelRecords.Add(record);
         await db.SaveChangesAsync(ct);
         await AddWorkflowAsync("steel", record.Id, userId, ct);
-        return Result("steel", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status);
+        await ApplyInitialPaymentAsync(project.Id, "steel", record.Id, null, request, "EGP", date, paymentPlan, userId, ct);
+        return Result("steel", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status, paymentPlan);
     }
 
     private async Task<UnifiedOperationResult> CreateFinishingAsync(Project project, ResolvedSection target, UnifiedOperationRequest request,
-        Valuation valuation, string? unit, DateTime date, int? userId, CancellationToken ct)
+        Valuation valuation, string? unit, DateTime date, PaymentPlan paymentPlan, int? userId, CancellationToken ct)
     {
-        if (request.InitialSettlement is not null) throw Invalid("settlement_unsupported", "التسوية الأولية مدعومة لمسار حركة الموقع فقط.");
         var record = new FinishingRecord
         {
             ProjectId = project.Id, SupplierId = request.SupplierId, ContractorId = request.ContractorId,
@@ -228,7 +245,111 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
         db.FinishingRecords.Add(record);
         await db.SaveChangesAsync(ct);
         await AddWorkflowAsync("finishing", record.Id, userId, ct);
-        return Result("finishing", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status);
+        await ApplyInitialPaymentAsync(project.Id, "finishing", record.Id, null, request, "EGP", date, paymentPlan, userId, ct);
+        return Result("finishing", record.Id, project.Id, target, request, valuation, "EGP", unit, date, record.Status, paymentPlan);
+    }
+
+    private async Task ApplyInitialPaymentAsync(
+        int projectId,
+        string entityType,
+        int entityId,
+        SiteMovement? movement,
+        UnifiedOperationRequest request,
+        string currency,
+        DateTime date,
+        PaymentPlan paymentPlan,
+        int? userId,
+        CancellationToken ct)
+    {
+        if (paymentPlan.PaidAmount <= 0m) return;
+
+        var paymentSource = paymentPlan.PaymentSource!;
+        var notes = (request.Notes ?? request.Details)?.Trim();
+        var reference = request.Reference?.Trim();
+
+        if (request.SupplierId is int supplierId)
+        {
+            var payment = new SupplierPayment
+            {
+                SupplierId = supplierId,
+                ProjectId = projectId,
+                SourceEntityType = entityType,
+                SourceEntityId = entityId,
+                Amount = paymentPlan.PaidAmount,
+                PaymentDate = date,
+                PaymentMethod = "مباشر",
+                PaymentSource = paymentSource,
+                Reference = reference,
+                Notes = string.IsNullOrWhiteSpace(notes) && paymentSource == "مالك مباشر" ? "مدفوع من المالك" : notes,
+                Status = "مرحّل",
+                CreatedByUserId = userId
+            };
+            db.SupplierPayments.Add(payment);
+            await db.SaveChangesAsync(ct);
+            db.WorkflowActions.Add(new WorkflowAction { EntityType = "supplier-payment", EntityId = payment.Id, Action = "ترحيل موحد", FromStatus = "", ToStatus = "مرحّل", UserId = userId, Notes = $"سداد أولي للعمل ({entityType} #{entityId})" });
+            await db.SaveChangesAsync(ct);
+            return;
+        }
+
+        if (request.ContractorId is int contractorId)
+        {
+            var payment = new ContractorPayment
+            {
+                ContractorId = contractorId,
+                ProjectId = projectId,
+                SiteMovementId = movement?.Id,
+                SourceEntityType = entityType,
+                SourceEntityId = entityId,
+                Amount = paymentPlan.PaidAmount,
+                Currency = currency,
+                PaymentDate = date,
+                PaymentMethod = "مباشر",
+                PaymentSource = paymentSource,
+                Reference = reference,
+                Notes = string.IsNullOrWhiteSpace(notes) && paymentSource == "مالك مباشر" ? "مدفوع من المالك" : notes,
+                Status = "مرحّل",
+                CreatedByUserId = userId
+            };
+            db.ContractorPayments.Add(payment);
+            await db.SaveChangesAsync(ct);
+            db.WorkflowActions.Add(new WorkflowAction { EntityType = "contractor-payment", EntityId = payment.Id, Action = "ترحيل موحد", FromStatus = "", ToStatus = "مرحّل", UserId = userId, Notes = $"سداد أولي للعمل ({entityType} #{entityId})" });
+            await db.SaveChangesAsync(ct);
+            return;
+        }
+
+        if (movement is not null)
+        {
+            var settlementReq = new SiteMovementSettlementRequest(
+                paymentPlan.PaidAmount,
+                date,
+                "مباشر",
+                paymentSource,
+                reference,
+                notes,
+                currency);
+            await settlements.CreateForMovementsAsync([movement], settlementReq, userId, ct);
+            return;
+        }
+
+        var directSettlement = new SiteMovementSettlement
+        {
+            ProjectId = projectId,
+            SourceEntityType = entityType,
+            SourceEntityId = entityId,
+            Currency = currency,
+            Amount = paymentPlan.PaidAmount,
+            PaymentDate = date,
+            PaymentMethod = "مباشر",
+            PaymentSource = paymentSource,
+            Reference = reference,
+            Notes = string.IsNullOrWhiteSpace(notes) && paymentSource == "مالك مباشر" ? "مدفوع من المالك" : notes,
+            Status = "مرحّل",
+            CreatedByUserId = userId
+        };
+        db.SiteMovementSettlements.Add(directSettlement);
+        await db.SaveChangesAsync(ct);
+        db.WorkflowActions.Add(new WorkflowAction { EntityType = "site-movement-settlement", EntityId = directSettlement.Id, Action = "ترحيل موحد", FromStatus = "", ToStatus = "مرحّل", UserId = userId, Notes = $"سداد أولي للعمل ({entityType} #{entityId})" });
+        await db.SaveChangesAsync(ct);
     }
 
     private async Task AddWorkflowAsync(string entityType, int entityId, int? userId, CancellationToken ct)
@@ -358,7 +479,7 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
                 throw Invalid("operation_fields_contradictory", "حقول القسم المتخصص لا تقبل مع حركة الموقع.");
             return;
         }
-        if (request.MovementType is not null || request.ExpenseCategory is not null || request.WorkCategory is not null || request.Details is not null || request.Reference is not null || request.FundingSource is not null || request.Recipient is not null || request.PaidTo is not null || request.PaymentMethod is not null || request.IsPaid is not null || request.InitialSettlement is not null)
+        if (request.MovementType is not null || request.ExpenseCategory is not null || request.WorkCategory is not null || request.Details is not null || request.FundingSource is not null || request.Recipient is not null || request.PaidTo is not null || request.IsPaid is not null)
             throw Invalid("operation_fields_contradictory", "حقول حركة الموقع لا تقبل مع السجل المتخصص.");
         if (operationType != "excavation" && (request.CalculationMethod is not null || request.Length is not null || request.Width is not null || request.Depth is not null || request.SoilType is not null))
             throw Invalid("operation_fields_contradictory", "حقول الحفر لا تقبل مع هذا القسم.");
@@ -372,10 +493,80 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
             throw Invalid("operation_fields_contradictory", "حقل منطقة التشطيب لا يقبل مع هذا القسم.");
     }
 
+    private static PaymentPlan ResolvePaymentPlan(UnifiedOperationRequest request, string counterparty, decimal totalAmount, bool isIncomingMovement)
+    {
+        if (isIncomingMovement)
+            return new PaymentPlan("credit", null, 0m, 0m);
+
+        var rawState = request.PaymentState?.Trim();
+        string normalizedState;
+        decimal? requestedPaid = request.PaidAmount;
+
+        if (!string.IsNullOrWhiteSpace(rawState))
+        {
+            normalizedState = rawState.ToLowerInvariant() switch
+            {
+                "paid_from_project" or "مدفوع من دفعات المشروع" => "paid_from_project",
+                "paid_by_owner" or "مدفوع من المالك" => "paid_by_owner",
+                "credit" or "آجل" => "credit",
+                "partial" or "مدفوع جزئيًا" or "مدفوع جزئيا" => "partial",
+                _ => throw Invalid("payment_state_invalid", "حالة الدفع غير صالحة. اختر: مدفوع من دفعات المشروع، مدفوع من المالك، آجل، أو مدفوع جزئيًا.")
+            };
+        }
+        else if (request.InitialSettlement is not null)
+        {
+            var src = request.InitialSettlement.PaymentSource?.Trim();
+            var amt = decimal.Round(request.InitialSettlement.Amount, 2, MidpointRounding.AwayFromZero);
+            if (src == "مالك مباشر")
+            {
+                if (amt != totalAmount)
+                    throw Invalid("payment_state_invalid", "الدفع المباشر من المالك يجب أن يغطي كامل قيمة العمل.");
+                normalizedState = "paid_by_owner";
+                requestedPaid = totalAmount;
+            }
+            else if (amt == totalAmount)
+            {
+                normalizedState = "paid_from_project";
+                requestedPaid = totalAmount;
+            }
+            else
+            {
+                normalizedState = "partial";
+                requestedPaid = amt;
+            }
+        }
+        else
+        {
+            normalizedState = "credit";
+        }
+
+        if (counterparty == "بدون طرف" && normalizedState is "credit" or "partial")
+            throw Invalid("party_required_for_credit", "العمل الآجل أو المدفوع جزئيًا يتطلب اختيار مورد أو مقاول.");
+
+        if (normalizedState == "paid_from_project")
+            return new PaymentPlan("paid_from_project", "مكتب", totalAmount, 0m);
+
+        if (normalizedState == "paid_by_owner")
+            return new PaymentPlan("paid_by_owner", "مالك مباشر", totalAmount, 0m);
+
+        if (normalizedState == "credit")
+            return new PaymentPlan("credit", null, 0m, totalAmount);
+
+        if (requestedPaid is null || requestedPaid <= 0m || requestedPaid >= totalAmount)
+            throw Invalid("partial_amount_invalid", "في حالة الدفع الجزئي يجب أن يكون المبلغ المدفوع أكبر من صفر وأقل من إجمالي قيمة العمل.");
+
+        var roundedPaid = decimal.Round(requestedPaid.Value, 2, MidpointRounding.AwayFromZero);
+        if (roundedPaid <= 0m || roundedPaid >= totalAmount)
+            throw Invalid("partial_amount_invalid", "في حالة الدفع الجزئي يجب أن يكون المبلغ المدفوع أكبر من صفر وأقل من إجمالي قيمة العمل.");
+
+        return new PaymentPlan("partial", "مكتب", roundedPaid, decimal.Round(totalAmount - roundedPaid, 2));
+    }
+
     private static UnifiedOperationResult Result(string entityType, int entityId, int projectId, ResolvedSection target,
-        UnifiedOperationRequest request, Valuation valuation, string currency, string? unit, DateTime date, string status) =>
+        UnifiedOperationRequest request, Valuation valuation, string currency, string? unit, DateTime date, string status, PaymentPlan paymentPlan) =>
         new(entityType, entityId, projectId, target.Name, target.OperationType, request.Description.Trim(), currency, valuation.Basis,
-            valuation.Quantity, valuation.UnitPrice, valuation.Amount, unit, date, status, request.SupplierId, request.ContractorId);
+            valuation.Quantity, valuation.UnitPrice, valuation.Amount, unit, date, status, request.SupplierId, request.ContractorId,
+            paymentPlan.State, paymentPlan.PaidAmount, paymentPlan.RemainingAmount);
 
     private static string OperationFor(string section) => CanonicalOperation(section);
     private static string CanonicalOperation(string section)
@@ -423,6 +614,7 @@ public sealed class UnifiedOperationEntryService(EmgDbContext db, ISiteMovementS
 
     private sealed record ResolvedSection(string Name, string OperationType);
     private sealed record Valuation(string Basis, decimal? Quantity, decimal? UnitPrice, decimal Amount);
+    private sealed record PaymentPlan(string State, string? PaymentSource, decimal PaidAmount, decimal RemainingAmount);
 }
 
 public sealed class UnifiedOperationValidationException(string code, string message) : Exception(message)

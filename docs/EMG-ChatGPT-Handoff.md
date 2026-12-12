@@ -531,8 +531,32 @@ Completed the remaining backend and frontend direct-posting integration on top o
 - **Superseded Tests Note (Deferred to REF-05):**
   - `BackEnd/tests/phase03_receipt_settlement_acceptance.py` updated for REF-01 pooled liquidity; legacy unit/integration tests asserting PHASE-03 receipt-specific allocation or engineer custody behaviors are superseded by the owner-approved REF-01 model and will be reconciled in REF-05 (comprehensive integrated acceptance).
 - **Remaining Roadmap:**
-  - **REF-02:** Unified Operations and Quick Action.
+  - **REF-02:** Unified Operations and Quick Action *(completed below)*.
   - **REF-03:** Contractors and Suppliers Unification.
   - **REF-04:** Final Accounting, Reports, Cancellation, Returns, Project Closure and Cleanup.
   - **REF-05:** Comprehensive Integrated Acceptance (accounting, concurrency, browser, XLSX, full regression).
   - **Production Release:** Only after REF-05 passes and explicit owner authorization.
+
+## 2026-12-12 — REF-02 UNIFIED OPERATIONS & QUICK ACTION (AUTHORITATIVE CURRENT CHECKPOINT)
+
+- **Status:** `REF-02 — IMPLEMENTATION COMPLETE / BUILD & RUN PASS / FINAL ACCEPTANCE DEFERRED`
+- **Production Status:** **UNMODIFIED.** Production remains on `2852c88241cace6f3ff06e0663384a56308c15e3` (`50` migrations); zero production data, containers, or migrations were touched.
+- **REF-01 Carry-Forward Correction (Office Fee Liquidity Isolation):**
+  - Removed `OfficeFeePayments` from ordinary project spending in `PaymentCustodyGuard.GetProjectLiquidityAsync` and `CustodyPositionReader.ReadAsync`, and removed the ordinary liquidity guard from `OfficeFeePaymentsController.Create`. Office fee claims/payments are now strictly isolated from ordinary project funding liquidity.
+  - Recorded carry-forward dependencies: `SupplierPayments` currently supports `EGP` only (USD rejected explicitly without silent conversion; full multi-currency supplier support deferred to REF-03); `SupplierMaterialReservationService` preserves locked reservation funding semantics (`enforceProjectLiquidity: false`, integration risk tracked for REF-05).
+- **Quick Action Routing Root Cause & Correction:**
+  - **Root cause:** `UnifiedOperationModal.tsx` auto-defaulted `selectedSectionName` to `creatable[0]` (`أعمال الموقع`) and silently fell back `selectedSection` to `creatableSections[0]` whenever no section was selected, while also exposing finishing trade categories (`APPROVED_WORK_CATEGORIES`: `السباكة`, `الجبس`, `الكهرباء`, etc.) inside `أعمال الموقع`. Users clicking Quick Action (+) and picking a trade category saved into `SiteMovements` instead of `FinishingRecords`. Additionally, `UnifiedOperationEntryService` restricted `SupportsSettlement` and initial settlements to `movements` only.
+  - **Correction:** Implemented a two-stage Quick Action dialog (`stage: 'select' | 'form'`): Stage 1 shows only project (if multiple), `التاريخ`, `العملة`, and the project's actual enabled creatable sections from `GET /api/projects/{id}/operation-entry` with zero silent fallback to `أعمال الموقع`. Selecting a section immediately opens Stage 2 (the native section form with section-specific fields preserved and a `تغيير القسم` action). Removed `APPROVED_WORK_CATEGORIES` from `أعمال الموقع` inside `UnifiedOperationModal` and routed all sections through the single canonical `POST /api/operations` endpoint.
+- **Shared 4-State Payment Model & Allowed State Matrix (`UnifiedOperationEntryService` + `UnifiedOperationModal` + `NewTransactionModalForm`):**
+  - Exact Arabic labels across all operational sections (`أعمال الموقع`, `الحفر`, `الخرسانة`, `الحديد`, and all finishing sections such as `السباكة`, `الجبس`, `الكهرباء`, `المحارة`, `العزل`, `المباني`, `الأرضيات`):
+    1. `paid_from_project` (`مدفوع من دفعات المشروع`) — full work recognized once, full amount deducted atomically from pooled project liquidity, zero liability, party optional.
+    2. `paid_by_owner` (`مدفوع من المالك`) — full work recognized once, direct owner payment recorded, zero office receipt / zero liquidity change / zero liability, party optional.
+    3. `credit` (`آجل`) — full work recognized once, full amount added to selected supplier/contractor outstanding, zero liquidity change, party mandatory.
+    4. `partial` (`مدفوع جزئيًا`) — full work recognized once, `0 < paidAmount < totalAmount` deducted atomically from pooled project liquidity, remainder added to selected party outstanding, party mandatory.
+  - Enforced on both UI (hiding `آجل` and `مدفوع جزئيًا` when `بدون طرف`) and backend inside `SERIALIZABLE` + `CustodyAssignmentGuard.LockProjectAsync` transactions, creating the canonical section entity + paired `SupplierPayment` / `ContractorPayment` / `SiteMovementSettlement` (`SourceEntityType` / `SourceEntityId`) atomically with zero duplicate works or synthetic receipts.
+- **Database & API Impact:**
+  - Zero new migrations (reuses existing `SourceEntityType` / `SourceEntityId` columns on `SupplierPayment`, `ContractorPayment`, `SiteMovementSettlement`).
+  - Extended `UnifiedOperationRequest` with `paymentState` and `paidAmount`; extended `UnifiedOperationResult` with `paymentState`, `paidAmount`, `remainingAmount`; enabled `supportsSettlement = true` across all sections in `GET /api/projects/{id}/operation-entry`.
+- **Excel Evidence Reviewed:** `docs/EMG_Excel_Template_Layout_Mapping.md` (preserving distinct operational layouts/fields for Excavation `D2:K29`, Steel `A2:H55`, Concrete `A2:W36`, Site Works `A1:K51`, and Finishing sheets `A1:K45`).
+- **Protected Reservations:** `SupplierMaterialReservations` business logic, pricing, delivery, refunds, closing, cancellation, and UI remain untouched and locked.
+- **Remaining Roadmap:** **REF-03** (Contractors & Suppliers Unification), **REF-04** (Final Accounting, Reports, Cancellation, Returns, Project Closure & Cleanup), **REF-05** (Comprehensive Integrated Acceptance), then owner-authorized Production Release.

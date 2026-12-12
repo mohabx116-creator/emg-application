@@ -22,8 +22,9 @@ public static class PaymentCustodyGuard
     /// <summary>
     /// Canonical server-side calculation of pooled project liquidity per (ProjectId, Currency).
     /// TotalReceipts = sum of posted AdvancePayments only (excludes direct owner payments).
-    /// ActualOfficeSpending = sum of posted office-funded payments (SiteMovementSettlements,
-    /// SupplierPayments for EGP, ContractorPayments, OfficeFeePayments).
+    /// ActualOfficeSpending = sum of posted office-funded work payments (SiteMovementSettlements,
+    /// SupplierPayments for EGP, ContractorPayments). OfficeFeePayments are claimed and collected
+    /// separately and NEVER consume or increase ordinary project funding liquidity.
     /// ActualRefunds = active non-direct-owner cash refunds returned to the project pool.
     /// AvailableLiquidity = TotalReceipts + ActualRefunds - ActualOfficeSpending.
     /// </summary>
@@ -50,16 +51,12 @@ public static class PaymentCustodyGuard
             .Where(p => p.ProjectId == projectId && p.Currency == normalizedCurrency && p.PaymentSource == "مكتب" && EffectiveStatuses.Contains(p.Status))
             .SumAsync(p => (decimal?)p.Amount, ct) ?? 0m;
 
-        var officeFeeSpending = await db.OfficeFeePayments.AsNoTracking()
-            .Where(p => p.ProjectId == projectId && p.Currency == normalizedCurrency && p.FundingSource == "مكتب" && EffectiveStatuses.Contains(p.Status))
-            .SumAsync(p => (decimal?)p.Amount, ct) ?? 0m;
-
         var actualRefunds = await db.FinancialResolutions.AsNoTracking()
             .Where(r => r.ProjectId == projectId && r.Currency == normalizedCurrency &&
                 r.ResolutionType == "refund" && r.Status == "فعّال" && r.RecipientType != "direct-owner")
             .SumAsync(r => (decimal?)r.Amount, ct) ?? 0m;
 
-        var actualOfficeSpending = decimal.Round(siteSpending + supplierSpending + contractorSpending + officeFeeSpending, 2);
+        var actualOfficeSpending = decimal.Round(siteSpending + supplierSpending + contractorSpending, 2);
         var netOfficeSpending = decimal.Round(actualOfficeSpending - actualRefunds, 2);
         var availableLiquidity = decimal.Round(totalReceipts - netOfficeSpending, 2);
 

@@ -38,7 +38,6 @@ import {
   IconX
 } from '@tabler/icons-react';
 import {
-  createEmgSupplierInvoice,
   createEmgSupplier,
   createEmgContractor,
   createEmgUnifiedOperation,
@@ -61,7 +60,6 @@ import { invalidateEmgFinancialCaches } from 'hooks/useEmgData';
 import EmgAttachmentQualityControl from 'ui-component/emg/EmgAttachmentQualityControl';
 import { getLocalIsoDate } from 'utils/emgFormatting';
 import { formatFinancialAmount } from '../FinancialSummary';
-import { APPROVED_WORK_CATEGORIES } from '../SiteMovements/NewTransactionModalForm';
 
 export const PREDEFINED_OPERATION_UNITS = [
   'قطعة',
@@ -97,7 +95,14 @@ export function mergeProjectUnits(serverUnits: readonly string[] | undefined): s
 
 type CounterpartyType = 'بدون طرف' | 'مورد' | 'مقاول';
 type ValuationBasis = 'quantity' | 'direct_amount';
-type PaymentMode = 'cash' | 'credit' | 'partial';
+type PaymentState = 'paid_from_project' | 'paid_by_owner' | 'credit' | 'partial';
+
+const ALL_PAYMENT_STATES: ReadonlyArray<{ value: PaymentState; label: string }> = [
+  { value: 'paid_from_project', label: 'مدفوع من دفعات المشروع' },
+  { value: 'paid_by_owner', label: 'مدفوع من المالك' },
+  { value: 'credit', label: 'آجل' },
+  { value: 'partial', label: 'مدفوع جزئيًا' }
+];
 
 type UnifiedOperationModalProps = {
   open: boolean;
@@ -127,6 +132,7 @@ export default function UnifiedOperationModal({
   const [loadingOptions, setLoadingOptions] = useState(false);
   const [optionsError, setOptionsError] = useState('');
   const [selectedSectionName, setSelectedSectionName] = useState('');
+  const [stage, setStage] = useState<'select' | 'form'>(initialSectionKey ? 'form' : 'select');
 
   const [suppliers, setSuppliers] = useState<EmgSupplierDirectoryItem[]>([]);
   const [contractors, setContractors] = useState<EmgContractorDirectoryItem[]>([]);
@@ -151,14 +157,12 @@ export default function UnifiedOperationModal({
   const [quickCreateError, setQuickCreateError] = useState('');
   const [quickCreateSaving, setQuickCreateSaving] = useState(false);
 
-  // Site movement & settlement fields
+  // Site movement & unified payment state fields
   const [movementType, setMovementType] = useState<'مصروفات' | 'وارد'>('مصروفات');
-  const [workCategory, setWorkCategory] = useState('');
   const [fundingSource, setFundingSource] = useState('');
   const [recipient, setRecipient] = useState('');
-  const [paymentMode, setPaymentMode] = useState<PaymentMode>('credit');
+  const [paymentState, setPaymentState] = useState<PaymentState>('paid_from_project');
   const [partialPaidAmount, setPartialPaidAmount] = useState('');
-  const [paymentSource, setPaymentSource] = useState<'مكتب' | 'مالك مباشر'>('مكتب');
 
   // Optional technical details (collapsed by default)
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -287,14 +291,18 @@ export default function UnifiedOperationModal({
     }
   };
 
-  // Sync project when modal opens
+  // Sync project and Quick Action stage when modal opens
   useEffect(() => {
     if (!open) return;
     const nextProject = initialProjectId ?? activeProjectId ?? projects[0]?.id ?? '';
     setSelectedProjectId(nextProject);
+    setStage(initialSectionKey ? 'form' : 'select');
+    if (!initialSectionKey) {
+      setSelectedSectionName('');
+    }
     setFeedback(null);
     setFailedUploads(null);
-  }, [open, initialProjectId, activeProjectId, projects]);
+  }, [open, initialProjectId, initialSectionKey, activeProjectId, projects]);
 
   // Load shared suppliers & contractors directory when modal opens
   useEffect(() => {
@@ -327,11 +335,23 @@ export default function UnifiedOperationModal({
         const data = await getEmgOperationEntryOptions(projectId);
         setOptions(data);
         const creatable = data.sections.filter((s) => s.canCreate);
-        const preferred =
-          (initialSectionKey
-            ? creatable.find((s) => s.key === initialSectionKey || s.name === initialSectionKey || s.operationType === initialSectionKey)
-            : undefined) ?? creatable[0];
-        setSelectedSectionName(preferred?.name ?? '');
+        if (initialSectionKey) {
+          const matched = creatable.find(
+            (s) => s.key === initialSectionKey || s.name === initialSectionKey || s.operationType === initialSectionKey
+          );
+          if (matched) {
+            setSelectedSectionName(matched.name);
+            setStage('form');
+          } else {
+            // NEVER silently fall back to general site work when the requested section is unsupported
+            setSelectedSectionName('');
+            setStage('select');
+            setOptionsError('القسم المطلوب غير مفعّل لهذا المشروع. اختر أحد الأقسام المفعّلة أدناه.');
+          }
+        } else {
+          // Two-stage Quick Action: keep current valid selection if user already picked one, otherwise stay on Stage 1
+          setSelectedSectionName((prev) => (prev && creatable.some((s) => s.name === prev) ? prev : ''));
+        }
       } catch (err: any) {
         setOptions(null);
         setSelectedSectionName('');
@@ -353,8 +373,9 @@ export default function UnifiedOperationModal({
     [options]
   );
 
+  // NEVER silently fall back to creatableSections[0] (general site work)
   const selectedSection: EmgUnifiedOperationSection | null = useMemo(
-    () => creatableSections.find((s) => s.name === selectedSectionName) ?? creatableSections[0] ?? null,
+    () => (selectedSectionName ? creatableSections.find((s) => s.name === selectedSectionName) ?? null : null),
     [creatableSections, selectedSectionName]
   );
 
@@ -364,11 +385,11 @@ export default function UnifiedOperationModal({
   const isSteel = selectedSection?.operationType === 'steel';
   const isFinishing = selectedSection?.operationType === 'finishing';
 
-  // Reset stale payment modes, movement-only fields & section-specific values whenever switching sections
+  // Reset stale section-specific values whenever switching sections and advance directly to Stage 2
   const handleSelectSection = (nextSectionName: string) => {
-    if (nextSectionName === selectedSectionName) return;
     setSelectedSectionName(nextSectionName);
-    setPaymentMode('credit');
+    setStage('form');
+    if (nextSectionName === selectedSectionName) return;
     setPartialPaidAmount('');
     setMovementType('مصروفات');
     setFundingSource('');
@@ -389,17 +410,14 @@ export default function UnifiedOperationModal({
     setAreaName('');
     setAccountCategory('');
     setFeedback(null);
+    setOptionsError('');
   };
 
-  // Enforce server-confirmed supported currencies & valuation/settlement rules when section changes
+  // Enforce server-confirmed supported currencies & valuation rules when section changes
   useEffect(() => {
     if (!selectedSection) return;
     if (!isMovementSection && currency !== 'EGP') {
       setCurrency('EGP');
-    }
-    if (!selectedSection.supportsSettlement) {
-      setPaymentMode('credit');
-      setPartialPaidAmount('');
     }
     if (valuationBasis === 'direct_amount' && !selectedSection.supportsDirectAmount) {
       setValuationBasis('quantity');
@@ -433,15 +451,27 @@ export default function UnifiedOperationModal({
     return Number.isFinite(q) && Number.isFinite(p) && q > 0 && p >= 0 ? Number((q * p).toFixed(2)) : 0;
   }, [valuationBasis, directAmount, quantity, unitPrice]);
 
+  const allowedPaymentStates = useMemo(
+    () =>
+      counterpartyType === 'بدون طرف'
+        ? ALL_PAYMENT_STATES.filter((s) => s.value === 'paid_from_project' || s.value === 'paid_by_owner')
+        : ALL_PAYMENT_STATES,
+    [counterpartyType]
+  );
+
   const handleCounterpartySelect = (next: CounterpartyType) => {
     setCounterpartyType(next);
     if (next !== 'مورد') setSupplierId('');
-    if (next !== 'مقاول') {
-      setContractorId('');
-    } else {
-      setPaymentMode('credit');
+    if (next !== 'مقاول') setContractorId('');
+    if (next === 'بدون طرف' && (paymentState === 'credit' || paymentState === 'partial')) {
+      setPaymentState('paid_from_project');
       setPartialPaidAmount('');
     }
+  };
+
+  const handlePaymentStateSelect = (next: PaymentState) => {
+    setPaymentState(next);
+    if (next !== 'partial') setPartialPaidAmount('');
   };
 
   const resetEntryFields = (keepSectionAndProject: boolean) => {
@@ -473,8 +503,7 @@ export default function UnifiedOperationModal({
       setCounterpartyType('بدون طرف');
       setSupplierId('');
       setContractorId('');
-      setWorkCategory('');
-      setPaymentMode('credit');
+      setPaymentState('paid_from_project');
     }
   };
 
@@ -533,154 +562,89 @@ export default function UnifiedOperationModal({
       }
     }
 
-    const canSettleHere = Boolean(
-      selectedSection.supportsSettlement &&
-      isMovementSection &&
-      counterpartyType !== 'مقاول' &&
-      movementType !== 'وارد'
-    );
+    const isIncoming = isMovementSection && movementType === 'وارد';
+    if (!isIncoming && counterpartyType === 'بدون طرف' && (paymentState === 'credit' || paymentState === 'partial')) {
+      setFeedback({ severity: 'error', text: 'العمل الآجل أو المدفوع جزئيًا يتطلب اختيار مورد أو مقاول.' });
+      return;
+    }
     const requestedPartial = Number(partialPaidAmount);
-    if (canSettleHere && paymentMode === 'partial' && (!Number.isFinite(requestedPartial) || requestedPartial <= 0 || requestedPartial > computedTotal)) {
-      setFeedback({ severity: 'error', text: 'يجب أن يكون مبلغ الدفع الجزئي أكبر من صفر ولا يتجاوز الإجمالي.' });
+    if (!isIncoming && paymentState === 'partial' && (!Number.isFinite(requestedPartial) || requestedPartial <= 0 || requestedPartial >= computedTotal)) {
+      setFeedback({ severity: 'error', text: 'في حالة الدفع الجزئي يجب أن يكون المبلغ المدفوع أكبر من صفر وأقل من إجمالي قيمة العمل.' });
       return;
     }
 
     if (!draft.beginSubmit()) return;
     setSaving(true);
     try {
-      let entityType = '';
-      let entityId = 0;
-      let createdResult: EmgUnifiedOperationResult | null = null;
+      const effectiveCurrency = isMovementSection ? currency : 'EGP';
+      const payload: EmgUnifiedOperationRequest = {
+        projectId: Number(selectedProjectId),
+        targetSection: selectedSection.name,
+        description: description.trim(),
+        valuationBasis,
+        operationDate,
+        currency: effectiveCurrency,
+        counterpartyType,
+        supplierId: counterpartyType === 'مورد' && supplierId ? Number(supplierId) : null,
+        contractorId: counterpartyType === 'مقاول' && contractorId ? Number(contractorId) : null,
+        unit: unit.trim() || null,
+        reference: reference.trim() || null,
+        paymentState: isIncoming ? undefined : paymentState,
+        paidAmount: !isIncoming && paymentState === 'partial' ? Number(requestedPartial.toFixed(2)) : null
+      };
 
-      // Single canonical endpoint per operation (NEVER double-posts, NEVER routes incoming movement to supplier invoice)
-      if (isMovementSection && movementType !== 'وارد' && counterpartyType === 'مورد' && supplierId && currency === 'EGP') {
-        const initialPayment =
-          paymentMode === 'cash' ? computedTotal : paymentMode === 'partial' ? requestedPartial : 0;
-        const invoice = await createEmgSupplierInvoice({
-          supplierId: Number(supplierId),
-          projectId: Number(selectedProjectId),
-          invoiceDate: operationDate,
-          lines: [
-            {
-              description: description.trim(),
-              unit: unit.trim() || (valuationBasis === 'direct_amount' ? 'مقطوعية' : 'قطعة'),
-              quantity: valuationBasis === 'quantity' ? Number(quantity) : 1,
-              unitPrice: valuationBasis === 'quantity' ? Number(unitPrice) : Number(directAmount),
-              supplyType: workCategory.trim() || 'خامات'
-            }
-          ],
-          initialPayment,
-          currency: 'EGP',
-          paymentMethod: paymentMode === 'credit' ? 'آجل' : 'نقدي',
-          paymentReference: reference.trim() || null,
-          notes: details.trim() || null,
-          movementDescription: description.trim(),
-          paymentSource,
-          expenseCategory: workCategory.trim() || 'خامات',
-          details: details.trim() || null
-        });
-        entityType = 'supplier-invoice';
-        entityId = invoice.id;
-        createdResult = {
-          entityType,
-          entityId,
-          projectId: Number(selectedProjectId),
-          targetSection: selectedSection.name,
-          operationType: 'movements',
-          description: description.trim(),
-          currency: 'EGP',
-          valuationBasis,
-          quantity: valuationBasis === 'quantity' ? Number(quantity) : null,
-          unitPrice: valuationBasis === 'quantity' ? Number(unitPrice) : null,
-          totalAmount: computedTotal,
-          unit: unit.trim() || null,
-          operationDate,
-          status: 'مرحّل',
-          supplierId: Number(supplierId),
-          contractorId: null
-        };
+      // Strictly omit quantity/unitPrice/dimensions for direct_amount
+      if (valuationBasis === 'direct_amount') {
+        payload.amount = Number(directAmount);
       } else {
-        // Section-specific payload builder: NEVER send movement-only fields (details, reference, fundingSource, recipient) to specialized records!
-        const payload: EmgUnifiedOperationRequest = {
-          projectId: Number(selectedProjectId),
-          targetSection: selectedSection.name,
-          description: description.trim(),
-          valuationBasis,
-          operationDate,
-          currency: isMovementSection ? currency : 'EGP',
-          counterpartyType,
-          supplierId: counterpartyType === 'مورد' && supplierId ? Number(supplierId) : null,
-          contractorId: counterpartyType === 'مقاول' && contractorId ? Number(contractorId) : null,
-          unit: unit.trim() || null
-        };
-
-        // Strictly omit quantity/unitPrice/dimensions for direct_amount
-        if (valuationBasis === 'direct_amount') {
-          payload.amount = Number(directAmount);
-        } else {
-          payload.quantity = Number(quantity);
-          payload.unitPrice = Number(unitPrice);
-        }
-
-        if (isMovementSection) {
-          payload.movementType = movementType;
-          payload.workCategory = workCategory.trim() || null;
-          payload.reference = reference.trim() || null;
-          payload.details = details.trim() || null;
-          if (movementType === 'وارد') {
-            payload.fundingSource = fundingSource.trim() || null;
-            payload.recipient = recipient.trim() || null;
-          } else {
-            payload.expenseCategory = workCategory.trim() || 'مصروفات الموقع';
-            if (canSettleHere && paymentMode !== 'credit') {
-              payload.initialSettlement = {
-                amount: paymentMode === 'cash' ? computedTotal : requestedPartial,
-                paymentDate: operationDate,
-                paymentMethod: 'نقدي',
-                paymentSource,
-                reference: reference.trim() || null,
-                notes: details.trim() || null,
-                currency
-              };
-            }
-          }
-        } else {
-          // Specialized sections accept notes only (no details/reference — rejected by backend contract)
-          payload.notes = details.trim() || null;
-          if (isExcavation) {
-            if (valuationBasis === 'quantity') {
-              payload.calculationMethod = calculationMethod;
-              if (calculationMethod === 'مساحة' || calculationMethod === 'حجم') {
-                payload.length = Number(lengthVal) || null;
-                payload.width = Number(widthVal) || null;
-              }
-              if (calculationMethod === 'حجم') {
-                payload.depth = Number(depthVal) || null;
-              }
-            }
-            payload.soilType = soilType.trim() || null;
-          } else if (isConcrete) {
-            payload.concreteType = concreteType.trim() || null;
-            payload.elementType = elementType.trim() || null;
-            payload.mixGrade = mixGrade.trim() || null;
-            payload.deliveryNoteNumber = deliveryNoteNumber.trim() || null;
-          } else if (isSteel) {
-            payload.operationType = steelOperationType.trim() || null;
-            payload.steelType = steelType.trim() || null;
-            payload.barDiameter = barDiameter.trim() || null;
-            payload.grade = steelGrade.trim() || null;
-            payload.deliveryNoteNumber = deliveryNoteNumber.trim() || null;
-          } else if (isFinishing) {
-            payload.areaName = areaName.trim() || null;
-            payload.accountCategory = accountCategory.trim() || null;
-          }
-        }
-
-        const res = await createEmgUnifiedOperation(payload);
-        entityType = res.entityType;
-        entityId = res.entityId;
-        createdResult = res;
+        payload.quantity = Number(quantity);
+        payload.unitPrice = Number(unitPrice);
       }
+
+      if (isMovementSection) {
+        payload.movementType = movementType;
+        payload.details = details.trim() || null;
+        if (movementType === 'وارد') {
+          payload.fundingSource = fundingSource.trim() || null;
+          payload.recipient = recipient.trim() || null;
+        } else {
+          payload.expenseCategory = 'مصروفات الموقع';
+        }
+      } else {
+        // Specialized sections accept notes only (no movement-only fields)
+        payload.notes = details.trim() || null;
+        if (isExcavation) {
+          if (valuationBasis === 'quantity') {
+            payload.calculationMethod = calculationMethod;
+            if (calculationMethod === 'مساحة' || calculationMethod === 'حجم') {
+              payload.length = Number(lengthVal) || null;
+              payload.width = Number(widthVal) || null;
+            }
+            if (calculationMethod === 'حجم') {
+              payload.depth = Number(depthVal) || null;
+            }
+          }
+          payload.soilType = soilType.trim() || null;
+        } else if (isConcrete) {
+          payload.concreteType = concreteType.trim() || null;
+          payload.elementType = elementType.trim() || null;
+          payload.mixGrade = mixGrade.trim() || null;
+          payload.deliveryNoteNumber = deliveryNoteNumber.trim() || null;
+        } else if (isSteel) {
+          payload.operationType = steelOperationType.trim() || null;
+          payload.steelType = steelType.trim() || null;
+          payload.barDiameter = barDiameter.trim() || null;
+          payload.grade = steelGrade.trim() || null;
+          payload.deliveryNoteNumber = deliveryNoteNumber.trim() || null;
+        } else if (isFinishing) {
+          payload.areaName = areaName.trim() || null;
+          payload.accountCategory = accountCategory.trim() || null;
+        }
+      }
+
+      const createdResult = await createEmgUnifiedOperation(payload);
+      const entityType = createdResult.entityType;
+      const entityId = createdResult.entityId;
 
       // Upload attachments using canonical entityType/entityId
       const failed: Array<{ file: File; error: string }> = [];
@@ -745,30 +709,25 @@ export default function UnifiedOperationModal({
     }
   };
 
-  const canSettleCurrent = Boolean(
-    selectedSection?.supportsSettlement &&
-    isMovementSection &&
-    counterpartyType !== 'مقاول' &&
-    movementType !== 'وارد'
-  );
+  const isStage1 = stage === 'select' || !selectedSection;
 
   return (
     <>
       <Dialog
       open={open}
       onClose={() => !saving && onClose()}
-      fullScreen={isMobile}
+      fullScreen={isMobile && !isStage1}
       fullWidth
-      maxWidth="md"
+      maxWidth={isStage1 ? 'xs' : 'md'}
       PaperProps={{
         sx: {
           bgcolor: surfaceBg,
           display: 'flex',
           flexDirection: 'column',
-          height: isMobile ? '100dvh' : 'auto',
-          maxHeight: isMobile ? '100dvh' : '92vh',
+          height: isMobile && !isStage1 ? '100dvh' : 'auto',
+          maxHeight: isMobile && !isStage1 ? '100dvh' : '92vh',
           overflow: 'hidden',
-          borderRadius: isMobile ? 0 : 3
+          borderRadius: isMobile && !isStage1 ? 0 : 3
         }
       }}
     >
@@ -872,46 +831,116 @@ export default function UnifiedOperationModal({
               </TextField>
             )}
 
-            {/* Dynamic Destination Section Selector from GET /api/projects/{id}/operation-entry */}
-            <Box>
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 700, mb: 0.75 }}>
-                القسم المستهدف *
-              </Typography>
-              {loadingOptions ? (
-                <Stack direction="row" spacing={1} alignItems="center" sx={{ py: 1 }}>
-                  <CircularProgress size={18} />
-                  <Typography variant="body2" color="text.secondary">جاري تحميل الأقسام المفعّلة...</Typography>
-                </Stack>
-              ) : optionsError ? (
-                <Alert severity="error">{optionsError}</Alert>
-              ) : creatableSections.length === 0 ? (
-                <Alert severity="warning">لا توجد أقسام عمليات مسموح بالتسجيل فيها على هذا المشروع.</Alert>
-              ) : (
-                <Stack direction="row" spacing={0.85} flexWrap="wrap" useFlexGap>
-                  {creatableSections.map((sec) => {
-                    const active = selectedSection?.name === sec.name;
-                    return (
-                      <Chip
-                        key={`${sec.key}-${sec.name}`}
-                        label={sec.name}
-                        clickable
-                        onClick={() => handleSelectSection(sec.name)}
-                        color={active ? 'primary' : 'default'}
-                        variant={active ? 'filled' : 'outlined'}
-                        sx={{
-                          fontWeight: 800,
-                          minHeight: 36,
-                          px: 0.5,
-                          borderRadius: 2
-                        }}
-                      />
-                    );
-                  })}
-                </Stack>
-              )}
-            </Box>
+            {/* Stage 1: Compact Quick Action selector (القسم المستهدف + التاريخ + العملة) */}
+            {isStage1 ? (
+              <>
+                <Grid container spacing={1.25}>
+                  <Grid size={{ xs: 7 }}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      type="date"
+                      label="التاريخ"
+                      value={operationDate}
+                      onChange={(e) => setOperationDate(e.target.value)}
+                      InputLabelProps={{ shrink: true }}
+                      sx={pillInputSx}
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 5 }}>
+                    <TextField
+                      select
+                      fullWidth
+                      size="small"
+                      label="العملة"
+                      value={currency}
+                      onChange={(e) => setCurrency(e.target.value as 'EGP' | 'USD')}
+                      sx={pillInputSx}
+                    >
+                      <MenuItem value="EGP">جنيه (EGP)</MenuItem>
+                      <MenuItem value="USD">دولار (USD)</MenuItem>
+                    </TextField>
+                  </Grid>
+                </Grid>
 
-            {selectedSection && (
+                <Box>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 700, mb: 0.75 }}>
+                    القسم المستهدف *
+                  </Typography>
+                  {loadingOptions ? (
+                    <Stack direction="row" spacing={1} alignItems="center" sx={{ py: 1 }}>
+                      <CircularProgress size={18} />
+                      <Typography variant="body2" color="text.secondary">جاري تحميل الأقسام المفعّلة...</Typography>
+                    </Stack>
+                  ) : optionsError ? (
+                    <Alert severity="error">{optionsError}</Alert>
+                  ) : creatableSections.length === 0 ? (
+                    <Alert severity="warning">لا توجد أقسام عمليات مسموح بالتسجيل فيها على هذا المشروع.</Alert>
+                  ) : (
+                    <Grid container spacing={1}>
+                      {creatableSections.map((sec) => (
+                        <Grid key={`${sec.key}-${sec.name}`} size={{ xs: 6 }}>
+                          <Button
+                            type="button"
+                            fullWidth
+                            variant="outlined"
+                            onClick={() => handleSelectSection(sec.name)}
+                            sx={{
+                              minHeight: 44,
+                              borderRadius: 2.25,
+                              fontWeight: 800,
+                              justifyContent: 'center',
+                              borderColor: fieldBorder,
+                              bgcolor: cardBg,
+                              color: 'text.primary',
+                              '&:hover': { borderColor: '#3b82f6', bgcolor: selectedCardBg, color: '#3b82f6' }
+                            }}
+                          >
+                            {sec.name}
+                          </Button>
+                        </Grid>
+                      ))}
+                    </Grid>
+                  )}
+                </Box>
+              </>
+            ) : (
+              /* Stage 2: Active Section Header Bar (visible & changeable before saving) */
+              <Stack
+                direction="row"
+                justifyContent="space-between"
+                alignItems="center"
+                spacing={1}
+                sx={{
+                  px: 1.5,
+                  py: 1,
+                  borderRadius: 2.25,
+                  bgcolor: selectedCardBg,
+                  border: '1px solid',
+                  borderColor: selectedCardBorder
+                }}
+              >
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                    القسم المستهدف:
+                  </Typography>
+                  <Chip label={selectedSection.name} color="primary" size="small" sx={{ fontWeight: 800 }} />
+                </Stack>
+                {creatableSections.length > 1 && (
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="text"
+                    onClick={() => setStage('select')}
+                    sx={{ fontWeight: 800, minWidth: 'auto' }}
+                  >
+                    تغيير القسم
+                  </Button>
+                )}
+              </Stack>
+            )}
+
+            {!isStage1 && selectedSection && (
               <>
                 {/* Date + Currency Row */}
                 <Grid container spacing={1.25}>
@@ -1276,81 +1305,61 @@ export default function UnifiedOperationModal({
                   </Stack>
                 )}
 
-                {/* Settlement controls — ONLY displayed when supported by the server contract */}
-                {canSettleCurrent ? (
+                {/* Unified 4-state payment selector across ALL sections (enforcing allowed state matrix) */}
+                {!(isMovementSection && movementType === 'وارد') && (
                   <Stack spacing={1.25}>
                     <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-                      طريقة السداد
+                      حالة الدفع *
                     </Typography>
-                    <Box
-                      sx={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(3, 1fr)',
-                        gap: 0.65,
-                        p: 0.5,
-                        borderRadius: 99,
-                        bgcolor: cardBg,
-                        border: '1px solid',
-                        borderColor: fieldBorder
-                      }}
-                    >
-                      {(
-                        [
-                          { value: 'cash', label: 'نقدي' },
-                          { value: 'credit', label: 'آجل' },
-                          { value: 'partial', label: 'جزئي' }
-                        ] as const
-                      ).map((opt) => (
-                        <Button
-                          key={opt.value}
-                          type="button"
-                          size="small"
-                          onClick={() => setPaymentMode(opt.value)}
-                          sx={{
-                            borderRadius: 99,
-                            minHeight: 34,
-                            fontWeight: 800,
-                            bgcolor: paymentMode === opt.value ? (isDark ? '#25324a' : '#1e293b') : 'transparent',
-                            color: paymentMode === opt.value ? '#ffffff' : 'text.secondary'
-                          }}
-                        >
-                          {opt.label}
-                        </Button>
-                      ))}
-                    </Box>
-                    {paymentMode === 'partial' && (
+                    <Grid container spacing={0.85}>
+                      {allowedPaymentStates.map((opt) => {
+                        const active = paymentState === opt.value;
+                        return (
+                          <Grid key={opt.value} size={{ xs: 6 }}>
+                            <Button
+                              type="button"
+                              fullWidth
+                              size="small"
+                              onClick={() => handlePaymentStateSelect(opt.value)}
+                              sx={{
+                                borderRadius: 2,
+                                minHeight: 38,
+                                fontWeight: 800,
+                                border: '1.5px solid',
+                                borderColor: active ? selectedCardBorder : fieldBorder,
+                                bgcolor: active ? selectedCardBg : cardBg,
+                                color: active ? '#2563eb' : 'text.primary',
+                                '&:hover': {
+                                  borderColor: selectedCardBorder,
+                                  bgcolor: selectedCardBg
+                                }
+                              }}
+                            >
+                              {opt.label}
+                            </Button>
+                          </Grid>
+                        );
+                      })}
+                    </Grid>
+                    {paymentState === 'partial' && (
                       <TextField
                         fullWidth
+                        required
                         size="small"
                         type="number"
-                        label={`المبلغ المدفوع الآن (${currency})`}
+                        label={`المبلغ المدفوع من دفعات المشروع (${isMovementSection ? currency : 'EGP'}) *`}
+                        helperText={
+                          computedTotal > 0
+                            ? `يجب أن يكون أكبر من صفر وأقل من ${formatFinancialAmount(computedTotal)} ${isMovementSection ? currency : 'EGP'}`
+                            : undefined
+                        }
                         inputProps={{ inputMode: 'decimal', min: 0, step: 'any' }}
                         value={partialPaidAmount}
                         onChange={(e) => setPartialPaidAmount(e.target.value)}
                         sx={pillInputSx}
                       />
                     )}
-                    {paymentMode !== 'credit' && (
-                      <TextField
-                        select
-                        fullWidth
-                        size="small"
-                        label="مصدر الدفع"
-                        value={paymentSource}
-                        onChange={(e) => setPaymentSource(e.target.value as 'مكتب' | 'مالك مباشر')}
-                        sx={pillInputSx}
-                      >
-                        <MenuItem value="مكتب">من دفعات المشروع</MenuItem>
-                        <MenuItem value="مالك مباشر">دفع المالك مباشرة</MenuItem>
-                      </TextField>
-                    )}
                   </Stack>
-                ) : (
-                  <Alert severity="info" sx={{ py: 0.5, fontSize: '0.8rem' }}>
-                    {isMovementSection && counterpartyType === 'مقاول'
-                      ? 'أعمال المقاول تُسجل كالتزام آجل هنا، ويتم سدادها لاحقاً من «كشوف وحسابات المقاولين».'
-                      : 'يتم تسجيل هذا القسم كالتزام مالي معتمد في جدوله الرسمي دون تكرار، وتتم التسويات من حساب المورد أو المقاول.'}
-                  </Alert>
                 )}
 
                 {/* Collapsible Optional Technical Details ("تفاصيل إضافية") */}
@@ -1390,7 +1399,7 @@ export default function UnifiedOperationModal({
                                 <MenuItem value="وارد">وارد / تمويل</MenuItem>
                               </TextField>
                             </Grid>
-                            {movementType === 'وارد' ? (
+                            {movementType === 'وارد' && (
                               <>
                                 <Grid size={{ xs: 12, sm: 6 }}>
                                   <TextField fullWidth size="small" label="مصدر التمويل" value={fundingSource} onChange={(e) => setFundingSource(e.target.value)} sx={pillInputSx} />
@@ -1399,20 +1408,6 @@ export default function UnifiedOperationModal({
                                   <TextField fullWidth size="small" label="المستلم" value={recipient} onChange={(e) => setRecipient(e.target.value)} sx={pillInputSx} />
                                 </Grid>
                               </>
-                            ) : (
-                              <Grid size={{ xs: 12, sm: 6 }}>
-                                <Autocomplete
-                                  freeSolo
-                                  fullWidth
-                                  size="small"
-                                  options={[...APPROVED_WORK_CATEGORIES]}
-                                  value={workCategory}
-                                  inputValue={workCategory}
-                                  onInputChange={(_, val) => setWorkCategory(val)}
-                                  onChange={(_, val) => setWorkCategory(typeof val === 'string' ? val : '')}
-                                  renderInput={(params) => <TextField {...params} label="تصنيف الأعمال" sx={pillInputSx} />}
-                                />
-                              </Grid>
                             )}
                             <Grid size={{ xs: 12, sm: 6 }}>
                               <TextField fullWidth size="small" label="المرجع / رقم الإيصال" value={reference} onChange={(e) => setReference(e.target.value)} sx={pillInputSx} />
@@ -1614,8 +1609,8 @@ export default function UnifiedOperationModal({
           </Stack>
         </Box>
 
-        {/* Separate Non-Overlapping Save Footer (hidden on mobile while virtual keyboard is open) */}
-        {!(isMobile && keyboardOpen) && (
+        {/* Separate Non-Overlapping Save Footer (only in Stage 2; hidden on mobile while virtual keyboard is open) */}
+        {!isStage1 && !(isMobile && keyboardOpen) && (
           <Box
             data-testid="unified-operation-footer"
             sx={{

@@ -42,7 +42,9 @@ public sealed record UnifiedOperationRequest(
     string? PaidTo = null,
     string? PaymentMethod = null,
     bool? IsPaid = null,
-    SiteMovementSettlementRequest? InitialSettlement = null);
+    SiteMovementSettlementRequest? InitialSettlement = null,
+    string? PaymentState = null,
+    decimal? PaidAmount = null);
 
 public sealed record UnifiedOperationSection(
     string Key,
@@ -78,4 +80,7 @@ public sealed record UnifiedOperationResult(
     DateTime OperationDate,
     string Status,
     int? SupplierId,
-    int? ContractorId);
+    int? ContractorId,
+    string PaymentState = "credit",
+    decimal PaidAmount = 0m,
+    decimal RemainingAmount = 0m);

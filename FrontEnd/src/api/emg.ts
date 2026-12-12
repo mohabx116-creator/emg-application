@@ -1524,6 +1524,8 @@ export type EmgUnifiedOperationRequest = {
   paymentMethod?: string | null;
   isPaid?: boolean | null;
   initialSettlement?: Record<string, unknown> | null;
+  paymentState?: 'paid_from_project' | 'paid_by_owner' | 'credit' | 'partial' | null;
+  paidAmount?: number | null;
 };
 
 export type EmgUnifiedOperationResult = {
@@ -1543,6 +1545,9 @@ export type EmgUnifiedOperationResult = {
   status: string;
   supplierId: number | null;
   contractorId: number | null;
+  paymentState?: string;
+  paidAmount?: number;
+  remainingAmount?: number;
 };
 
 export async function getEmgOperationEntryOptions(projectId: number): Promise<EmgUnifiedOperationOptions> {

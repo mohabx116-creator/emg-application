@@ -30,11 +30,10 @@ internal static class CustodyPositionReader
         var contractors = db.ContractorPayments
             .Where(p => p.ProjectId == projectId && p.PaymentSource == "مكتب" && EffectiveStatuses.Contains(p.Status))
             .Select(p => new { p.Currency, p.Amount });
-        var officeFees = db.OfficeFeePayments
-            .Where(p => p.ProjectId == projectId && p.FundingSource == "مكتب" && EffectiveStatuses.Contains(p.Status))
-            .Select(p => new { p.Currency, p.Amount });
 
-        var paid = await site.Concat(suppliers).Concat(contractors).Concat(officeFees)
+        // OfficeFeePayments are claimed and collected separately from project work funding
+        // and must NOT consume or increase ordinary project funding liquidity.
+        var paid = await site.Concat(suppliers).Concat(contractors)
             .GroupBy(p => p.Currency)
             .Select(g => new { Currency = g.Key, Amount = g.Sum(p => p.Amount) })
             .ToDictionaryAsync(p => p.Currency, p => p.Amount, ct);
