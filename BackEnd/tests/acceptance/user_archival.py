@@ -141,79 +141,15 @@ sql = ('SELECT "IsDeleted"::int || \'/\' || (("PasswordHash" IS NULL) OR "Passwo
 row = db_value(sql)
 assert row.startswith("1/1/"), f"database archival state or credential removal was not persisted: {row!r}"
 
-# Open custody must block archival; after a real reverse-direction transfer,
-# the settled historical engineer can be archived without changing records.
-custody_project = call("/projects", "POST", {"name": "PRO-04B custody deletion", "code": f"PRO04B-CUST-{run}", "clientName": "PRO-04B custody client", "projectType": "Structural", "officeSharePercentage": 0}, 201)
-custody_project_id = custody_project["id"]
-engineer = create("custody-engineer", "engineer")
-engineer_id = engineer["id"]
-call(f"/users/{engineer_id}/projects/{custody_project_id}", "POST", {}, (200, 204))
-call(f"/users/{engineer_id}/projects/{custody_project_id}/custodian", "PUT", True, (200, 204))
-call("/advances", "POST", {"projectId": custody_project_id, "amount": 100000, "currency": "EGP", "receivingCustody": "office", "reference": f"PRO04B-CUST-R-{run}"})
-movement = call("/site-movements", "POST", {"projectId": custody_project_id, "amount": 1000, "currency": "EGP", "movementType": "مصروفات", "description": "Historical work preservation", "expenseCategory": "تشغيل", "reference": f"PRO04B-WORK-{run}", "isPaid": False})
-transfer_path = f"/projects/{custody_project_id}/custody/transfers"
-call(transfer_path, "POST", {"fromCustodianId": None, "toCustodianId": engineer_id, "amount": 20000, "currency": "EGP", "transferDate": "2026-12-06", "reference": f"PRO04B-CUST-T-{run}", "shortfallEvidence": None})
-account = call(f"/final-accounts/projects/{custody_project_id}")
-cash = account["confirmedCashMovements"][0]
-assert cash["confirmedOfficePosition"] == 80000
-assert cash["engineerCustodyPositions"][str(engineer_id)] == 20000
-counts_before = db_value(f'''SELECT (SELECT count(*) FROM site_movements WHERE "ProjectId" = {custody_project_id}) || '/' || (SELECT count(*) FROM custody_transfers WHERE "ProjectId" = {custody_project_id})''')
-call(f"/users/{engineer_id}", "DELETE", {"reason": "open custody must block", "confirm": True}, 409)
-assert any(item["id"] == engineer_id and item["isActive"] for item in call("/users")), "open-custody rejection changed active management"
-call(transfer_path, "POST", {"fromCustodianId": engineer_id, "toCustodianId": None, "amount": 20000, "currency": "EGP", "transferDate": "2026-12-06", "reference": f"PRO04B-CUST-RETURN-{run}", "shortfallEvidence": None})
-account = call(f"/final-accounts/projects/{custody_project_id}")
-cash = account["confirmedCashMovements"][0]
-assert cash["confirmedOfficePosition"] == 100000
-assert cash["engineerCustodyPositions"].get(str(engineer_id), 0) == 0
-call(f"/users/{engineer_id}", "DELETE", {"reason": "settled historical custody", "confirm": True})
-counts_after = db_value(f'''SELECT (SELECT count(*) FROM site_movements WHERE "ProjectId" = {custody_project_id}) || '/' || (SELECT count(*) FROM custody_transfers WHERE "ProjectId" = {custody_project_id})''')
-before_movements, before_transfers = map(int, counts_before.split("/"))
-after_movements, after_transfers = map(int, counts_after.split("/"))
-assert after_movements == before_movements and after_transfers == before_transfers + 1, (
-    f"historical work or transfer records were not preserved: {counts_before} -> {counts_after}"
-)
-assert db_value(f'''SELECT count(*) FROM user_project_assignments WHERE "UserId" = {engineer_id} AND "ProjectId" = {custody_project_id}''') == "1", "historical assignment identity was deleted"
-
-# Concurrent custody operations must either complete before archival or return
-# controlled conflicts; an archived account may not retain custody or active
-# project access.  This uses four independent authenticated requests.
-concurrent_project = call("/projects", "POST", {"name": "PRO-04B concurrent custody", "code": f"PRO04B-CON-{run}", "clientName": "PRO-04B concurrency client", "projectType": "Structural", "officeSharePercentage": 0}, 201)
-concurrent_project_id = concurrent_project["id"]
-concurrent_engineer = create("concurrent-engineer", "engineer")
-concurrent_engineer_id = concurrent_engineer["id"]
-call(f"/users/{concurrent_engineer_id}/projects/{concurrent_project_id}", "POST", {}, (200, 204))
-call(f"/users/{concurrent_engineer_id}/projects/{concurrent_project_id}/custodian", "PUT", True, (200, 204))
-call("/advances", "POST", {"projectId": concurrent_project_id, "amount": 10000, "currency": "EGP", "receivingCustody": "office", "reference": f"PRO04B-CON-R-{run}"})
-assignment_project = call("/projects", "POST", {"name": "PRO-04B concurrent assignment", "code": f"PRO04B-CON2-{run}", "clientName": "PRO-04B concurrency client", "projectType": "Structural", "officeSharePercentage": 0}, 201)
-def new_admin_session():
-    cookie_jar = CookieJar()
-    session = request.build_opener(request.ProxyHandler({}), request.HTTPCookieProcessor(cookie_jar))
-    login(ADMIN_EMAIL, ADMIN_PASSWORD, session=session, cookie_jar=cookie_jar)
-    return session, cookie_jar
-
-custody_sessions = [new_admin_session() for _ in range(4)]
-concurrent_ops = [
-    (f"/projects/{concurrent_project_id}/custody/transfers", "POST", {"fromCustodianId": None, "toCustodianId": concurrent_engineer_id, "amount": 1000, "currency": "EGP", "transferDate": "2026-12-06", "reference": f"PRO04B-CON-T-{run}", "shortfallEvidence": None}, *custody_sessions[0]),
-    ("/advances", "POST", {"projectId": concurrent_project_id, "amount": 1000, "currency": "EGP", "receivingCustody": "engineer", "receivingCustodianId": concurrent_engineer_id, "reference": f"PRO04B-CON-E-{run}"}, *custody_sessions[1]),
-    (f"/users/{concurrent_engineer_id}/projects/{assignment_project['id']}", "POST", {}, *custody_sessions[2]),
-    (f"/users/{concurrent_engineer_id}", "DELETE", {"reason": "اختبار تعارض العهدة", "confirm": True}, *custody_sessions[3]),
-]
-with ThreadPoolExecutor(max_workers=4) as executor:
-    concurrent_statuses = list(executor.map(lambda op: status_call(op[0], op[1], op[2], op[3], op[4]), concurrent_ops))
-assert all(status in {200, 201, 204, 400, 403, 404, 409, 422} for status in concurrent_statuses), f"unexpected custody concurrency response: {concurrent_statuses}"
-concurrent_account = call(f"/final-accounts/projects/{concurrent_project_id}")
-concurrent_cash = concurrent_account["confirmedCashMovements"][0]
-engineer_position = concurrent_cash["engineerCustodyPositions"].get(str(concurrent_engineer_id), 0)
-immediate_state = db_value(f'''SELECT ("IsDeleted"::int || '/' || "IsActive"::int) || '/' || (SELECT count(*) FROM user_project_assignments WHERE "UserId" = {concurrent_engineer_id} AND "IsActive" = true) FROM users WHERE "Id" = {concurrent_engineer_id}''')
-if concurrent_statuses[-1] == 200:
-    assert immediate_state == "1/0/0" and engineer_position == 0, (
-        f"archival returned success while custody/access remained: {concurrent_statuses}, {immediate_state}, {engineer_position}"
-    )
-if engineer_position:
-    call(f"/projects/{concurrent_project_id}/custody/transfers", "POST", {"fromCustodianId": concurrent_engineer_id, "toCustodianId": None, "amount": engineer_position, "currency": "EGP", "transferDate": "2026-12-06", "reference": f"PRO04B-CON-SETTLE-{run}", "shortfallEvidence": None})
-if concurrent_statuses[-1] != 200:
-    call(f"/users/{concurrent_engineer_id}", "DELETE", {"reason": "تسوية تعارض العهدة", "confirm": True})
-assert db_value(f'''SELECT count(*) FROM user_project_assignments WHERE "UserId" = {concurrent_engineer_id} AND "IsActive" = true''') == "0", "archived concurrent engineer retained active project access"
+# REF-01 retired engineer custody. Engineer accounts retain their historical
+# assignment identity when archived, but custody designation and transfers are no
+# longer active financial workflows.
+assignment_project = call("/projects", "POST", {"name": "PRO-04B assignment retention", "code": f"PRO04B-ASG-{run}", "clientName": "PRO-04B assignment client", "projectType": "Structural", "officeSharePercentage": 0}, 201)
+assignment_engineer = create("assignment-engineer", "engineer")
+assignment_engineer_id = assignment_engineer["id"]
+call(f"/users/{assignment_engineer_id}/projects/{assignment_project['id']}", "POST", {}, (200, 204))
+call(f"/users/{assignment_engineer_id}", "DELETE", {"reason": "REF-01 retired custody assignment", "confirm": True})
+assert db_value(f'''SELECT count(*) FROM user_project_assignments WHERE "UserId" = {assignment_engineer_id} AND "ProjectId" = {assignment_project['id']} AND "IsActive" = false''') == "1", "historical assignment identity was not retained while access was revoked"
 
 # Administrator protection: a non-admin cannot archive an administrator, and
 # two administrators racing to archive each other cannot remove the last one.
@@ -259,4 +195,4 @@ session_state = db_value(f'''SELECT (SELECT count(*) FROM auth_sessions WHERE "U
 assert session_state == "0/0", f"archival security artifacts remain active: {session_state}"
 
 print("PRO-04B authenticated PostgreSQL API acceptance: PASS")
-print("PASS active deletion, open/settled custody, custody concurrency, administrator protection, historical preservation, session/login invalidation, reactivation denial, identifier reuse and DB persistence")
+print("PASS active deletion, retired-custody assignment retention, administrator protection, historical preservation, session/login invalidation, reactivation denial, identifier reuse and DB persistence")
