@@ -53,7 +53,7 @@ async function main() {
               return Array.from(range.getClientRects()).every(r => r.left >= card.left - 1 && r.right <= card.right + 1);
             }), width + 'px clipped ' + value);
           }
-          if (label === 'after') await page.getByText(/تعارض في إسناد التمويل التاريخي/).first().waitFor();
+          if (label === 'after') await page.getByText(/تعارض فعلي في إسناد التمويل التاريخي/).first().waitFor();
           await page.screenshot({ path: join(output, 'dashboard-' + label + '-' + width + '.png'), fullPage: true });
         }
       } finally { await context.close(); }
